@@ -35,17 +35,7 @@ internal fun ModelStoragePage(models: List<StoredSpeechModel>, cleanup: List<Sto
         val total = ModelStorage.totalBytes(models)
         Label(if (models.isEmpty()) stringResource(R.string.models_empty)
             else stringResource(R.string.models_total, megabytes(total)), muted = true, size = 14)
-        if (cleanup.isNotEmpty()) Card {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Label(stringResource(R.string.models_cleanup_title), weight = FontWeight.SemiBold)
-                Label(stringResource(R.string.models_cleanup_detail, megabytes(ModelStorage.totalBytes(cleanup))),
-                    size = 14, muted = true)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Action(stringResource(R.string.models_not_now), dismissCleanup)
-                    Action(stringResource(R.string.models_cleanup_action), deleteCleanup)
-                }
-            }
-        }
+        ModelCleanupCard(cleanup, deleteCleanup, dismissCleanup)
         if (models.isNotEmpty()) Card {
             models.forEachIndexed { index, model ->
                 if (index != 0) Rule()
@@ -66,5 +56,21 @@ internal fun ModelStoragePage(models: List<StoredSpeechModel>, cleanup: List<Sto
             dismissButton = {
                 TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.home_cancel)) }
             })
+    }
+}
+
+/** The offer to remove older model files a newer model replaced, shown on Speech models. */
+@Composable
+internal fun ModelCleanupCard(cleanup: List<StoredSpeechModel>, deleteCleanup: () -> Unit, dismissCleanup: () -> Unit) {
+    if (cleanup.isNotEmpty()) Card {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Label(stringResource(R.string.models_cleanup_title), weight = FontWeight.SemiBold)
+            Label(stringResource(R.string.models_cleanup_detail, megabytes(ModelStorage.totalBytes(cleanup))),
+                size = 14, muted = true)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Action(stringResource(R.string.models_not_now), dismissCleanup)
+                Action(stringResource(R.string.models_cleanup_action), deleteCleanup)
+            }
+        }
     }
 }

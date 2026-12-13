@@ -1,3 +1,8 @@
+# 0.3.18
+[Changed]
+- Models and Speech models are now one page: storage use is shown at the top, and downloaded built-in models can be deleted there.
+- The Parakeet note now says clearly that other languages use Whisper instead of Mox.
+
 # 0.3.17
 [New]
 - A redesigned guided setup walks through the notice, microphone, keyboard checklist, keyboard layout, photos and clipboard, Mox and a first voice test.

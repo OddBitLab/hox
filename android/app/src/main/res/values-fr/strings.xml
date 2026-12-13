@@ -77,7 +77,7 @@
     <string name="model_try_again">Réessayer</string>
     <string name="speech_models">Modèles vocaux</string>
     <string name="speech_model_parakeet">Parakeet (rapide, anglais seulement)</string>
-    <string name="speech_model_parakeet_note">La dictée dans les autres langues utilise toujours Whisper.</string>
+    <string name="speech_model_parakeet_note">Les autres langues passent alors par Whisper au lieu de Mox.</string>
     <string name="speech_model_whisper_small">Whisper small (toutes les langues)</string>
     <string name="speech_model_whisper_tiny">Whisper tiny (intégré)</string>
     <string name="speech_model_import">Importer un fichier de modèle</string>

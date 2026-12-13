@@ -1,3 +1,8 @@
+# 0.3.18
+[Changed]
+- Modèles et Modèles vocaux ne font plus qu’une page : la place utilisée s’affiche en haut, et les modèles intégrés téléchargés peuvent y être supprimés.
+- La note de Parakeet dit clairement que les autres langues passent par Whisper au lieu de Mox.
+
 # 0.3.17
 [New]
 - Une installation guidée repensée passe par l’information, le micro, la liste du clavier, la disposition du clavier, les photos et le presse-papiers, Mox et un premier essai avec ta voix.

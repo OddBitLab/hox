@@ -91,12 +91,20 @@ internal fun SpeechModelsPage(
     rollbackLabel: String? = null,
     rollbackAction: () -> Unit = {},
     appUpdateAction: () -> Unit = {},
+    storageTotalMb: Int? = null,
+    downloadedBuiltins: Map<SpeechModelKind, Int> = emptyMap(),
+    deleteBuiltin: (SpeechModelKind) -> Unit = {},
+    header: @Composable () -> Unit = {},
 ) {
     var menuFor by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<ImportedModel?>(null) }
     var deleting by remember { mutableStateOf<ImportedModel?>(null) }
+    var deletingBuiltin by remember { mutableStateOf<Pair<SpeechModelKind, String>?>(null) }
 
     val sortedImported = importedModels.sortedByDescending { Mox.isMox(it) }
+    storageTotalMb?.let { Label(stringResource(R.string.models_total, it), muted = true, size = 14,
+        mod = Modifier.padding(horizontal = 4.dp).testTag("speech-models-total")) }
+    header()
     Section(stringResource(R.string.speech_models_yours))
     Card(mod = Modifier.testTag("speech-models-yours")) {
         if (sortedImported.none { Mox.isMox(it) }) {
@@ -193,15 +201,23 @@ internal fun SpeechModelsPage(
             })
             ModelStore.State.Ready -> stringResource(R.string.fast_english_ready, englishSize)
         } + "\n" + stringResource(R.string.speech_model_parakeet_note)
-        BuiltinRow(stringResource(R.string.speech_model_parakeet), englishNote,
+        val parakeetName = stringResource(R.string.speech_model_parakeet)
+        BuiltinRow(parakeetName, englishNote,
             activeModel.kind == SpeechModelKind.Parakeet,
             if (activeModel.kind != SpeechModelKind.Parakeet) modelAction(english)?.let { stringResource(it) } else null,
-            { chooseModel(SpeechModelKind.Parakeet, null); englishAction() })
+            { chooseModel(SpeechModelKind.Parakeet, null); englishAction() },
+            if (activeModel.kind != SpeechModelKind.Parakeet && SpeechModelKind.Parakeet in downloadedBuiltins &&
+                english == ModelStore.State.Ready) ({ deletingBuiltin = SpeechModelKind.Parakeet to parakeetName }) else null,
+            parakeetName)
         Rule()
-        BuiltinRow(stringResource(R.string.speech_model_whisper_small), modelStatus(whisper),
+        val whisperSmallName = stringResource(R.string.speech_model_whisper_small)
+        BuiltinRow(whisperSmallName, modelStatus(whisper),
             activeModel.kind == SpeechModelKind.WhisperSmall,
             if (activeModel.kind != SpeechModelKind.WhisperSmall) modelAction(whisper)?.let { stringResource(it) } else null,
-            { chooseModel(SpeechModelKind.WhisperSmall, null); whisperAction() })
+            { chooseModel(SpeechModelKind.WhisperSmall, null); whisperAction() },
+            if (activeModel.kind != SpeechModelKind.WhisperSmall && SpeechModelKind.WhisperSmall in downloadedBuiltins &&
+                whisper == ModelStore.State.Ready) ({ deletingBuiltin = SpeechModelKind.WhisperSmall to whisperSmallName }) else null,
+            whisperSmallName)
         if (tinyBundled) {
             Rule()
             BuiltinRow(stringResource(R.string.speech_model_whisper_tiny), stringResource(R.string.model_available),
@@ -242,6 +258,15 @@ internal fun SpeechModelsPage(
     renaming?.let { model -> RenameModelDialog(model, dismiss = { renaming = null }, save = { name ->
         renameModel(model.id, name); renaming = null
     }) }
+    deletingBuiltin?.let { (kind, title) ->
+        ModelDialog(stringResource(R.string.speech_model_delete_title), { deletingBuiltin = null }) {
+            Label(stringResource(R.string.speech_model_delete_detail, title, downloadedBuiltins[kind] ?: 0), muted = true, size = 14)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Action(stringResource(R.string.words_cancel)) { deletingBuiltin = null }
+                Action(stringResource(R.string.speech_model_delete)) { deleteBuiltin(kind); deletingBuiltin = null }
+            }
+        }
+    }
     deleting?.let { model -> DeleteModelDialog(model,
         active = activeModel.kind == SpeechModelKind.Custom && activeModel.customId == model.id,
         dismiss = { deleting = null }, confirm = { deleteModel(model.id); deleting = null }) }
@@ -259,7 +284,8 @@ private fun ImportedModelRow(model: ImportedModel, active: Boolean, menuOpen: Bo
                 Label(breakable(title), weight = FontWeight.Medium)
                 val detail = stringResource(R.string.speech_model_custom_detail,
                     (model.size + 500_000) / 1_000_000, readableVariant(model.variant))
-                Label(if (Mox.isMox(model)) stringResource(R.string.speech_model_recommended) + ", " + detail else detail,
+                Label(if (Mox.isMox(model)) stringResource(R.string.speech_model_recommended) + ", " +
+                    stringResource(R.string.models_size, ((model.size + 500_000) / 1_000_000).toInt()) else detail,
                     size = 13, muted = true)
             }
             if (active) Image(painterResource(R.drawable.ic_check), stringResource(R.string.speech_model_active),
@@ -292,7 +318,8 @@ private fun MenuItem(text: String, click: () -> Unit) {
 }
 
 @Composable
-private fun BuiltinRow(title: String, note: String, active: Boolean, actionText: String?, choose: () -> Unit) {
+private fun BuiltinRow(title: String, note: String, active: Boolean, actionText: String?, choose: () -> Unit,
+                       delete: (() -> Unit)? = null, deleteName: String = title) {
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = choose).heightIn(min = 62.dp)
         .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -303,8 +330,14 @@ private fun BuiltinRow(title: String, note: String, active: Boolean, actionText:
         if (active) Image(painterResource(R.drawable.ic_check), stringResource(R.string.speech_model_active), Modifier.size(22.dp),
             colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
         else if (actionText != null) Label(actionText, muted = true, size = 14)
+        else if (delete != null) Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = delete)
+            .semantics { contentDescription = deleteName }.testTag("speech-model-delete-builtin")
+            .padding(horizontal = 8.dp, vertical = 8.dp)) {
+            Label(stringResource(R.string.speech_model_delete), muted = true, size = 14)
+        }
     }
 }
+
 
 @Composable
 private fun ActionRow(title: String, note: String, click: () -> Unit, action: String? = null) {

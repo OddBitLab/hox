@@ -61,7 +61,7 @@
     <string name="model_try_again">Try again</string>
     <string name="speech_models">Speech models</string>
     <string name="speech_model_parakeet">Parakeet (fast, English only)</string>
-    <string name="speech_model_parakeet_note">Non-English dictation still uses Whisper.</string>
+    <string name="speech_model_parakeet_note">Other languages then use Whisper instead of Mox.</string>
     <string name="speech_model_whisper_small">Whisper small (all languages)</string>
     <string name="speech_model_whisper_tiny">Whisper tiny (built-in)</string>
     <string name="speech_model_import">Import a model file</string>

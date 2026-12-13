@@ -502,7 +502,6 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 }
                                 Label("›", muted = true, size = 22)
                             }
-                            Rule(); Entry(stringResource(R.string.settings_models), action = { open(Page.Models) })
                             Rule(); Entry(stringResource(R.string.settings_about), action = { open(Page.About) })
                         }
                         Card {
@@ -1020,7 +1019,21 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Entry(stringResource(it.label), value = if (it == style) "✓" else "", action = { speech.style = it; open(Page.Dictation) })
                         }
                     }
-                    Page.SpeechModels -> SpeechModelsPage(
+                    Page.SpeechModels -> {
+                        val cleanupStore = remember { ModelCleanupStore(context) }
+                        val storedModels = remember(modelsRevision, revision, activeModel) { ModelStorage.list(context, activeModel) }
+                        val activeKey = activeModel.customId ?: activeModel.kind.name
+                        val loadedOnce = activeModel.customId?.let(cleanupStore::loaded) == true
+                        val cleanup = ModelStorage.replacementOffer(activeModel, storedModels, loadedOnce,
+                            cleanupStore.offered(activeKey))
+                        val builtins = storedModels.filter { !it.custom }.mapNotNull { stored ->
+                            when (stored.id) {
+                                "whisper-small" -> SpeechModelKind.WhisperSmall
+                                "parakeet" -> SpeechModelKind.Parakeet
+                                else -> null
+                            }?.let { it to megabytes(stored.sizeBytes) }
+                        }.toMap()
+                    SpeechModelsPage(
                         importedModels = importedModels,
                         activeModel = activeModel,
                         english = english,
@@ -1051,7 +1064,23 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         rollbackLabel = rollbackModel?.shownName,
                         rollbackAction = { UpdateCenter.rollbackMox(context); revision++ },
                         appUpdateAction = { open(Page.Home) },
+                        storageTotalMb = if (storedModels.isEmpty()) null else megabytes(ModelStorage.totalBytes(storedModels)),
+                        downloadedBuiltins = builtins,
+                        deleteBuiltin = { kind ->
+                            val id = if (kind == SpeechModelKind.Parakeet) "parakeet" else "whisper-small"
+                            storedModels.firstOrNull { it.id == id }?.let { if (ModelStorage.delete(context, it)) { modelsRevision++; revision++ } }
+                        },
+                        header = {
+                            ModelCleanupCard(cleanup,
+                                deleteCleanup = {
+                                    cleanup.forEach { ModelStorage.delete(context, it) }
+                                    cleanupStore.markOffered(activeKey)
+                                    modelsRevision++; revision++
+                                },
+                                dismissCleanup = { cleanupStore.markOffered(activeKey); modelsRevision++ })
+                        },
                     )
+                    }
                     Page.SpeechLink -> {
                         val uiState = when (val job = modelJob) {
                             is ModelImportJob.State.WaitingForWifi -> if (job.source == ModelImportJob.Source.Link) ModelLinkUiState.WaitingForWifi(job.totalBytes) else ModelLinkUiState.Empty
