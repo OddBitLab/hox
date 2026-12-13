@@ -1,0 +1,136 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android shows its own install confirmation; Hox never installs silently. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Whether the phone's network charges for data (unmetered Wi-Fi or not), so the speech model waits for Wi-Fi
+         unless the person chooses mobile data. Hex asks for nothing else about the network. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Settings > Keyboard > Offer my last screenshot asks for photos only there; the keyboard itself never asks.
+         Android 14 may grant the user-selected form instead of all images. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- Hex registers no non-exported dynamic receivers through ContextCompat (below Android 13 they need this
+         permission); register them directly instead. -->
+    <permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove" />
+    <uses-permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- The keyboard reads Android's personal dictionary (UserDictionary.Words), which only the enabled
+         input method may read; declared so package visibility never hides the provider. -->
+    <queries>
+        <provider android:authorities="user_dictionary" />
+        <!-- Settings › Keyboard names the autofill service Android uses; visibility must not hide its label. -->
+        <intent>
+            <action android:name="android.service.autofill.AutofillService" />
+        </intent>
+    </queries>
+    <application android:name=".HexApplication" android:label="@string/app_name" android:icon="@mipmap/ic_launcher"
+        android:theme="@style/HoxApp" android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules" android:usesCleartextTraffic="false" android:supportsRtl="true">
+        <activity android:name=".MainActivity" android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Files opened from Files, Drive, mail or the share sheet. Content decides whether this is a words file or
+             a speech model; the same activity draws both because forwarding can lose the provider's read grant. -->
+        <activity android:name=".files.OpenedFileActivity" android:exported="true" android:label="@string/words_open_label">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/vnd.anomaly.hex-words+json" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/gguf" />
+                <data android:mimeType="application/x-gguf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" android:pathPattern=".*\.gguf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.anomaly.hex-words+json" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/gguf" />
+                <data android:mimeType="application/x-gguf" />
+            </intent-filter>
+        </activity>
+        <!-- Shares an exported words file from Hex's cache (res/xml/words_files.xml); not exported, per-share grants. -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.words"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/words_files" />
+        </provider>
+        <!-- Verified update APKs handed to Android's installer, read-only and per-install grants. -->
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_files" />
+        </provider>
+        <!-- Clipboard images inserted into editors from Hex's no-backup folder. Read-only; never exported. -->
+        <provider android:name="com.oddbitlab.hox.keyboard.ClipboardImageProvider" android:authorities="${applicationId}.clipboard"
+            android:exported="false" android:grantUriPermissions="true" />
+        <!-- A problem report only when the person shares it from Settings › Problems & diagnostics. -->
+        <provider android:name="com.oddbitlab.hox.problems.ProblemFileProvider" android:authorities="${applicationId}.problems"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/problem_files" />
+        </provider>
+        <!-- Robolectric's Compose host for unit tests; it has no intent filter and is never user-visible. -->
+        <activity android:name="androidx.activity.ComponentActivity" android:exported="false" />
+        <service android:name=".keyboard.HexKeyboard" android:label="@string/app_name"
+            android:theme="@style/HoxIme" android:exported="true"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/input_method" />
+        </service>
+        <!-- Labs › Dictate from Quick Settings. Off in the manifest: the Labs switch enables the tile service, so with the
+             lab off Android offers no Hex tile. The sheet is Hex's own (not exported), in a task of its own so it opens
+             over the app in front rather than bringing Hex forward, and kept out of Recents. -->
+        <service android:name=".QuickDictationTile" android:exported="true" android:enabled="false"
+            android:label="@string/quick_tile" android:icon="@drawable/hex_mark"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <activity android:name=".QuickDictationActivity" android:exported="false" android:theme="@style/HoxSheet"
+            android:taskAffinity="" android:launchMode="singleTask" android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale" />
+        <!-- Labs › Keyboard › Answer apps' speech requests. Off in the manifest: the Labs switch enables it, so with the
+             lab off Android never offers Hex as a speech app. Exported because any app (SwiftKey's mic) may send the
+             request; it records only while its bar is on screen. Standard launch mode in the caller's task, so the
+             result goes back to it. -->
+        <activity android:name=".SpeechRequestActivity" android:exported="true" android:enabled="false"
+            android:theme="@style/HoxSheet" android:label="@string/app_name"
+            android:windowSoftInputMode="stateUnchanged|adjustNothing"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale">
+            <intent-filter>
+                <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- Labs › Dictation › Speech recognizer for apps. Off in the manifest: the Labs switch enables it, so with the lab
+             off Android never lists Hex as a speech recognizer. Exported because any app may bind it through
+             SpeechRecognizer; it records only between an app's startListening and its result, stopListening or cancel,
+             for that app (its attribution), which must hold the microphone permission too. -->
+        <service android:name=".HexRecognitionService" android:exported="true" android:enabled="false"
+            android:label="@string/app_name" tools:ignore="ExportedService">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="android.speech" android:resource="@xml/recognition_service" />
+        </service>
+    </application>
+</manifest>

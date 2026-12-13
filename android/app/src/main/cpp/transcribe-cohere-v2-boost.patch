@@ -1,0 +1,964 @@
+diff --git a/src/arch/cohere_v2/capabilities.cpp b/src/arch/cohere_v2/capabilities.cpp
+--- a/src/arch/cohere_v2/capabilities.cpp	2026-12-07 16:26:10.000000000 +0100
++++ b/src/arch/cohere_v2/capabilities.cpp	2026-12-09 11:27:07.453023358 +0100
+@@ -21,6 +21,7 @@
+     transcribe::set_feature(&model, TRANSCRIBE_FEATURE_CANCELLATION, true);
+     transcribe::set_feature(&model, TRANSCRIBE_FEATURE_LONG_FORM, true);
+     transcribe::set_feature(&model, TRANSCRIBE_FEATURE_TRANSCRIPT_STYLE, true);
++    transcribe::set_feature(&model, TRANSCRIBE_FEATURE_VOCABULARY, true);
+ }
+ 
+ }  // namespace transcribe::cohere_v2
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+--- a/src/arch/cohere_v2/model.cpp	2026-12-07 16:26:10.000000000 +0100
++++ b/src/arch/cohere_v2/model.cpp	2026-12-09 11:30:18.448769352 +0100
+@@ -26,13 +26,18 @@
+ #include "transcribe-log.h"
+ #include "transcribe-mel.h"
+ #include "transcribe-meta.h"
++#include "transcribe-phrase-boost.h"
++#include "transcribe-prompting.h"
++#include "transcribe-repetition-guard.h"
+ #include "weights.h"
+ 
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
++#include <cwctype>
+ #include <fstream>
+ #include <functional>
+ #include <initializer_list>
+@@ -492,6 +497,9 @@
+     DumpLevel                 dump    = DumpLevel::None;
+     int                       cap     = 0;  // total sequence cap (prompt included)
+     ggml_type                 kv_type = GGML_TYPE_F32;
++    transcribe::PhraseBoost   phrase_boost;
++    bool                      boost_active = false;
++    int                       empty_retry_tokens = 4;
+ 
+     bool want_words() const { return ts_kind == TRANSCRIBE_TIMESTAMPS_WORD; }
+ };
+@@ -516,6 +524,79 @@
+     return DumpLevel::None;
+ }
+ 
++// Vocabulary terms are plain text. The tokenizer's added control tokens must
++// never be smuggled into the phrase automaton through a term.
++bool has_control_token(const CohereV2Model * m, const std::vector<int32_t> & ids) {
++    for (int32_t id : ids) {
++        if (m->text.is_control(id)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++transcribe_status validate_boost_plain_text(CohereV2Model * m, const std::string & text, const char * what) {
++    if (text.empty()) {
++        return TRANSCRIBE_OK;
++    }
++    const std::vector<int32_t> ids = m->text.encode(text);
++    if (has_control_token(m, ids)) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
++                "cohere_v2: %s contains a control token; control tokens are not accepted in vocabulary terms", what);
++        return TRANSCRIBE_ERR_INVALID_ARG;
++    }
++    return TRANSCRIBE_OK;
++}
++
++// Flip the case of the first cased UTF-8 scalar. This follows the established
++// PhraseBoost convention: sentence position may change the first letter's
++// case, but all other letters must match exactly.
++std::string flip_first_case_utf8(const std::string & text) {
++    if (text.empty()) {
++        return text;
++    }
++    const unsigned char * s  = reinterpret_cast<const unsigned char *>(text.data());
++    size_t                n  = 1;
++    uint32_t              cp = s[0];
++    if ((s[0] & 0xe0) == 0xc0 && text.size() >= 2) {
++        cp = ((s[0] & 0x1f) << 6) | (s[1] & 0x3f);
++        n  = 2;
++    } else if ((s[0] & 0xf0) == 0xe0 && text.size() >= 3) {
++        cp = ((s[0] & 0x0f) << 12) | ((s[1] & 0x3f) << 6) | (s[2] & 0x3f);
++        n  = 3;
++    } else if ((s[0] & 0xf8) == 0xf0 && text.size() >= 4) {
++        cp = ((s[0] & 7) << 18) | ((s[1] & 0x3f) << 12) | ((s[2] & 0x3f) << 6) | (s[3] & 0x3f);
++        n  = 4;
++    }
++    if (cp > 0x10ffff) {
++        return text;
++    }
++    const wchar_t wc = static_cast<wchar_t>(cp);
++    const wchar_t fc = std::iswupper(wc) ? std::towlower(wc) : std::towupper(wc);
++    if (fc == wc) {
++        return text;
++    }
++    std::string out;
++    const uint32_t u = static_cast<uint32_t>(fc);
++    if (u < 0x80) {
++        out.push_back(static_cast<char>(u));
++    } else if (u < 0x800) {
++        out.push_back(static_cast<char>(0xc0 | (u >> 6)));
++        out.push_back(static_cast<char>(0x80 | (u & 0x3f)));
++    } else if (u < 0x10000) {
++        out.push_back(static_cast<char>(0xe0 | (u >> 12)));
++        out.push_back(static_cast<char>(0x80 | ((u >> 6) & 0x3f)));
++        out.push_back(static_cast<char>(0x80 | (u & 0x3f)));
++    } else {
++        out.push_back(static_cast<char>(0xf0 | (u >> 18)));
++        out.push_back(static_cast<char>(0x80 | ((u >> 12) & 0x3f)));
++        out.push_back(static_cast<char>(0x80 | ((u >> 6) & 0x3f)));
++        out.push_back(static_cast<char>(0x80 | (u & 0x3f)));
++    }
++    out += text.substr(n);
++    return out;
++}
++
+ transcribe_status make_run_config(CohereV2Session *             s,
+                                   CohereV2Model *               m,
+                                   const transcribe_run_params * params,
+@@ -578,6 +659,60 @@
+     if (s->n_ctx > 0 && s->n_ctx < rc.cap) {
+         rc.cap = s->n_ctx;
+     }
++
++    // Optional shallow-fusion vocabulary boost. TRANSCRIBE_COHERE_V2_BOOST is
++    // the continuation-piece bonus. TRANSCRIBE_COHERE_V2_FIRST_BOOST overrides
++    // the first-piece bonus; leaving it unset reproduces the earlier experiment
++    // where both were the same. This evaluation uses continuation 3.0 and
++    // first-piece bonuses 1.5/3.0.
++    float boost_score = 3.0f;
++    if (const char * v = transcribe::env::str("TRANSCRIBE_COHERE_V2_BOOST")) {
++        boost_score = std::strtof(v, nullptr);
++    }
++    float first_boost_score = 1.5f;
++    if (const char * v = transcribe::env::str("TRANSCRIBE_COHERE_V2_FIRST_BOOST")) {
++        first_boost_score = std::strtof(v, nullptr);
++    }
++    const std::vector<std::string> terms = transcribe::prompting::terms(params);
++    if (!terms.empty() && boost_score > 0.0f && std::isfinite(boost_score) && first_boost_score >= 0.0f &&
++        std::isfinite(first_boost_score)) {
++        std::vector<std::vector<int32_t>> phrases;
++        for (const std::string & term : terms) {
++            if (const transcribe_status st = validate_boost_plain_text(m, term, "vocabulary"); st != TRANSCRIBE_OK) {
++                return st;
++            }
++            std::vector<int32_t> ids = m->text.encode(term);
++            if (!ids.empty()) {
++                phrases.push_back(ids);
++            }
++            const std::string flipped = flip_first_case_utf8(term);
++            if (flipped != term) {
++                if (const transcribe_status st = validate_boost_plain_text(m, flipped, "vocabulary");
++                    st != TRANSCRIBE_OK) {
++                    return st;
++                }
++                std::vector<int32_t> fids = m->text.encode(flipped);
++                if (!fids.empty() && fids != ids) {
++                    phrases.push_back(std::move(fids));
++                }
++            }
++        }
++        rc.phrase_boost.build(phrases, boost_score, first_boost_score);
++        rc.boost_active = !rc.phrase_boost.empty();
++    }
++
++    // Whispered speech sometimes ends at <|endoftext|> or <|nospeech|> before
++    // any lexical token. Retry those decodes once with terminator tokens masked
++    // for the first K generated tokens. The environment variable is a local
++    // evaluation/debug override only; the production default is always on.
++    if (const char * v = transcribe::env::str("TRANSCRIBE_COHERE_V2_EMPTY_RETRY_TOKENS")) {
++        char * end = nullptr;
++        const long parsed = std::strtol(v, &end, 10);
++        if (end != v) {
++            rc.empty_retry_tokens = static_cast<int>(std::max(0L, std::min(16L, parsed)));
++        }
++    }
++
+     if (rc.cap < static_cast<int>(rc.prompt.size()) + 1) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: n_ctx %d leaves no room for the %zu-token prompt", kTag, rc.cap,
+                 rc.prompt.size());
+@@ -648,10 +783,68 @@
+ // Encoder pass of one piece of audio
+ // ---------------------------------------------------------------------------
+ 
++struct SpeechEnergyGate {
++    bool  has_speech = false;
++    bool  no_speech  = false;
++    float floor_rms  = 0.0f;  // mean of the five quietest 20 ms frames
++    float active_rms = 0.0f;  // mean of the five loudest 20 ms frames
++};
++
++// Small energy-VAD gate for the empty retry. Absolute energy alone cannot
++// separate a -30 dB whisper from a noise floor, and a stationary noise floor
++// must not trigger a decode that is explicitly forced away from end-of-text.
++// The gate therefore requires both a minimal absolute level and a 1.5x ratio
++// between the mean RMS of the five loudest and five quietest 20 ms frames.
++// On the 400-clip FLEURS EN+FR evaluation set the clean-speech ratio is at
++// least 16.1x, while stationary white noise measures at most about 1.21x.
++// The lower cut admits whispered speech only a few dB above its noise floor
++// instead of rejecting it.
++SpeechEnergyGate measure_speech_energy(const float * pcm, size_t n_samples, int sample_rate) {
++    constexpr float k_min_active_rms                  = 3.0e-5f;  // about -90.5 dBFS
++    constexpr float k_min_dynamic_ratio               = 1.5f;
++    constexpr float k_no_speech_active_rms            = 3.0e-5f;  // about -90.5 dBFS
++    constexpr float k_no_speech_low_active_rms        = 1.0e-4f;  // -80 dBFS
++    constexpr float k_no_speech_max_dynamic_ratio     = 1.2f;
++    SpeechEnergyGate gate;
++    const size_t frame = static_cast<size_t>(std::max(sample_rate / 50, 1));  // 20 ms
++    const size_t count = n_samples / frame;
++    if (pcm == nullptr || count == 0) {
++        return gate;
++    }
++    std::vector<float> rms(count);
++    for (size_t i = 0; i < count; ++i) {
++        double sum = 0.0;
++        const float * fr = pcm + i * frame;
++        for (size_t j = 0; j < frame; ++j) {
++            sum += static_cast<double>(fr[j]) * fr[j];
++        }
++        rms[i] = static_cast<float>(std::sqrt(sum / frame));
++    }
++    std::sort(rms.begin(), rms.end());
++    const size_t edge_count = std::min<size_t>(5, rms.size());
++    double floor_sum        = 0.0;
++    double active_sum       = 0.0;
++    for (size_t i = 0; i < edge_count; ++i) {
++        floor_sum += rms[i];
++        active_sum += rms[rms.size() - 1 - i];
++    }
++    gate.floor_rms     = static_cast<float>(floor_sum / edge_count);
++    gate.active_rms    = static_cast<float>(active_sum / edge_count);
++    const float floor         = std::max(gate.floor_rms, 1.0e-7f);
++    const float dynamic_ratio = gate.active_rms / floor;
++    gate.has_speech           = gate.active_rms >= k_min_active_rms && gate.active_rms >= k_min_dynamic_ratio * floor;
++    const bool stationary_low = gate.active_rms < k_no_speech_low_active_rms &&
++                                dynamic_ratio < k_no_speech_max_dynamic_ratio;
++    gate.no_speech            = gate.active_rms < k_no_speech_active_rms || stationary_low;
++    return gate;
++}
++
+ struct Encoded {
+     int                n_mel_valid = 0;  // L
+     int                T_full      = 0;
+     int                T_valid     = 0;
++    double             audio_s     = 0.0;
++    SpeechEnergyGate   speech_gate;
+     std::vector<float> enc_dec;  // [T_valid, D] row-major
+     std::vector<float> ctc;      // [T_full, n_classes] (heads)
+     std::vector<float> wbh;      // [L, 2] (heads)
+@@ -683,7 +876,9 @@
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
+     const int64_t t_mel0 = ggml_time_us();
+-    int           n_mels = 0, T_mel = 0;
++    out.audio_s        = static_cast<double>(n_samples) / hp.fe_sample_rate;
++    out.speech_gate    = measure_speech_energy(pcm, n_samples, hp.fe_sample_rate);
++    int                n_mels = 0, T_mel = 0;
+     if (const auto st = m->mel->compute(pcm, n_samples, s->mel_buf, n_mels, T_mel); st != TRANSCRIBE_OK) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: mel frontend failed (%s)", kTag, transcribe_status_string(st));
+         return st;
+@@ -816,18 +1011,104 @@
+ 
+ struct StreamOut {
+     std::vector<int32_t> generated;  // without eos
+-    bool                 eos       = false;
+-    bool                 truncated = false;
++    std::vector<uint8_t> boosted;    // parallel: the phrase automaton positively adjusted this piece
++    bool                 eos        = false;
++    bool                 truncated  = false;
++    bool                 repetition = false;
++    int                  cap        = 0;  // effective sequence cap, prompt included
+ };
+ 
++// Six tokens/s cut the end of sentences from fast speakers on public clips
++// (2 of 4,168 French, 1 of 12,643 AMI). Ten tokens/s plus a 16-token
++// short-clip allowance cuts none of those and adds no runaway text there;
++// the repetition backstop stops loops and this only bounds the rest before
++// the 512-token model cap.
++constexpr double k_duration_cap_tokens_per_sec = 10.0;
++constexpr double k_duration_cap_bias_tokens    = 16.0;
++
++int duration_generation_cap(double audio_s, int prompt_len, int sequence_cap) {
++    const int room = std::max(sequence_cap - prompt_len, 1);
++    const int fit  = static_cast<int>(std::floor(k_duration_cap_tokens_per_sec * audio_s + k_duration_cap_bias_tokens));
++    return std::max(1, std::min(room, fit));
++}
++
+ struct DecodeRequest {
+-    const std::vector<int32_t> * prompt    = nullptr;
+-    int                          cap       = 0;
+-    ggml_type                    kv_type   = GGML_TYPE_F32;
+-    DumpLevel                    dump      = DumpLevel::None;  // single stream only
+-    bool                         long_form = false;
++    const std::vector<int32_t> *       prompt    = nullptr;
++    int                                cap       = 0;
++    ggml_type                          kv_type   = GGML_TYPE_F32;
++    DumpLevel                          dump      = DumpLevel::None;  // single stream only
++    bool                               long_form = false;
++    const transcribe::PhraseBoost *    boost     = nullptr;
++    int                                empty_retry_tokens     = 0;  // wrapper: retry empty speech with K masked tokens
++    int                                block_terminal_tokens  = 0;  // this pass: mask terminating tokens for K tokens
+ };
+ 
++int32_t host_argmax(const float * x, int n) {
++    int32_t best = 0;
++    for (int i = 1; i < n; ++i) {
++        if (x[i] > x[best]) {
++            best = i;
++        }
++    }
++    return best;
++}
++
++constexpr const char * k_word_start_piece = "\xE2\x96\x81";
++
++bool piece_starts_word(const std::string & piece) {
++    return piece.compare(0, 3, k_word_start_piece) == 0;
++}
++
++void add_mask_token(std::vector<int32_t> & out, int32_t token) {
++    if (std::find(out.begin(), out.end(), token) == out.end()) {
++        out.push_back(token);
++    }
++}
++
++std::vector<int32_t> boosted_repeat_mask_tokens(CohereV2Model * m, const StreamOut & out) {
++    std::vector<int32_t> masks;
++    const int            n      = static_cast<int>(out.generated.size());
++    const int            n_tok  = std::min(m->hparams.vocab_size, m->text.n_tokens());
++    for (const transcribe::BoostedRepeatBlock & repeat : transcribe::boosted_repetition_blocks(out.generated, out.boosted)) {
++        if (repeat.block > n || repeat.start_token < 0 || repeat.start_token >= n_tok) {
++            continue;
++        }
++        const int32_t * tail = out.generated.data() + n - repeat.block;
++        if (!piece_starts_word(m->text.token(repeat.start_token))) {
++            continue;
++        }
++        int words = 0;
++        bool valid = true;
++        for (int i = 0; i < repeat.block; ++i) {
++            if (tail[i] < 0 || tail[i] >= n_tok) {
++                valid = false;
++                break;
++            }
++            if (piece_starts_word(m->text.token(tail[i]))) {
++                ++words;
++            }
++        }
++        if (!valid || words < 1 || words > 3) {
++            continue;
++        }
++        const std::string repeated = detail::casefold(m->text.tokens_to_string(tail, static_cast<size_t>(repeat.block)));
++        if (repeated.empty()) {
++            continue;
++        }
++        add_mask_token(masks, repeat.start_token);
++        for (int32_t piece = 0; piece < n_tok; ++piece) {
++            const std::string surface = detail::casefold(m->text.tokens_to_string(&piece, 1));
++            if (!surface.empty() && surface.size() <= repeated.size() &&
++                repeated.compare(0, surface.size(), surface) == 0) {
++                add_mask_token(masks, piece);
++            } else if ((m->text.token(piece) == k_word_start_piece || m->text.token(piece) == "<0x20>")) {
++                add_mask_token(masks, piece);
++            }
++        }
++    }
++    return masks;
++}
++
+ KvCache * ensure_cache(CohereV2Session * s, CohereV2Model * m, size_t idx, int n_ctx, int T, ggml_type type) {
+     if (s->caches.size() <= idx) {
+         s->caches.resize(idx + 1);
+@@ -844,26 +1125,56 @@
+     return c.get();
+ }
+ 
++bool is_retry_terminal_token(const CohereV2Model * m, int32_t id) {
++    if (id == m->hparams.eos_id) {
++        return true;
++    }
++    if (!m->text.is_control(id)) {
++        return false;
++    }
++    const std::string & piece = m->text.token(id);
++    // <|nospeech|> is the model's other explicit give-up token. Padding and
++    // any endof* control token are also terminal/non-lexical for this purpose.
++    return piece == "<|nospeech|>" || piece == "<pad>" || piece.find("endof") != std::string::npos ||
++           piece.find("end_of") != std::string::npos;
++}
++
++std::vector<int32_t> retry_terminal_tokens(const CohereV2Model * m) {
++    std::vector<int32_t> out;
++    for (int32_t id = 0; id < m->text.n_tokens(); ++id) {
++        if (is_retry_terminal_token(m, id)) {
++            out.push_back(id);
++        }
++    }
++    return out;
++}
++
+ // Runs the prompt prefill and greedy steps for every stream (encs[i] ->
+-// cache i). Stops a stream at eos or when its sequence reaches req.cap
+-// (truncated). Polls cancellation between steps; on abort returns
+-// TRANSCRIBE_ERR_ABORTED with the tokens generated so far in `outs`.
+-//
+-// No repetition stop (transcribe::stop_on_repetition): the reference
+-// generate() has none, and parity comes first; a looping transcript runs to
+-// the cap and is reported as truncated.
+-transcribe_status decode_streams(CohereV2Session *                    s,
+-                                 CohereV2Model *                      m,
+-                                 const std::vector<const Encoded *> & encs,
+-                                 const DecodeRequest &                req,
+-                                 std::vector<StreamOut> &             outs) {
++// cache i). Stops a stream at eos, when its sequence reaches the lower of
++// req.cap and its audio-duration generation cap (truncated), or when the
++// repetition backstop fires. Before each argmax, the first token of a fourth
++// consecutive copy of a short token n-gram is masked; this penalty applies to
++// baseline and vocabulary-boosted decoding alike. Polls cancellation between
++// steps; on abort returns TRANSCRIBE_ERR_ABORTED with the tokens generated so
++// far in `outs`.
++transcribe_status decode_streams_once(CohereV2Session *                    s,
++                                      CohereV2Model *                      m,
++                                      const std::vector<const Encoded *> & encs,
++                                      const DecodeRequest &                req,
++                                      std::vector<StreamOut> &             outs) {
+     const HParams &              hp     = m->hparams;
+     const std::vector<int32_t> & prompt = *req.prompt;
+     const int                    B      = static_cast<int>(encs.size());
+     const int                    P      = static_cast<int>(prompt.size());
+     const int                    eos    = hp.eos_id;
+     const bool                   single = (B == 1);
++    const std::vector<int32_t>   retry_masked =
++        req.block_terminal_tokens > 0 ? retry_terminal_tokens(m) : std::vector<int32_t>{};
+     outs.assign(B, StreamOut{});
++    for (int b = 0; b < B; ++b) {
++        const int gen_cap = duration_generation_cap(encs[b]->audio_s, P, req.cap);
++        outs[b].cap       = std::min(req.cap, P + gen_cap);
++    }
+ 
+     if (const auto st = ensure_sched(s, m); st != TRANSCRIBE_OK) {
+         return st;
+@@ -903,7 +1214,10 @@
+     };
+ 
+     // ---- prefill (step 0) ----
++    const bool           boost_active = req.boost != nullptr && !req.boost->empty();
+     std::vector<int32_t> next(B, 0);
++    std::vector<uint8_t> next_boosted(B, 0);
++    std::vector<int>     boost_state(B, transcribe::PhraseBoost::root);
+     {
+         DecodeOptions opt;
+         opt.n_tok         = P;
+@@ -928,10 +1242,34 @@
+         if (single && req.long_form && req.dump != DumpLevel::None) {
+             transcribe::debug::dump_tensor("dec.logits_raw", dg.logits, kTag);
+         }
+-        std::vector<int32_t> am(static_cast<size_t>(P) * B);
+-        ggml_backend_tensor_get(dg.argmax, am.data(), 0, am.size() * sizeof(int32_t));
++        if ((req.boost != nullptr && !req.boost->empty()) || !retry_masked.empty()) {
++            const size_t V = static_cast<size_t>(hp.vocab_size);
++            std::vector<float> logits(V * static_cast<size_t>(P) * B);
++            ggml_backend_tensor_get(dg.logits, logits.data(), 0, logits.size() * sizeof(float));
++            for (int b = 0; b < B; ++b) {
++                float * col = logits.data() + (static_cast<size_t>(b) * P + (P - 1)) * V;
++                if (req.boost != nullptr && !req.boost->empty()) {
++                    req.boost->apply(boost_state[b], col, hp.vocab_size, -1);
++                }
++                for (const int32_t token : retry_masked) {
++                    if (token >= 0 && token < hp.vocab_size) {
++                        col[token] = -1.0e30f;
++                    }
++                }
++                next[b] = host_argmax(col, hp.vocab_size);
++            }
++        } else {
++            std::vector<int32_t> am(static_cast<size_t>(P) * B);
++            ggml_backend_tensor_get(dg.argmax, am.data(), 0, am.size() * sizeof(int32_t));
++            for (int b = 0; b < B; ++b) {
++                next[b] = am[static_cast<size_t>(b) * P + (P - 1)];
++            }
++        }
+         for (int b = 0; b < B; ++b) {
+-            next[b]           = am[static_cast<size_t>(b) * P + (P - 1)];
++            if (boost_active) {
++                next_boosted[b] = req.boost->delta(boost_state[b], next[b]) > 0.0f;
++                boost_state[b]  = req.boost->next(boost_state[b], next[b]);
++            }
+             streams[b].n_past = P;
+         }
+     }
+@@ -943,7 +1281,8 @@
+             outs[b].eos = true;
+         } else {
+             outs[b].generated.push_back(next[b]);
+-            if (P + 1 >= req.cap) {
++            outs[b].boosted.push_back(next_boosted[b]);
++            if (P + 1 >= outs[b].cap) {
+                 outs[b].truncated = true;  // the sequence is full without eos
+             } else {
+                 active.push_back(b);
+@@ -1046,11 +1385,57 @@
+             transcribe::debug::dump_host_f32("dec.logits_raw.gen8", lg.data(), static_cast<long long>(lg.size()), shape,
+                                              2, kTag);
+         }
+-        std::vector<int32_t> am(static_cast<size_t>(nb));
+-        ggml_backend_tensor_get(dg.argmax, am.data(), 0, am.size() * sizeof(int32_t));
++        std::vector<int32_t>              am(static_cast<size_t>(nb));
++        std::vector<std::vector<int32_t>> repeat_masked(static_cast<size_t>(nb));
++        std::vector<char>                 terminal_masked(static_cast<size_t>(nb), 0);
++        bool                              host_select = boost_active;
++        for (int i = 0; i < nb; ++i) {
++            repeat_masked[static_cast<size_t>(i)] = transcribe::repetition_start_tokens(outs[active[i]].generated);
++            if (boost_active) {
++                for (const int32_t token : boosted_repeat_mask_tokens(m, outs[active[i]])) {
++                    add_mask_token(repeat_masked[static_cast<size_t>(i)], token);
++                }
++            }
++            terminal_masked[static_cast<size_t>(i)] =
++                !retry_masked.empty() &&
++                outs[active[i]].generated.size() < static_cast<size_t>(req.block_terminal_tokens);
++            host_select = host_select || !repeat_masked[static_cast<size_t>(i)].empty() ||
++                          terminal_masked[static_cast<size_t>(i)] != 0;
++        }
++        if (host_select) {
++            const size_t V = static_cast<size_t>(hp.vocab_size);
++            std::vector<float> logits(V * static_cast<size_t>(nb));
++            ggml_backend_tensor_get(dg.logits, logits.data(), 0, logits.size() * sizeof(float));
++            for (int i = 0; i < nb; ++i) {
++                float * col = logits.data() + static_cast<size_t>(i) * V;
++                if (boost_active) {
++                    req.boost->apply(boost_state[active[i]], col, hp.vocab_size, -1);
++                }
++                for (const int32_t token : repeat_masked[static_cast<size_t>(i)]) {
++                    if (token >= 0 && token < hp.vocab_size) {
++                        col[token] = -1.0e30f;
++                    }
++                }
++                if (terminal_masked[static_cast<size_t>(i)] != 0) {
++                    for (const int32_t token : retry_masked) {
++                        if (token >= 0 && token < hp.vocab_size) {
++                            col[token] = -1.0e30f;
++                        }
++                    }
++                }
++                am[i] = host_argmax(col, hp.vocab_size);
++            }
++        } else {
++            ggml_backend_tensor_get(dg.argmax, am.data(), 0, am.size() * sizeof(int32_t));
++        }
+         std::vector<int> still;
+         for (int i = 0; i < nb; ++i) {
+-            const int b = active[i];
++            const int b             = active[i];
++            uint8_t   token_boosted = 0;
++            if (boost_active) {
++                token_boosted = req.boost->delta(boost_state[b], am[i]) > 0.0f;
++                boost_state[b] = req.boost->next(boost_state[b], am[i]);
++            }
+             streams[b].n_past += 1;
+             const int cur_len = streams[b].n_past + 1;  // sequence length incl. this token
+             if (am[i] == eos) {
+@@ -1058,7 +1443,12 @@
+                 continue;
+             }
+             outs[b].generated.push_back(am[i]);
+-            if (cur_len >= req.cap) {
++            outs[b].boosted.push_back(token_boosted);
++            if (transcribe::stop_on_repetition(outs[b].generated, "cohere_v2 decode")) {
++                outs[b].repetition = true;
++                continue;
++            }
++            if (cur_len >= outs[b].cap) {
+                 outs[b].truncated = true;
+                 continue;
+             }
+@@ -1095,6 +1485,73 @@
+     return TRANSCRIBE_OK;
+ }
+ 
++// Decode with the production empty-whisper retry. The first pass is exactly
++// the normal greedy decode. Only when it produced no letter/number (empty or
++// punctuation-only text) and the PCM energy gate saw non-stationary speech-like
++// energy do we decode that stream once more with end-of-text/no-speech tokens
++// masked for the first K output tokens. Non-empty first passes are never
++// re-decoded, so normal speech keeps the bit-identical tokens of the old path.
++transcribe_status decode_streams(CohereV2Session *                    s,
++                                 CohereV2Model *                      m,
++                                 const std::vector<const Encoded *> & encs,
++                                 const DecodeRequest &                req,
++                                 std::vector<StreamOut> &             outs) {
++    DecodeRequest first = req;
++    first.block_terminal_tokens = 0;
++    const transcribe_status first_status = decode_streams_once(s, m, encs, first, outs);
++    if (first_status != TRANSCRIBE_OK) {
++        return first_status;
++    }
++    for (int b = 0; b < static_cast<int>(encs.size()) && b < static_cast<int>(outs.size()); ++b) {
++        if (encs[b]->speech_gate.no_speech) {
++            outs[static_cast<size_t>(b)].generated.clear();
++            outs[static_cast<size_t>(b)].eos        = true;
++            outs[static_cast<size_t>(b)].truncated  = false;
++            outs[static_cast<size_t>(b)].repetition = false;
++        }
++    }
++    if (req.empty_retry_tokens <= 0) {
++        return first_status;
++    }
++
++    std::vector<int> retry_idx;
++    for (int b = 0; b < static_cast<int>(encs.size()) && b < static_cast<int>(outs.size()); ++b) {
++        const std::string text = m->text.decode(outs[b].generated.data(), outs[b].generated.size());
++        if (!has_word_character(text) && encs[b]->speech_gate.has_speech) {
++            retry_idx.push_back(b);
++        }
++    }
++    if (retry_idx.empty()) {
++        return first_status;
++    }
++
++    std::vector<const Encoded *> retry_encs;
++    retry_encs.reserve(retry_idx.size());
++    for (const int b : retry_idx) {
++        retry_encs.push_back(encs[b]);
++    }
++    DecodeRequest retry = req;
++    retry.empty_retry_tokens    = 0;
++    retry.block_terminal_tokens = req.empty_retry_tokens;
++    std::vector<StreamOut> retry_outs;
++    const transcribe_status retry_status = decode_streams_once(s, m, retry_encs, retry, retry_outs);
++    if (retry_status == TRANSCRIBE_ERR_ABORTED) {
++        return retry_status;
++    }
++    if (retry_status != TRANSCRIBE_OK) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_WARN, "%s: empty-output retry failed (%s); keeping the original empty output", kTag,
++                transcribe_status_string(retry_status));
++        return first_status;
++    }
++    for (size_t i = 0; i < retry_idx.size() && i < retry_outs.size(); ++i) {
++        const std::string retry_text = m->text.decode(retry_outs[i].generated.data(), retry_outs[i].generated.size());
++        if (has_word_character(retry_text)) {
++            outs[static_cast<size_t>(retry_idx[i])] = std::move(retry_outs[i]);
++        }
++    }
++    return first_status;
++}
++
+ // ---------------------------------------------------------------------------
+ // Results
+ // ---------------------------------------------------------------------------
+@@ -1106,6 +1563,8 @@
+     std::string              align_error;
+     int                      n_mel_valid = 0;
+     bool                     truncated   = false;
++    bool                     repetition  = false;
++    int                      cap         = 0;
+ };
+ 
+ void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, bool dump, PieceResult & pr) {
+@@ -1294,15 +1753,19 @@
+         const int64_t          t_dec0 = ggml_time_us();
+         std::vector<StreamOut> outs;
+         DecodeRequest          dr;
+-        dr.prompt    = &rc.prompt;
+-        dr.cap       = rc.cap;
+-        dr.kv_type   = rc.kv_type;
+-        dr.dump      = dump;
+-        dr.long_form = long_form;
+-        st           = decode_streams(s, m, { &enc }, dr, outs);
++        dr.prompt             = &rc.prompt;
++        dr.cap                = rc.cap;
++        dr.kv_type            = rc.kv_type;
++        dr.dump               = dump;
++        dr.long_form          = long_form;
++        dr.boost              = rc.boost_active ? &rc.phrase_boost : nullptr;
++        dr.empty_retry_tokens = rc.empty_retry_tokens;
++        st                    = decode_streams(s, m, { &enc }, dr, outs);
+         if (!outs.empty()) {
+-            pr.text      = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
+-            pr.truncated = outs[0].truncated;
++            pr.text       = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
++            pr.truncated  = outs[0].truncated;
++            pr.repetition = outs[0].repetition;
++            pr.cap        = outs[0].cap;
+         }
+         if (st == TRANSCRIBE_OK && rc.want_words()) {
+             align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);
+@@ -1328,12 +1791,14 @@
+         return err;
+     }
+     for (const auto & p : pieces) {
+-        if (p.truncated) {
++        if (p.repetition) {
++            s->mark_repetition_stop();
++        } else if (p.truncated) {
+             s->was_truncated = true;
+             log_msg(TRANSCRIBE_LOG_LEVEL_WARN,
+                     "%s: output truncated at the %d-token sequence cap before end-of-text; transcript may be "
+                     "incomplete",
+-                    kTag, rc.cap);
++                    kTag, p.cap > 0 ? p.cap : rc.cap);
+         }
+     }
+     log_alignment_errors(pieces);
+@@ -1470,12 +1935,14 @@
+         const int64_t          t_dec0 = ggml_time_us();
+         std::vector<StreamOut> outs;
+         DecodeRequest          dr;
+-        dr.prompt          = &rc.prompt;
+-        dr.cap             = rc.cap;
+-        dr.kv_type         = rc.kv_type;
+-        const auto    st   = decode_streams(s, m, ep, dr, outs);
+-        const int64_t dt   = ggml_time_us() - t_dec0;
+-        const int64_t dper = dt / static_cast<int64_t>(ok_idx.size());
++        dr.prompt             = &rc.prompt;
++        dr.cap                = rc.cap;
++        dr.kv_type            = rc.kv_type;
++        dr.boost              = rc.boost_active ? &rc.phrase_boost : nullptr;
++        dr.empty_retry_tokens = rc.empty_retry_tokens;
++        const auto st         = decode_streams(s, m, ep, dr, outs);
++        const int64_t dt      = ggml_time_us() - t_dec0;
++        const int64_t dper    = dt / static_cast<int64_t>(ok_idx.size());
+         for (size_t i = 0; i < ok_idx.size(); ++i) {
+             const int b = ok_idx[i];
+             if (i >= outs.size()) {
+@@ -1485,6 +1952,8 @@
+             pr.n_mel_valid = encs[b].n_mel_valid;
+             pr.text        = m->text.decode(outs[i].generated.data(), outs[i].generated.size());
+             pr.truncated   = outs[i].truncated;
++            pr.repetition  = outs[i].repetition;
++            pr.cap         = outs[i].cap;
+             if (st == TRANSCRIBE_OK && rc.want_words()) {
+                 align_piece(m, rc, encs[b], false, pr);
+             }
+@@ -1500,11 +1969,15 @@
+             } else if (st != TRANSCRIBE_OK) {
+                 rs.status     = st;
+                 rs.has_result = false;
++            } else if (pieces[0].repetition) {
++                rs.status = TRANSCRIBE_ERR_OUTPUT_REPETITION;
++                any_trunc = true;
+             } else if (pieces[0].truncated) {
+                 rs.status = TRANSCRIBE_ERR_OUTPUT_TRUNCATED;
+                 any_trunc = true;
+                 log_msg(TRANSCRIBE_LOG_LEVEL_WARN,
+-                        "%s: utterance %d truncated at the %d-token sequence cap before end-of-text", kTag, b, rc.cap);
++                        "%s: utterance %d truncated at the %d-token sequence cap before end-of-text", kTag, b,
++                        pieces[0].cap > 0 ? pieces[0].cap : rc.cap);
+             }
+             done[b] = 1;
+         }
+@@ -1540,7 +2013,7 @@
+         s->was_truncated         = false;
+         s->stopped_on_repetition = false;
+         const auto st = transcribe_one(s, m, pcm[b], static_cast<size_t>(n_samples[b]), rc, /*allow_dumps=*/false);
+-        any_trunc     = any_trunc || st == TRANSCRIBE_ERR_OUTPUT_TRUNCATED;
++        any_trunc = any_trunc || st == TRANSCRIBE_ERR_OUTPUT_TRUNCATED || st == TRANSCRIBE_ERR_OUTPUT_REPETITION;
+         if (st == TRANSCRIBE_OK || s->has_result) {
+             results[b] = s->capture_result(st);
+         } else {
+diff --git a/src/arch/cohere_v2/text.cpp b/src/arch/cohere_v2/text.cpp
+--- a/src/arch/cohere_v2/text.cpp	2026-12-07 16:26:10.000000000 +0100
++++ b/src/arch/cohere_v2/text.cpp	2026-12-09 11:27:07.457724590 +0100
+@@ -788,6 +788,10 @@
+            (token_type_[id] == kTokenTypeControl || token_type_[id] == kTokenTypeUnknown);
+ }
+ 
++bool TextProcessor::is_control(int32_t id) const {
++    return id >= 0 && static_cast<size_t>(id) < token_type_.size() && token_type_[id] == kTokenTypeControl;
++}
++
+ const std::string & TextProcessor::token(int32_t id) const {
+     static const std::string empty;
+     return id >= 0 && static_cast<size_t>(id) < tokens_.size() ? tokens_[id] : empty;
+@@ -1201,6 +1205,17 @@
+     return s.substr(begin, end - begin);
+ }
+ 
++bool has_word_character(const std::string & text) {
++    for (size_t i = 0; i < text.size();) {
++        const uint32_t cp = utf8_next(text.data(), text.size(), i);
++        const char     mc = major_class(cp);
++        if (mc == 'L' || mc == 'N') {
++            return true;
++        }
++    }
++    return false;
++}
++
+ namespace detail {
+ 
+ std::string nfkc(const std::string & s) {
+diff --git a/src/arch/cohere_v2/text.h b/src/arch/cohere_v2/text.h
+--- a/src/arch/cohere_v2/text.h	2026-12-07 16:26:10.000000000 +0100
++++ b/src/arch/cohere_v2/text.h	2026-12-09 11:27:07.459833942 +0100
+@@ -70,6 +70,7 @@
+                            bool &                 label_error) const;
+ 
+     bool is_special(int32_t id) const;
++    bool is_control(int32_t id) const;
+ 
+     int n_tokens() const { return static_cast<int>(tokens_.size()); }
+ 
+@@ -126,6 +127,10 @@
+ // Python `str.strip()` (Unicode whitespace as Python's str.isspace).
+ std::string py_strip(const std::string & s);
+ 
++// True when the string contains at least one Unicode letter or number. The
++// empty-retry path uses this to treat punctuation-only decoder output as empty.
++bool has_word_character(const std::string & text);
++
+ // Internals exposed for tests/cohere_v2_text_check.cpp only.
+ namespace detail {
+ 
+diff --git a/src/transcribe-phrase-boost.cpp b/src/transcribe-phrase-boost.cpp
+--- a/src/transcribe-phrase-boost.cpp	2026-12-07 16:26:10.000000000 +0100
++++ b/src/transcribe-phrase-boost.cpp	2026-12-09 11:27:07.461935358 +0100
+@@ -22,7 +22,7 @@
+     return (it != c.end() && it->first == token) ? it->second : -1;
+ }
+ 
+-void PhraseBoost::build(const std::vector<std::vector<int32_t>> & phrases, float score) {
++void PhraseBoost::build(const std::vector<std::vector<int32_t>> & phrases, float score, float first_score) {
+     nodes_.assign(1, Node{});
+     edges_.clear();
+     score_ = score;
+@@ -39,7 +39,7 @@
+             if (next < 0) {
+                 next = static_cast<int>(nodes_.size());
+                 Node node;
+-                node.earned = nodes_[static_cast<size_t>(state)].earned + (state == root ? 0.0f : score);
++                node.earned = nodes_[static_cast<size_t>(state)].earned + (state == root ? first_score : score);
+                 nodes_.push_back(node);
+                 end.push_back(false);
+                 auto & c = nodes_[static_cast<size_t>(state)].children;
+diff --git a/src/transcribe-phrase-boost.h b/src/transcribe-phrase-boost.h
+--- a/src/transcribe-phrase-boost.h	2026-12-07 16:26:10.000000000 +0100
++++ b/src/transcribe-phrase-boost.h	2026-12-09 11:27:07.463960090 +0100
+@@ -30,10 +30,10 @@
+   public:
+     // Builds the automaton. Empty phrases are ignored; duplicates merge.
+     // `score` is in logit units (natural log), applied per matched token after
+-    // a term's first one: the first piece is often a short, common word start,
+-    // and a bonus there rewrites ordinary words. A term is completed once the
+-    // model has begun it, and nothing is started for it.
+-    void build(const std::vector<std::vector<int32_t>> & phrases, float score);
++    // a term's first one. `first_score` is the optional bonus for the first
++    // piece; the conservative default is zero because the first piece is often
++    // a short, common word start, and a bonus there rewrites ordinary words.
++    void build(const std::vector<std::vector<int32_t>> & phrases, float score, float first_score = 0.0f);
+ 
+     bool empty() const { return nodes_.size() <= 1; }
+ 
+diff --git a/src/transcribe-repetition-guard.h b/src/transcribe-repetition-guard.h
+--- a/src/transcribe-repetition-guard.h	2026-12-07 16:26:10.000000000 +0100
++++ b/src/transcribe-repetition-guard.h	2026-12-09 11:30:18.450192679 +0100
+@@ -78,6 +78,104 @@
+     return n;
+ }
+ 
++// Consecutive-copy cap used as a decode-time penalty: after three copies of
++// one token n-gram, the first token of a fourth copy is masked. The cap is on
++// token pieces, not words, because greedy decoders only see pieces. Sixty-four
++// pieces covers word and short-sentence loops; the budget guard below remains
++// the backstop for longer paragraph loops.
++constexpr int k_no_repeat_copies    = 3;
++constexpr int k_no_repeat_max_block = 64;
++
++inline bool repetition_guard_enabled();
++
++// True when ids ends in `copies` consecutive copies of a `block`-token block.
++inline bool tail_has_repeated_block(const int32_t * ids, int n, int block, int copies) {
++    const int span = block * copies;
++    if (block <= 0 || span > n) {
++        return false;
++    }
++    for (int i = n - 1; i >= n - span + block; --i) {
++        if (ids[i] != ids[i - block]) {
++            return false;
++        }
++    }
++    return true;
++}
++
++// Token ids that would start a (k_no_repeat_copies + 1)-th consecutive copy
++// of a repeating tail block. The same candidate can be reached through
++// overlapping block sizes; it is returned once.
++inline std::vector<int32_t> repetition_start_tokens(const int32_t * ids, int n) {
++    std::vector<int32_t> out;
++    if (!repetition_guard_enabled()) {
++        return out;
++    }
++    for (int block = 1; block <= k_no_repeat_max_block; ++block) {
++        if (!tail_has_repeated_block(ids, n, block, k_no_repeat_copies)) {
++            continue;
++        }
++        const int32_t token = ids[n - block];
++        if (std::find(out.begin(), out.end(), token) == out.end()) {
++            out.push_back(token);
++        }
++    }
++    return out;
++}
++
++inline std::vector<int32_t> repetition_start_tokens(const std::vector<int32_t> & ids) {
++    return repetition_start_tokens(ids.data(), static_cast<int>(ids.size()));
++}
++
++// Boost-active short-loop cap. The universal penalty above deliberately lets
++// three copies through because legitimate emphatic repetition exists. A
++// vocabulary-boosted greedy decode needs the tighter bar: once a short block
++// whose pieces were boosted has been emitted twice, the first token of a
++// third copy is masked. `boosted` is parallel to `ids` and marks whether the
++// phrase automaton positively adjusted that piece when it was emitted, so
++// natural repetitions that merely happen to be in the audio are unchanged.
++constexpr int k_boosted_no_repeat_copies    = 2;
++constexpr int k_boosted_no_repeat_max_block = 64;
++
++struct BoostedRepeatBlock {
++    int32_t start_token;
++    int     block;
++};
++
++inline std::vector<BoostedRepeatBlock> boosted_repetition_blocks(const int32_t * ids,
++                                                                 const uint8_t * boosted,
++                                                                 int             n) {
++    std::vector<BoostedRepeatBlock> out;
++    if (!repetition_guard_enabled() || boosted == nullptr) {
++        return out;
++    }
++    for (int block = 1; block <= k_boosted_no_repeat_max_block; ++block) {
++        if (!tail_has_repeated_block(ids, n, block, k_boosted_no_repeat_copies)) {
++            continue;
++        }
++        int copies = 1;
++        while ((copies + 1) * block <= n &&
++               std::equal(ids + n - block, ids + n, ids + n - (copies + 1) * block)) {
++            ++copies;
++        }
++        bool any_boosted = false;
++        for (int i = n - copies * block; i < n; ++i) {
++            any_boosted = any_boosted || boosted[i] != 0;
++        }
++        if (any_boosted) {
++            out.push_back(BoostedRepeatBlock{ ids[n - block], block });
++        }
++    }
++    return out;
++}
++
++inline std::vector<BoostedRepeatBlock> boosted_repetition_blocks(const std::vector<int32_t> & ids,
++                                                                 const std::vector<uint8_t> & boosted) {
++    if (boosted.size() != ids.size()) {
++        return {};
++    }
++    return boosted_repetition_blocks(ids.data(), boosted.data(), static_cast<int>(ids.size()));
++}
++
+ // TRANSCRIBE_NO_REPETITION_GUARD=1 turns the guard off (reference parity).
+ inline bool repetition_guard_enabled() {
+     static const bool enabled = !env::flag("TRANSCRIBE_NO_REPETITION_GUARD");

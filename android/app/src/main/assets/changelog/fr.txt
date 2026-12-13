@@ -1,0 +1,59 @@
+# 0.3.17
+[New]
+- Une installation guidée repensée passe par l’information, le micro, la liste du clavier, la disposition du clavier, les photos et le presse-papiers, Mox et un premier essai avec ta voix.
+- Des cartes de disposition te permettent de choisir QWERTY, AZERTY, QWERTZ ou une autre disposition avec un aperçu de la première rangée de touches, dans l’installation et dans les réglages.
+- L’installation propose une étape en option pour autoriser l’accès aux photos pour tes captures d’écran et images récentes.
+- Un nouveau réglage permet d’afficher le presse-papiers et les propositions de collage dans les champs de mot de passe (désactivé par défaut ; les mots de passe et éléments sensibles ne sont toujours jamais enregistrés).
+- Mox est le modèle vocal conseillé et peut être téléchargé pendant l’installation avec barre de progression, pause, reprise et nouvel essai.
+- Une carte Nouveautés apparaît une fois après une mise à jour.
+- Les réglages ont une page À propos avec le journal des versions, les crédits et l’information sur la garantie.
+- Les réglages ont une page Modèles qui montre l’espace utilisé par les modèles vocaux.
+- Les modèles vocaux téléchargés qui ne sont pas actifs peuvent être supprimés après confirmation.
+- Hox vérifie les mises à jour signées de l’app et de Mox au plus une fois par jour, jamais sur les données mobiles. Tu peux essayer les nouvelles versions en avance ou revenir au Mox précédent.
+[Better]
+- L’installation et tous les écrans de réglages adoptent un style Material 3 plus clair avec des cartes regroupées, des icônes, des interrupteurs et des boutons bien centrés.
+- L’installation reprend à la première étape inachevée, gère le retour en arrière sans rien perdre et avance toute seule dès que le micro ou le clavier est prêt.
+- Un téléchargement de Mox interrompu reprend où il s’est arrêté.
+- Les fichiers Mox téléchargés sont vérifiés avant que Hox les utilise.
+- Quand un nouveau modèle a marché une fois, Hox peut proposer de supprimer les anciens fichiers qu’il remplace.
+[Fixed]
+- L’espace vide sous le clavier à la première ouverture avec la navigation à 3 boutons, l’ordre des accents sur appui long (accent le plus courant en premier, chiffre à la fin), ainsi que la compacité de l’étape disposition et l’icône de la touche Hox sur l’écran d’essai.
+- La barre de progression de l’installation, les textes parasites et le message de réussite affiché trop tôt sur l’écran d’essai.
+- La transcription s’arrête plus correctement.
+- Les couleurs du clavier suivent le thème pendant que le clavier est ouvert.
+- Une proposition de texte copié reste présente quand le clavier est recréé.
+- Les suggestions du gestionnaire de mots de passe ont maintenant la même hauteur que les autres puces.
+- La page du presse-papiers reprend les gris du clavier.
+[Changed]
+- L’app est maintenant Hox, par The OddBit Lab.
+- Le mode automatique pour les langues reste le choix par défaut pendant l’installation et reste modifiable dans les réglages.
+- La politique de confidentialité, les crédits et les textes de diagnostic ont été mis à jour.
+
+# 0.3.16
+[New]
+- La transcription anglaise plus rapide peut utiliser le modèle Parakeet après un téléchargement explicite.
+- Les modèles vocaux Cohere importés peuvent être choisis dans les réglages.
+[Better]
+- Les téléchargements de modèles vocaux peuvent reprendre après une interruption.
+- Les choix de langue suivent mieux le téléphone et le clavier.
+[Fixed]
+- Plusieurs problèmes de clavier et de transcription.
+
+# 0.3.15
+[Better]
+- La réduction de bruit, la détection de voix et le démarrage de la transcription ont été améliorés.
+- Plusieurs langues de clavier ont été ajoutées.
+[Fixed]
+- Plusieurs problèmes de clavier et de transcription.
+
+# 0.3.14
+[Better]
+- Le clavier, les outils du presse-papiers et les réglages ont été améliorés.
+[Fixed]
+- Plusieurs problèmes de clavier et de transcription.
+
+# 0.3.13
+[New]
+- L’historique du presse-papiers et les propositions de texte copié ont été ajoutés.
+[Better]
+- Le nettoyage du texte et les suggestions du clavier ont été améliorés.

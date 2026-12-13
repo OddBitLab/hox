@@ -1,0 +1,97 @@
+diff --git a/include/transcribe.h b/include/transcribe.h
+index ec27904..29940c7 100644
+--- a/include/transcribe.h
++++ b/include/transcribe.h
+@@ -1922,6 +1922,12 @@ TRANSCRIBE_API void transcribe_set_abort_callback(struct transcribe_session * se
+                                                   transcribe_abort_callback   cb,
+                                                   void *                      user_data);
+ 
++/*
++ * Optional CPU core affinity bitmask (bit i = core i, 0 = unrestricted) for
++ * the session's persistent CPU threadpool. Takes effect on the next run.
++ */
++TRANSCRIBE_API void transcribe_set_cpu_mask(struct transcribe_session * session, uint64_t cpu_mask);
++
+ /*
+  * True if the most recent transcribe_run was aborted by the installed
+  * callback returning true. Reset to false at the top of each
+diff --git a/src/arch/cohere_v2/cohere_v2.h b/src/arch/cohere_v2/cohere_v2.h
+index d8782ca..55a38d2 100644
+--- a/src/arch/cohere_v2/cohere_v2.h
++++ b/src/arch/cohere_v2/cohere_v2.h
+@@ -109,8 +109,9 @@ struct CohereV2Session final : public transcribe_session {
+ 
+     // The session's own CPU threads, kept between graphs. ggml's default starts and joins a new set for every graph:
+     // each encoder pass and each decoded token.
+-    ggml_threadpool * pool         = nullptr;
+-    int               pool_threads = 0;
++    ggml_threadpool * pool          = nullptr;
++    int               pool_threads  = 0;
++    uint64_t          pool_cpu_mask = 0;
+ 
+     CohereV2Session() = default;
+     ~CohereV2Session() override;
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+index 33de33e..a73f1a2 100644
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -124,15 +124,23 @@ void set_cpu_run(CohereV2Session * s, CohereV2Model * m, bool detach) {
+     }
+ }
+ 
+-// The session's threads, made at its first run and again only when the number changes.
++// The session's threads, made at its first run and again only when the count or affinity mask changes.
+ void ensure_pool(CohereV2Session * s, CohereV2Model * m, int n_threads) {
+-    if (s->pool_threads != n_threads) {
++    if (s->pool_threads != n_threads || s->pool_cpu_mask != s->cpu_mask) {
+         set_cpu_run(s, m, true);
+         ggml_threadpool_free(s->pool);
+-        s->pool         = nullptr;
+-        s->pool_threads = n_threads;
++        s->pool          = nullptr;
++        s->pool_threads  = n_threads;
++        s->pool_cpu_mask = s->cpu_mask;
+         if (n_threads > 1) {
+             ggml_threadpool_params params = ggml_threadpool_params_default(n_threads);
++            if (s->cpu_mask != 0) {
++                for (int core = 0; core < GGML_MAX_N_THREADS && core < 64; ++core) {
++                    if ((s->cpu_mask & (uint64_t{1} << core)) != 0) {
++                        params.cpumask[core] = true;
++                    }
++                }
++            }
+             s->pool = ggml_threadpool_new(&params);
+         }
+     }
+diff --git a/src/transcribe-asr.cpp b/src/transcribe-asr.cpp
+index e2bcbc3..366161e 100644
+--- a/src/transcribe-asr.cpp
++++ b/src/transcribe-asr.cpp
+@@ -923,6 +923,13 @@ extern "C" void transcribe_set_abort_callback(struct transcribe_session * sessio
+     session->abort_userdata = user_data;
+ }
+ 
++extern "C" void transcribe_set_cpu_mask(struct transcribe_session * session, uint64_t cpu_mask) {
++    if (session == nullptr) {
++        return;
++    }
++    session->cpu_mask = cpu_mask;
++}
++
+ extern "C" bool transcribe_was_aborted(const struct transcribe_session * session) {
+     if (session == nullptr) {
+         return false;
+diff --git a/src/transcribe-session.h b/src/transcribe-session.h
+index 37083bf..5c3bbab 100644
+--- a/src/transcribe-session.h
++++ b/src/transcribe-session.h
+@@ -64,6 +64,9 @@ struct transcribe_session : transcribe::SessionCore {
+     // for byte accounting only F32 differs (4 bytes/elem vs 2).
+     transcribe_kv_type kv_type = TRANSCRIBE_KV_TYPE_AUTO;
+ 
++    // Optional CPU affinity bitmask for persistent CPU threadpools (0 = unrestricted).
++    uint64_t cpu_mask = 0;
++
+     // Result storage (family-agnostic; populated by per-family run()).
+     // A flat backing array per level (segments / words / tokens) with
+     // forward/backward indices between levels. result_kind is the

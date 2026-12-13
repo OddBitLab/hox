@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp" android:height="32dp" android:viewportWidth="100" android:viewportHeight="100">
+    <!-- Hox launcher mark (2026-12-12): OddBit cream capsule, orange record dot, tilted -6 degrees like the OddBit icon. -->
+    <group android:rotation="-6" android:pivotX="50" android:pivotY="50">
+        <path android:pathData="M36,32.35 A14,14 0 0,1 64,32.35 L64,52.35 A14,14 0 0,1 36,52.35 Z" android:strokeWidth="6.6" android:strokeColor="#f6f4ef" />
+        <path android:pathData="M43,50.35 A7,7 0 1,1 57,50.35 A7,7 0 1,1 43,50.35 Z" android:fillColor="#ff6b35" />
+        <path android:pathData="M46.5,69 L53.5,69 L53.5,79 L46.5,79 Z" android:fillColor="#f6f4ef" />
+        <path android:pathData="M41.3,78.35 L58.7,78.35 A3.3,3.3 0 0,1 58.7,84.95 L41.3,84.95 A3.3,3.3 0 0,1 41.3,78.35 Z" android:fillColor="#f6f4ef" />
+    </group>
+</vector>

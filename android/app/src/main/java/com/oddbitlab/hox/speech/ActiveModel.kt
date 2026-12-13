@@ -1,0 +1,34 @@
+package com.oddbitlab.hox.speech
+
+/** Which speech model a dictation effectively runs on, as the Speech models page shows it. */
+internal enum class SpeechModelKind { Custom, Parakeet, WhisperSmall, WhisperTiny }
+
+/** The active speech model: [kind], with [customId] naming the imported model for [SpeechModelKind.Custom]. */
+internal data class ActiveSpeechModel(val kind: SpeechModelKind, val customId: String? = null)
+
+/** The model that runs dictation for the settings and download states given, in the same priority as decoding
+ * (SpeechModel.decode): a selected custom model wins over everything; otherwise Faster English dictation's model
+ * when it is switched on and its file is ready; otherwise Whisper small when downloaded, else the bundled Whisper
+ * tiny, else Whisper small again as the standard model dictation falls back to and setup downloads. A faster
+ * English choice whose file is not ready yet therefore still shows Whisper (small, or tiny) as active, exactly as
+ * dictation falls back to it until the download finishes. */
+internal fun activeSpeechModel(selectedCustomId: String?, fastEnglish: Boolean, englishReady: Boolean,
+                               smallReady: Boolean, tinyBundled: Boolean): ActiveSpeechModel = when {
+    selectedCustomId != null -> ActiveSpeechModel(SpeechModelKind.Custom, selectedCustomId)
+    fastEnglish && englishReady -> ActiveSpeechModel(SpeechModelKind.Parakeet)
+    smallReady -> ActiveSpeechModel(SpeechModelKind.WhisperSmall)
+    tinyBundled -> ActiveSpeechModel(SpeechModelKind.WhisperTiny)
+    else -> ActiveSpeechModel(SpeechModelKind.WhisperSmall)
+}
+
+/** The existing settings a Speech models choice is mapped onto: the custom selection and Labs › Faster English
+ * dictation's switch. A custom model keeps the switch as it is (decoding prefers the custom model either way, so
+ * turning it back off later restores the faster English dictation the person had); Parakeet turns it on; either
+ * Whisper turns it off. No new routing: CustomModels.select and SpeechPreferences.fastEnglish decide everything. */
+internal data class SpeechModelSettings(val selectedCustomId: String?, val fastEnglish: Boolean)
+
+internal fun settingsForModelChoice(kind: SpeechModelKind, customId: String?, fastEnglish: Boolean) = when (kind) {
+    SpeechModelKind.Custom -> SpeechModelSettings(customId, fastEnglish)
+    SpeechModelKind.Parakeet -> SpeechModelSettings(null, true)
+    SpeechModelKind.WhisperSmall, SpeechModelKind.WhisperTiny -> SpeechModelSettings(null, false)
+}

@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "updated": "2026-12-13T00:00:00Z",
+  "platforms": {
+    "android": {
+      "version": "0.4.0",
+      "version_code": 34,
+      "url": "https://github.com/OddBitLab/hox/releases/download/v0.4.0/hox-0.4.0.apk",
+      "size": 51000000,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "min_os": 31,
+      "changelog": {
+        "en": {
+          "New": ["Update checks can download Hox in the background."],
+          "Better": ["Model updates are checked before Hox switches."],
+          "Fixed": ["Several reliability problems."]
+        },
+        "fr": {
+          "New": ["Les vérifications peuvent télécharger Hox en arrière-plan."],
+          "Better": ["Les nouveaux modèles sont testés avant de remplacer l'ancien."],
+          "Fixed": ["Plusieurs problèmes de fiabilité."]
+        }
+      }
+    },
+    "windows": {
+      "version": "3.9.0",
+      "version_code": 39,
+      "url": "https://github.com/OddBitLab/hox/releases/download/v3.9.0/hox-3.9.0-windows-x64.exe",
+      "size": 150000000,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "min_os": "10.0.19041",
+      "changelog": {
+        "en": { "New": ["Signed update checks."] },
+        "fr": { "New": ["Vérifications signées des mises à jour."] }
+      }
+    },
+    "linux": {
+      "version": "3.9.0",
+      "version_code": 39,
+      "url": "https://github.com/OddBitLab/hox/releases/download/v3.9.0/hox-3.9.0-linux-x64",
+      "size": 151000000,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "min_os": "glibc 2.31",
+      "changelog": {
+        "en": { "New": ["Signed update checks."] },
+        "fr": { "New": ["Vérifications signées des mises à jour."] }
+      }
+    }
+  },
+  "models": [
+    {
+      "id": "mox",
+      "version": "2.1.0",
+      "engine": { "architecture": "cohere_v2", "version": 1 },
+      "min_app_version": "0.3.17",
+      "what_is_better": {
+        "en": ["Clearer words in noisy rooms.", "Faster first text."],
+        "fr": ["Des mots plus nets dans le bruit.", "Premier texte plus rapide."]
+      },
+      "variants": [
+        {
+          "name": "phone-q4_0",
+          "platforms": ["android"],
+          "min_ram_mb": 2048,
+          "url": "https://huggingface.co/OddBitLab/mox/resolve/main/mox-v2.1-phone-q4_0.gguf",
+          "size": 253146688,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "name": "desktop-q4_k_m",
+          "platforms": ["windows", "linux"],
+          "min_ram_mb": 4096,
+          "url": "https://huggingface.co/OddBitLab/mox/resolve/main/mox-v2.1-desktop-q4_k_m.gguf",
+          "size": 330000000,
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    }
+  ],
+  "beta": {
+    "platforms": {},
+    "models": []
+  }
+}

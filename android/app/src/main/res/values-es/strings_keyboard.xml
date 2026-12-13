@@ -1,0 +1,67 @@
+<resources>
+    <string name="keyboard_tool_paste">Pegar</string>
+    <string name="keyboard_menu_clipboard">Portapapeles</string>
+    <string name="keyboard_paste_copied">Pegar «%1$s»</string>
+    <string name="keyboard_clipboard_hint">Toca para pegar, mantén para fijar o eliminar</string>
+    <string name="keyboard_clipboard_pin">Fijar</string>
+    <string name="keyboard_clipboard_unpin">Desfijar</string>
+    <string name="keyboard_clipboard_pinned">Fijado</string>
+    <string name="keyboard_clipboard_delete">Eliminar</string>
+    <string name="keyboard_clipboard_cancel">Cancelar</string>
+    <string name="keyboard_clipboard_clear">Borrar</string>
+    <string name="keyboard_image_not_accepted">Esta app no acepta imágenes aquí</string>
+    <string name="keyboard_clipboard_off">Actívalo para guardar los textos e imágenes copiados aquí.</string>
+    <string name="keyboard_clipboard_empty">Los textos e imágenes copiados aparecen aquí. Fíjalos para conservarlos.</string>
+    <string name="keyboard_clipboard_pinned_section">Fijados</string>
+    <string name="keyboard_clipboard_recent_section">Recientes</string>
+    <string name="keyboard_clipboard_image">Imagen copiada</string>
+    <string name="keyboard_clipboard_copy">Copiar</string>
+    <string name="keyboard_clipboard_history_switch">Historial del portapapeles</string>
+    <string name="keyboard_clipboard_delete_all">Borrar historial</string>
+    <string name="keyboard_clipboard_footer">Los elementos no fijados se borran después de 1 hora</string>
+    <string name="keyboard_clipboard_empty_title">Los textos e imágenes copiados aparecen aquí</string>
+    <string name="keyboard_clipboard_empty_detail">Copia algo y aparecerá aquí</string>
+    <string name="keyboard_clipboard_off_title">El historial del portapapeles está desactivado</string>
+    <string name="keyboard_clipboard_turn_on">Activar</string>
+    <string name="keyboard_clipboard_selected">Seleccionado</string>
+    <string name="keyboard_clipboard_filter_all">Todo</string>
+    <string name="keyboard_clipboard_filter_text">Texto</string>
+    <string name="keyboard_clipboard_filter_images">Imágenes</string>
+    <string name="keyboard_clipboard_filter_pinned">Fijados</string>
+    <string name="keyboard_clipboard_search_hint">Buscar</string>
+    <string name="keyboard_clipboard_screenshot_permission">Permitir que Hox ofrezca capturas</string>
+    <string name="keyboard_clipboard_grant">Permitir</string>
+    <string name="keyboard_clipboard_type_text">Texto</string>
+    <string name="keyboard_clipboard_time_now">ahora</string>
+    <string name="keyboard_clipboard_time_yesterday">ayer</string>
+    <string name="keyboard_clipboard_no_matches">No hay elementos que coincidan</string>
+    <string name="keyboard_clipboard_no_matches_detail">Prueba otra búsqueda o filtro</string>
+    <string name="keyboard_clipboard_clear_title">¿Borrar el historial del portapapeles?</string>
+    <string name="keyboard_paste_english">Pegar en inglés</string>
+    <string name="keyboard_paste_spoken">Pegar como se dijo</string>
+    <plurals name="keyboard_clipboard_items">
+        <item quantity="one">%d elemento</item>
+        <item quantity="other">%d elementos</item>
+        <item quantity="many">%d elementos</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_minutes">
+        <item quantity="one">%d min</item>
+        <item quantity="other">%d min</item>
+        <item quantity="many">%d min</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_hours">
+        <item quantity="one">%d h</item>
+        <item quantity="other">%d h</item>
+        <item quantity="many">%d h</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_days">
+        <item quantity="one">%d d</item>
+        <item quantity="other">%d d</item>
+        <item quantity="many">%d d</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_clear_confirm">
+        <item quantity="one">¿Quitar %1$d elemento? Los fijados se conservan.</item>
+        <item quantity="other">¿Quitar %1$d elementos? Los fijados se conservan.</item>
+        <item quantity="many">¿Quitar %1$d elementos? Los fijados se conservan.</item>
+    </plurals>
+</resources>

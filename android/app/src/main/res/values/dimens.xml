@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- The emoji picker's own 24 dp cuts the category titles off under the letters in Inter. -->
+    <dimen name="emoji_picker_category_name_height" tools:override="true">30dp</dimen>
+</resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the report file the person explicitly shares is exposed, with a per-share read grant. -->
+<paths>
+    <cache-path name="problem-reports" path="problem-reports/" />
+</paths>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="whats_new_title">What’s new in %1$s</string>
+    <string name="whats_new_dismiss">Got it</string>
+    <string name="changelog_new">New</string>
+    <string name="changelog_better">Better</string>
+    <string name="changelog_fixed">Fixed</string>
+    <string name="changelog_changed">Changed</string>
+    <string name="changelog_worse">Worse or removed</string>
+    <string name="settings_about">About</string>
+    <string name="about_version">Hox %1$s</string>
+    <string name="about_changelog_title">Changelog</string>
+    <string name="about_notice_title">No warranty</string>
+    <string name="about_privacy_title">Privacy</string>
+    <string name="about_credits_title">Credits</string>
+    <string name="settings_models">Models</string>
+    <string name="models_total">Speech models use %1$d MB</string>
+    <string name="models_empty">No downloaded speech models yet</string>
+    <string name="models_active">Active</string>
+    <string name="models_inactive">Not active</string>
+    <string name="models_size">%1$d MB</string>
+    <string name="models_cleanup_title">Free space?</string>
+    <string name="models_cleanup_detail">Your new speech model has worked once. Hox can delete the inactive model files it replaces and free %1$d MB.</string>
+    <string name="models_cleanup_action">Delete inactive models</string>
+    <string name="speech_model_mox_detail">Recommended speech model, %1$d MB to download</string>
+    <string name="speech_model_recommended">Recommended</string>
+    <string name="models_not_now">Not now</string>
+</resources>

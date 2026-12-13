@@ -1,0 +1,204 @@
+--- a/src/arch/cohere_v2/weights.cpp
++++ b/src/arch/cohere_v2/weights.cpp
+@@ -350,6 +350,20 @@
+ #undef CV2_STATUS
+ #undef CV2_KV
+ 
++bool gguf_has_word_timestamp_tensors(const gguf_context * gguf) {
++    if (gguf == nullptr) {
++        return false;
++    }
++    const int64_t n = gguf_get_n_tensors(gguf);
++    for (int64_t i = 0; i < n; ++i) {
++        const char * name = gguf_get_tensor_name(gguf, i);
++        if (name != nullptr && std::strncmp(name, "ts.", 3) == 0) {
++            return true;
++        }
++    }
++    return false;
++}
++
+ namespace {
+ 
+ using transcribe::weights::lname;
+@@ -559,26 +573,41 @@
+     GET_F32(w.dec_final_norm, "dec.final_norm.weight", D);
+ 
+     // ----- timestamp heads (F32 in every preset) -----
+-    GET_F32(w.ctc_w, "ts.ctc.weight", d, hp.ctc_n_classes);
+-    GET_F32(w.ctc_b, "ts.ctc.bias", hp.ctc_n_classes);
+-    GET_F32(w.wbh_enc_proj_w, "ts.boundary.enc_proj.weight", d, H);
+-    GET_F32(w.wbh_enc_proj_b, "ts.boundary.enc_proj.bias", H);
+-    GET_F32(w.wbh_subframe, "ts.boundary.subframe_emb", H, hp.sub_factor);
+-    GET_F32(w.wbh_mel_proj_w, "ts.boundary.mel_proj.weight", hp.wbh_mel_kernel, hp.n_mels, H);
+-    GET_F32(w.wbh_mel_proj_b, "ts.boundary.mel_proj.bias", H);
+-    w.wbh_blocks.assign(hp.wbh_dilations.size(), BoundaryBlock{});
+-    for (size_t j = 0; j < hp.wbh_dilations.size(); ++j) {
+-        auto &    b = w.wbh_blocks[j];
+-        const int i = static_cast<int>(j);
+-        GET_F32(b.norm_w, lname("ts.boundary.blocks.%d.norm.weight", i), H);
+-        GET_F32(b.norm_b, lname("ts.boundary.blocks.%d.norm.bias", i), H);
+-        GET_F32(b.conv_w, lname("ts.boundary.blocks.%d.conv.weight", i), hp.wbh_kernel, H, H);
+-        GET_F32(b.conv_b, lname("ts.boundary.blocks.%d.conv.bias", i), H);
+-        GET_F32(b.pw_w, lname("ts.boundary.blocks.%d.pw.weight", i), H, H);
+-        GET_F32(b.pw_b, lname("ts.boundary.blocks.%d.pw.bias", i), H);
++    // The ts.* module is optional. Presence is decided from the tensor table,
++    // never from the hparam KVs: when no ts.* tensor exists the ASR weights
++    // above are the complete model. When any ts.* tensor exists the historical
++    // catalog is required in full, so a partial strip or a bad shape fails in
++    // the same find_tensor diagnostic as before.
++    bool any_ts = false;
++    for (ggml_tensor * t = ggml_get_first_tensor(ctx_meta); t != nullptr; t = ggml_get_next_tensor(ctx_meta, t)) {
++        if (std::strncmp(ggml_get_name(t), "ts.", 3) == 0) {
++            any_ts = true;
++            break;
++        }
++    }
++    w.has_word_timestamps = any_ts;
++    if (any_ts) {
++        GET_F32(w.ctc_w, "ts.ctc.weight", d, hp.ctc_n_classes);
++        GET_F32(w.ctc_b, "ts.ctc.bias", hp.ctc_n_classes);
++        GET_F32(w.wbh_enc_proj_w, "ts.boundary.enc_proj.weight", d, H);
++        GET_F32(w.wbh_enc_proj_b, "ts.boundary.enc_proj.bias", H);
++        GET_F32(w.wbh_subframe, "ts.boundary.subframe_emb", H, hp.sub_factor);
++        GET_F32(w.wbh_mel_proj_w, "ts.boundary.mel_proj.weight", hp.wbh_mel_kernel, hp.n_mels, H);
++        GET_F32(w.wbh_mel_proj_b, "ts.boundary.mel_proj.bias", H);
++        w.wbh_blocks.assign(hp.wbh_dilations.size(), BoundaryBlock{});
++        for (size_t j = 0; j < hp.wbh_dilations.size(); ++j) {
++            auto &    b = w.wbh_blocks[j];
++            const int i = static_cast<int>(j);
++            GET_F32(b.norm_w, lname("ts.boundary.blocks.%d.norm.weight", i), H);
++            GET_F32(b.norm_b, lname("ts.boundary.blocks.%d.norm.bias", i), H);
++            GET_F32(b.conv_w, lname("ts.boundary.blocks.%d.conv.weight", i), hp.wbh_kernel, H, H);
++            GET_F32(b.conv_b, lname("ts.boundary.blocks.%d.conv.bias", i), H);
++            GET_F32(b.pw_w, lname("ts.boundary.blocks.%d.pw.weight", i), H, H);
++            GET_F32(b.pw_b, lname("ts.boundary.blocks.%d.pw.bias", i), H);
++        }
++        GET_F32(w.wbh_cls_w, "ts.boundary.classifier.weight", H, 2);
++        GET_F32(w.wbh_cls_b, "ts.boundary.classifier.bias", 2);
+     }
+-    GET_F32(w.wbh_cls_w, "ts.boundary.classifier.weight", H, 2);
+-    GET_F32(w.wbh_cls_b, "ts.boundary.classifier.bias", 2);
+     return TRANSCRIBE_OK;
+ }
+ 
+--- a/src/arch/cohere_v2/weights.h
++++ b/src/arch/cohere_v2/weights.h
+@@ -112,6 +112,11 @@
+ 
+ transcribe_status read_hparams(const gguf_context * gguf, HParams & hp);
+ 
++// True when the GGUF tensor table contains at least one ts.* tensor. This is
++// tensor metadata only; build_weights remains responsible for requiring the
++// complete set whenever any ts.* tensor is present.
++bool gguf_has_word_timestamp_tensors(const gguf_context * gguf);
++
+ // Subsampling: conv0 (1 -> C, k s p), then per stage s >= 1 a depthwise
+ // conv (index 3s-1) and a pointwise 1x1 conv (index 3s) of the reference's
+ // nn.ModuleList (activations sit at the other indices).
+@@ -211,6 +216,10 @@
+ };
+ 
+ struct Weights {
++    // True when the file carries the complete ts.* tensor set. The hparams
++    // stay in HParams either way; this reflects the tensors alone.
++    bool                  has_word_timestamps = false;
++
+     PreEncode             pre_encode;
+     std::vector<EncBlock> blocks;
+     ggml_tensor *         enc_final_norm = nullptr;
+--- a/src/arch/cohere_v2/cohere_v2.h
++++ b/src/arch/cohere_v2/cohere_v2.h
+@@ -36,7 +36,7 @@
+ 
+ namespace transcribe::cohere_v2 {
+ 
+-void apply_family_invariants(transcribe_model & model);
++void apply_family_invariants(transcribe_model & model, bool has_word_timestamps);
+ 
+ // Debug dump level (TRANSCRIBE_COHERE_V2_DUMP_LEVEL, default full when
+ // TRANSCRIBE_DUMP_DIR is set). Mirrors the reference dumper's --tensors.
+--- a/src/arch/cohere_v2/capabilities.cpp
++++ b/src/arch/cohere_v2/capabilities.cpp
+@@ -6,14 +6,15 @@
+ 
+ namespace transcribe::cohere_v2 {
+ 
+-void apply_family_invariants(transcribe_model & model) {
++void apply_family_invariants(transcribe_model & model, bool has_word_timestamps) {
+     transcribe_capabilities & caps = model.caps;
+ 
+     caps.native_sample_rate = 16000;
+     caps.supports_translate = false;
+-    // Word times from the CTC head + word boundary head (10 ms). Segment
+-    // timing is the audio span of each (long-form) piece.
+-    caps.max_timestamp_kind = TRANSCRIBE_TIMESTAMPS_WORD;
++    // Word times come from the optional CTC head + word boundary head (10 ms).
++    // Segment timing is the audio span of each (long-form) piece and needs no
++    // timestamp weights.
++    caps.max_timestamp_kind = has_word_timestamps ? TRANSCRIBE_TIMESTAMPS_WORD : TRANSCRIBE_TIMESTAMPS_SEGMENT;
+     // Long audio is chunked (energy chunker), so there is no hard input
+     // length; see model.cpp's input contract.
+     caps.max_audio_ms       = 0;
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -374,7 +374,7 @@
+     m->variant = loader.variant().empty() ? std::string("cohere-transcribe-2.0") : loader.variant();
+     m->backend.clear();
+ 
+-    apply_family_invariants(*m);
++    apply_family_invariants(*m, gguf_has_word_timestamp_tensors(loader.gguf()));
+     m->caps.n_languages = 0;
+     m->caps.languages   = nullptr;
+     if (const auto st = read_capability_kv(loader.gguf(), m->caps); st != TRANSCRIBE_OK) {
+@@ -447,6 +447,10 @@
+         gguf_free(gguf_data);
+         return st;
+     }
++    // build_weights is the authoritative tensor-table validation; keep the
++    // header-phase capability in sync with what was actually bound.
++    m->caps.max_timestamp_kind =
++        m->weights.has_word_timestamps ? TRANSCRIBE_TIMESTAMPS_WORD : TRANSCRIBE_TIMESTAMPS_SEGMENT;
+     const transcribe_backend_request req = (params != nullptr) ? params->backend : TRANSCRIBE_BACKEND_AUTO;
+     if (const auto st = load_common::init_backends(req, (params != nullptr) ? params->device : nullptr, kTag, m->plan);
+         st != TRANSCRIBE_OK) {
+@@ -657,10 +661,17 @@
+         rc.prompt.push_back(lang_id);
+     }
+ 
+-    // AUTO resolves to the finest supported kind (WORD).
++    // AUTO resolves to the finest kind this model file supports (WORD with
++    // the ts.* heads, SEGMENT without them). The central dispatcher rejects
++    // explicit requests finer than caps.max_timestamp_kind before dispatch;
++    // the WORD check below is the family-level backstop for that contract.
+     const transcribe_timestamp_kind req = params != nullptr ? params->timestamps : TRANSCRIBE_TIMESTAMPS_AUTO;
+-    rc.ts_kind =
+-        (req == TRANSCRIBE_TIMESTAMPS_AUTO || req == TRANSCRIBE_TIMESTAMPS_TOKEN) ? TRANSCRIBE_TIMESTAMPS_WORD : req;
++    rc.ts_kind = (req == TRANSCRIBE_TIMESTAMPS_AUTO || req == TRANSCRIBE_TIMESTAMPS_TOKEN) ?
++                     m->caps.max_timestamp_kind :
++                     req;
++    if (rc.ts_kind == TRANSCRIBE_TIMESTAMPS_WORD && !m->weights.has_word_timestamps) {
++        return TRANSCRIBE_ERR_UNSUPPORTED_TIMESTAMPS;
++    }
+     rc.dump = resolve_dump_level();
+ 
+     // Sequence cap: generation_config.max_length (prompt included); the
+@@ -1734,7 +1745,8 @@
+         }
+         Encoded       enc;
+         EncodeOptions eo;
+-        eo.heads             = rc.want_words() || (dump >= (long_form ? DumpLevel::Decoder : DumpLevel::Light));
++        eo.heads = m->weights.has_word_timestamps &&
++                   (rc.want_words() || (dump >= (long_form ? DumpLevel::Decoder : DumpLevel::Light)));
+         eo.dump              = dump;
+         eo.long_form         = long_form;
+         eo.parity_suffix     = (!long_form && dump != DumpLevel::None) ? "" : nullptr;
+@@ -1924,7 +1936,7 @@
+             return TRANSCRIBE_ERR_ABORTED;
+         }
+         EncodeOptions eo;
+-        eo.heads             = rc.want_words();
++        eo.heads             = rc.want_words() && m->weights.has_word_timestamps;
+         const std::string sf = ".b" + std::to_string(b);
+         eo.parity_suffix     = sf.c_str();
+         const auto st        = encode_piece(s, m, pcm[b], static_cast<size_t>(n_samples[b]), eo, encs[b]);

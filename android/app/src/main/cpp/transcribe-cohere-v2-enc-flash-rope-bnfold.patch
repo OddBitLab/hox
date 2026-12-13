@@ -1,0 +1,267 @@
+diff --git a/src/arch/cohere_v2/encoder.cpp b/src/arch/cohere_v2/encoder.cpp
+index 84c5d9f..56c0a56 100644
+--- a/src/arch/cohere_v2/encoder.cpp
++++ b/src/arch/cohere_v2/encoder.cpp
+@@ -11,6 +11,7 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <string>
+ #include <vector>
+@@ -372,18 +373,13 @@ EncoderGraph build_encoder_graph(ggml_context * ctx, const Weights & w, const HP
+     const int T = t_full;
+ 
+     // ---- Masks and RoPE inputs (M CohereAsrV2Encoder.forward) ----
+-    eg.rope_cos = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, hd, T);
+-    eg.rope_sin = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, hd, T);
+-    ggml_set_name(eg.rope_cos, "enc.rope.cos");
+-    ggml_set_name(eg.rope_sin, "enc.rope.sin");
+-    ggml_set_input(eg.rope_cos);
+-    ggml_set_input(eg.rope_sin);
+-    ggml_tensor * cos3 = ggml_reshape_3d(ctx, eg.rope_cos, hd, 1, T);
+-    ggml_tensor * sin3 = ggml_reshape_3d(ctx, eg.rope_sin, hd, 1, T);
++    eg.rope_pos = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, T);
++    ggml_set_name(eg.rope_pos, "enc.rope.pos");
++    ggml_set_input(eg.rope_pos);
+     if (t_valid < T) {
+         // Key mask (create_bidirectional_mask over the subsampled attention
+         // mask) and the conv module's frame mask.
+-        eg.attn_mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, T, T);
++        eg.attn_mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, T, T);
+         ggml_set_name(eg.attn_mask, "enc.attn_mask");
+         ggml_set_input(eg.attn_mask);
+         eg.conv_mask = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, T);
+@@ -439,17 +435,24 @@ EncoderGraph build_encoder_graph(ggml_context * ctx, const Weights & w, const HP
+                 k = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, b.attn_k_w, h), hd, nh, T);
+                 v = ggml_reshape_3d(ctx, ggml_mul_mat(ctx, b.attn_v_w, h), hd, nh, T);
+             }
+-            q = bd.rope(bd.rms(q, b.attn_q_norm), cos3, sin3);
+-            k = bd.rope(bd.rms(k, b.attn_k_norm), cos3, sin3);
+-
+-            ggml_tensor * Q  = ggml_permute(ctx, q, 0, 2, 1, 3);                  // [hd, T, H]
+-            ggml_tensor * K  = ggml_permute(ctx, k, 0, 2, 1, 3);                  // [hd, T, H]
+-            ggml_tensor * Vt = ggml_cont(ctx, ggml_permute(ctx, v, 1, 2, 0, 3));  // [T, hd, H]
+-            ggml_tensor * kq = ggml_mul_mat(ctx, K, Q);                           // [T_k, T_q, H]
+-            kq               = ggml_soft_max_ext(ctx, kq, eg.attn_mask, kq_scale, 0.0f);
+-            ggml_tensor * o  = ggml_mul_mat(ctx, Vt, kq);                         // [hd, T_q, H]
+-            o                = ggml_cont(ctx, ggml_permute(ctx, o, 0, 2, 1, 3));  // [hd, H, T]
+-            o                = ggml_reshape_2d(ctx, o, d, T);
++            q = ggml_rope_ext(ctx, bd.rms(q, b.attn_q_norm), eg.rope_pos, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0,
++                              hp.enc_rope_theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
++            k = ggml_rope_ext(ctx, bd.rms(k, b.attn_k_norm), eg.rope_pos, nullptr, hd, GGML_ROPE_TYPE_NEOX, 0,
++                              hp.enc_rope_theta, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f);
++
++            ggml_tensor * o = nullptr;
++            if (cfg.gpu) {
++                ggml_tensor * Q = ggml_cont(ctx, ggml_permute(ctx, q, 0, 2, 1, 3));  // [hd, T, H] F32
++                ggml_tensor * K = ggml_cast(ctx, ggml_cont(ctx, ggml_permute(ctx, k, 0, 2, 1, 3)), GGML_TYPE_F16);
++                ggml_tensor * V = ggml_cast(ctx, ggml_cont(ctx, ggml_permute(ctx, v, 0, 2, 1, 3)), GGML_TYPE_F16);
++                o               = ggml_flash_attn_ext(ctx, Q, K, V, eg.attn_mask, kq_scale, 0.0f, 0.0f);
++            } else {
++                ggml_tensor * Q = ggml_permute(ctx, q, 0, 2, 1, 3);  // [hd, T, H]
++                ggml_tensor * K = ggml_permute(ctx, k, 0, 2, 1, 3);  // [hd, T, H]
++                ggml_tensor * V = ggml_permute(ctx, v, 0, 2, 1, 3);  // [hd, T, H]
++                o               = ggml_flash_attn_ext(ctx, Q, K, V, eg.attn_mask, kq_scale, 0.0f, 0.0f);
++            }
++            o = ggml_reshape_2d(ctx, o, d, T);
+             o                = bd.linear(o, b.attn_out_w, b.attn_out_b);
+             if (det) {
+                 bd.dump(o, P + ".attn.out");
+@@ -477,13 +480,20 @@ EncoderGraph build_encoder_graph(ggml_context * ctx, const Weights & w, const HP
+             ggml_tensor * ct = ggml_cont(ctx, ggml_transpose(ctx, c));  // [T, d]
+             ct               = ggml_pad_ext(ctx, ct, kp, kp, 0, 0, 0, 0, 0, 0);
+             ct               = ggml_reshape_3d(ctx, ct, T + 2 * kp, d, 1);
+-            ggml_tensor * y  = ggml_ssm_conv(ctx, ct, ggml_reshape_2d(ctx, b.conv_dw_w, hp.enc_conv_kernel, d));
+-            y                = ggml_reshape_2d(ctx, y, d, T);
+-            if (b.conv_dw_b != nullptr) {
+-                y = ggml_add(ctx, y, b.conv_dw_b);
++            ggml_tensor * y  = nullptr;
++            if (b.conv_dw_w_folded != nullptr && b.conv_dw_b_folded != nullptr) {
++                y = ggml_ssm_conv(ctx, ct, b.conv_dw_w_folded);
++                y = ggml_reshape_2d(ctx, y, d, T);
++                y = ggml_add(ctx, y, b.conv_dw_b_folded);
++            } else {
++                y = ggml_ssm_conv(ctx, ct, ggml_reshape_2d(ctx, b.conv_dw_w, hp.enc_conv_kernel, d));
++                y = ggml_reshape_2d(ctx, y, d, T);
++                if (b.conv_dw_b != nullptr) {
++                    y = ggml_add(ctx, y, b.conv_dw_b);
++                }
++                // BatchNorm1d (eval): x * alpha + beta.
++                y = ggml_add(ctx, ggml_mul(ctx, y, b.conv_bn_alpha), b.conv_bn_beta);
+             }
+-            // BatchNorm1d (eval): x * alpha + beta.
+-            y = ggml_add(ctx, ggml_mul(ctx, y, b.conv_bn_alpha), b.conv_bn_beta);
+             y = ggml_silu(ctx, y);
+             y = bd.linear(y, b.conv_pw2_w, b.conv_pw2_b);
+             if (det) {
+@@ -653,13 +663,25 @@ void fill_encoder_inputs(const EncoderGraph & eg,
+     }
+     const int T = eg.T_full;
+     if (eg.attn_mask != nullptr) {
+-        std::vector<float> v(static_cast<size_t>(T) * T, 0.0f);
+-        for (int q = 0; q < T; ++q) {
+-            for (int k = eg.T_valid; k < T; ++k) {
+-                v[static_cast<size_t>(q) * T + k] = -INFINITY;
++        if (eg.attn_mask->type == GGML_TYPE_F16) {
++            const ggml_fp16_t zero = ggml_fp32_to_fp16(0.0f);
++            const ggml_fp16_t ninf = ggml_fp32_to_fp16(-INFINITY);
++            std::vector<ggml_fp16_t> v(static_cast<size_t>(T) * T, zero);
++            for (int q = 0; q < T; ++q) {
++                for (int k = eg.T_valid; k < T; ++k) {
++                    v[static_cast<size_t>(q) * T + k] = ninf;
++                }
++            }
++            ggml_backend_tensor_set(eg.attn_mask, v.data(), 0, v.size() * sizeof(ggml_fp16_t));
++        } else {
++            std::vector<float> v(static_cast<size_t>(T) * T, 0.0f);
++            for (int q = 0; q < T; ++q) {
++                for (int k = eg.T_valid; k < T; ++k) {
++                    v[static_cast<size_t>(q) * T + k] = -INFINITY;
++                }
+             }
++            ggml_backend_tensor_set(eg.attn_mask, v.data(), 0, v.size() * sizeof(float));
+         }
+-        ggml_backend_tensor_set(eg.attn_mask, v.data(), 0, v.size() * sizeof(float));
+     }
+     if (eg.conv_mask != nullptr) {
+         std::vector<float> v(static_cast<size_t>(T), 0.0f);
+@@ -668,15 +690,24 @@ void fill_encoder_inputs(const EncoderGraph & eg,
+         }
+         ggml_backend_tensor_set(eg.conv_mask, v.data(), 0, v.size() * sizeof(float));
+     }
+-    std::vector<float> c, s;
+-    rope_tables(hp.enc_rope_theta, hp.enc_head_dim, 0, T, c, s);
+-    ggml_backend_tensor_set(eg.rope_cos, c.data(), 0, c.size() * sizeof(float));
+-    ggml_backend_tensor_set(eg.rope_sin, s.data(), 0, s.size() * sizeof(float));
+-    if (cos_keep != nullptr) {
+-        *cos_keep = std::move(c);
++    if (eg.rope_pos != nullptr) {
++        std::vector<int32_t> pos(static_cast<size_t>(T));
++        for (int t = 0; t < T; ++t) {
++            pos[static_cast<size_t>(t)] = t;
++        }
++        ggml_backend_tensor_set(eg.rope_pos, pos.data(), 0, pos.size() * sizeof(int32_t));
+     }
+-    if (sin_keep != nullptr) {
+-        *sin_keep = std::move(s);
++    if (eg.rope_cos != nullptr && eg.rope_sin != nullptr) {
++        std::vector<float> c, s;
++        rope_tables(hp.enc_rope_theta, hp.enc_head_dim, 0, T, c, s);
++        ggml_backend_tensor_set(eg.rope_cos, c.data(), 0, c.size() * sizeof(float));
++        ggml_backend_tensor_set(eg.rope_sin, s.data(), 0, s.size() * sizeof(float));
++        if (cos_keep != nullptr) {
++            *cos_keep = std::move(c);
++        }
++        if (sin_keep != nullptr) {
++            *sin_keep = std::move(s);
++        }
+     }
+ }
+ 
+diff --git a/src/arch/cohere_v2/encoder.h b/src/arch/cohere_v2/encoder.h
+index 5c62c9f..fe1e350 100644
+--- a/src/arch/cohere_v2/encoder.h
++++ b/src/arch/cohere_v2/encoder.h
+@@ -56,6 +56,7 @@ struct EncoderGraph {
+     ggml_tensor *              mel_in    = nullptr;  // [T_mel, n_mels]
+     ggml_tensor *              rope_cos  = nullptr;  // [hd, T_full]
+     ggml_tensor *              rope_sin  = nullptr;  // [hd, T_full]
++    ggml_tensor *              rope_pos  = nullptr;  // [T_full] I32 (for ggml_rope_ext)
+     ggml_tensor *              attn_mask = nullptr;  // [T_full, T_full] or null (no padding frame)
+     ggml_tensor *              conv_mask = nullptr;  // [1, T_full] or null
+     // Subsampling time masks [1, T_stage, 1, 1] (null when the stage has no
+diff --git a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+index dae2e95..503aea8 100644
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -280,8 +280,9 @@ transcribe_status promote_weights_to_f32(CohereV2Model & m) {
+ transcribe_status prepare_batch_norm(CohereV2Model & m) {
+     const size_t     n_blocks = m.weights.blocks.size();
+     const int        d        = m.hparams.enc_d_model;
++    const int        kc       = m.hparams.enc_conv_kernel;
+     ggml_init_params ip{};
+-    ip.mem_size   = (2 * n_blocks + 1) * ggml_tensor_overhead() + 256;
++    ip.mem_size   = (4 * n_blocks + 1) * ggml_tensor_overhead() + 512;
+     ip.mem_buffer = nullptr;
+     ip.no_alloc   = true;
+     m.bn_ctx      = ggml_init(ip);
+@@ -289,29 +290,45 @@ transcribe_status prepare_batch_norm(CohereV2Model & m) {
+         return TRANSCRIBE_ERR_OOM;
+     }
+     for (auto & b : m.weights.blocks) {
+-        b.conv_bn_alpha = ggml_new_tensor_1d(m.bn_ctx, GGML_TYPE_F32, d);
+-        b.conv_bn_beta  = ggml_new_tensor_1d(m.bn_ctx, GGML_TYPE_F32, d);
++        b.conv_bn_alpha    = ggml_new_tensor_1d(m.bn_ctx, GGML_TYPE_F32, d);
++        b.conv_bn_beta     = ggml_new_tensor_1d(m.bn_ctx, GGML_TYPE_F32, d);
++        b.conv_dw_w_folded = ggml_new_tensor_2d(m.bn_ctx, GGML_TYPE_F32, kc, d);
++        b.conv_dw_b_folded = ggml_new_tensor_1d(m.bn_ctx, GGML_TYPE_F32, d);
+     }
+     m.bn_buffer = ggml_backend_alloc_ctx_tensors(m.bn_ctx, m.plan.primary);
+     if (m.bn_buffer == nullptr) {
+         return TRANSCRIBE_ERR_OOM;
+     }
+     ggml_backend_buffer_set_usage(m.bn_buffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+-    const size_t       nb = static_cast<size_t>(d) * sizeof(float);
++    const size_t       nb    = static_cast<size_t>(d) * sizeof(float);
++    const size_t       nb_dw = static_cast<size_t>(kc) * static_cast<size_t>(d) * sizeof(float);
+     std::vector<float> w(d), bias(d), rm(d), rv(d), alpha(d), beta(d);
++    std::vector<float> dw_w(static_cast<size_t>(kc) * d), dw_b(d), fw(static_cast<size_t>(kc) * d), fb(d);
+     const float        eps = m.hparams.enc_bn_eps;
+     for (auto & b : m.weights.blocks) {
+         ggml_backend_tensor_get(b.conv_bn_w, w.data(), 0, nb);
+         ggml_backend_tensor_get(b.conv_bn_b, bias.data(), 0, nb);
+         ggml_backend_tensor_get(b.conv_bn_rm, rm.data(), 0, nb);
+         ggml_backend_tensor_get(b.conv_bn_rv, rv.data(), 0, nb);
++        ggml_backend_tensor_get(b.conv_dw_w, dw_w.data(), 0, nb_dw);
++        if (b.conv_dw_b != nullptr) {
++            ggml_backend_tensor_get(b.conv_dw_b, dw_b.data(), 0, nb);
++        } else {
++            std::fill(dw_b.begin(), dw_b.end(), 0.0f);
++        }
+         for (int c = 0; c < d; ++c) {
+             const float invstd = 1.0f / std::sqrt(rv[c] + eps);
+             alpha[c]           = invstd * w[c];
+             beta[c]            = bias[c] - rm[c] * alpha[c];
++            fb[c]              = dw_b[c] * alpha[c] + beta[c];
++            for (int j = 0; j < kc; ++j) {
++                fw[static_cast<size_t>(c) * kc + j] = dw_w[static_cast<size_t>(c) * kc + j] * alpha[c];
++            }
+         }
+         ggml_backend_tensor_set(b.conv_bn_alpha, alpha.data(), 0, nb);
+         ggml_backend_tensor_set(b.conv_bn_beta, beta.data(), 0, nb);
++        ggml_backend_tensor_set(b.conv_dw_w_folded, fw.data(), 0, nb_dw);
++        ggml_backend_tensor_set(b.conv_dw_b_folded, fb.data(), 0, nb);
+     }
+     return TRANSCRIBE_OK;
+ }
+@@ -1000,7 +1017,7 @@ transcribe_status encode_piece(CohereV2Session *     s,
+     out.audio_s        = static_cast<double>(n_samples) / hp.fe_sample_rate;
+     out.speech_gate    = measure_speech_energy(pcm, n_samples, hp.fe_sample_rate);
+     int                n_mels = 0, T_mel = 0;
+-    if (const auto st = m->mel->compute(pcm, n_samples, s->mel_buf, n_mels, T_mel); st != TRANSCRIBE_OK) {
++    if (const auto st = m->mel->compute(pcm, n_samples, s->mel_buf, n_mels, T_mel, s->n_threads); st != TRANSCRIBE_OK) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: mel frontend failed (%s)", kTag, transcribe_status_string(st));
+         return st;
+     }
+diff --git a/src/arch/cohere_v2/weights.h b/src/arch/cohere_v2/weights.h
+index 5c32d09..ae50f7b 100644
+--- a/src/arch/cohere_v2/weights.h
++++ b/src/arch/cohere_v2/weights.h
+@@ -161,10 +161,11 @@ struct EncBlock {
+     ggml_tensor * conv_bn_rv    = nullptr;
+     ggml_tensor * conv_pw2_w    = nullptr;  // [d, d]
+     ggml_tensor * conv_pw2_b    = nullptr;
+-    // BatchNorm (eval) as x * alpha + beta, computed at load (torch's
+-    // batch_norm_cpu_collect_linear_and_constant_terms), in their own buffer.
+-    ggml_tensor * conv_bn_alpha = nullptr;
+-    ggml_tensor * conv_bn_beta  = nullptr;
++    // BatchNorm (eval) folded into depthwise conv weights and bias at load.
++    ggml_tensor * conv_bn_alpha    = nullptr;
++    ggml_tensor * conv_bn_beta     = nullptr;
++    ggml_tensor * conv_dw_w_folded = nullptr;  // [k, d] (F32)
++    ggml_tensor * conv_dw_b_folded = nullptr;  // [d] (F32)
+ 
+     ggml_tensor * norm_ff2_w = nullptr;
+     ggml_tensor * ff2_gate_w = nullptr;

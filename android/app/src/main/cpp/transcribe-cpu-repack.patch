@@ -1,0 +1,461 @@
+diff -ruN -x build -x '.applied-*' a/include/transcribe.h b/include/transcribe.h
+--- a/include/transcribe.h	2026-12-07 16:26:10.000000000 +0100
++++ b/include/transcribe.h	2026-12-09 21:14:33.121573309 +0100
+@@ -1630,6 +1630,13 @@
+ TRANSCRIBE_API const char * transcribe_model_variant_string(const struct transcribe_model * model);
+ TRANSCRIBE_API const char * transcribe_model_backend(const struct transcribe_model * model);
+ 
++/* Number of weight tensors placed in a CPU extra optimized layout during
++ * load (ggml CPU_REPACK or another backend-extra layout): 0 when the model is
++ * NULL, the primary backend is not CPU, no extra layout supports the weights,
++ * or TRANSCRIBE_NO_REPACK was set. This is a load placement fact only; it
++ * says nothing about how much of a run's time those tensors account for. */
++TRANSCRIBE_API int32_t transcribe_model_weight_repack_count(const struct transcribe_model * model);
++
+ /*
+  * Generic GGUF string-metadata getter, modeled on llama_model_meta_val_str.
+  * Looks up a scalar-string metadata key written by the converter and returns
+diff -ruN -x build -x '.applied-*' a/src/arch/cohere_v2/model.cpp b/src/arch/cohere_v2/model.cpp
+--- a/src/arch/cohere_v2/model.cpp	2026-12-09 20:56:38.234321803 +0100
++++ b/src/arch/cohere_v2/model.cpp	2026-12-09 21:14:33.121013324 +0100
+@@ -275,6 +275,14 @@
+     if (first == nullptr || first->buffer == nullptr) {
+         return nullptr;
+     }
++    if (transcribe::load_common::cpu_extra_layout_buffer(first->buffer) &&
++        !transcribe::load_common::cpu_repack_layout_buffer(first->buffer)) {
++        return nullptr;  // unknown optimized CPU layouts cannot be byte-aliased as canonical rows
++    }
++    // CPU_REPACK can be aliased: it repacks fixed whole blocks of rows, and a tensor only enters it
++    // when its row count fills those blocks. Concatenating such repacked tensors is therefore the
++    // same byte layout as repacking their concatenation; if padding breaks the byte adjacency the
++    // ordinary checks below decline the alias as before.
+     const bool vec  = ggml_n_dims(first) == 1;
+     int64_t    n    = 0;
+     char *     want = static_cast<char *>(first->data);
+@@ -453,6 +461,8 @@
+         gguf_free(gguf_data);
+         return st;
+     }
++    m->weight_repack_tensors = static_cast<int32_t>(m->weight_storage.extra_weight_tensors());
++    m->weight_repack_bytes   = static_cast<int64_t>(m->weight_storage.extra_weight_bytes());
+     gguf_free(gguf_data);
+ 
+     m->quantized_weights = weights_are_quantized(m->weights);
+diff -ruN -x build -x '.applied-*' a/src/arch/parakeet/model.cpp b/src/arch/parakeet/model.cpp
+--- a/src/arch/parakeet/model.cpp	2026-12-07 16:26:10.000000000 +0100
++++ b/src/arch/parakeet/model.cpp	2026-12-09 21:14:33.120553399 +0100
+@@ -755,6 +755,8 @@
+         gguf_free(gguf_data);
+         return st;
+     }
++    m->weight_repack_tensors = static_cast<int32_t>(m->weight_storage.extra_weight_tensors());
++    m->weight_repack_bytes   = static_cast<int64_t>(m->weight_storage.extra_weight_bytes());
+ 
+     // Multitalker bundle: claim the embedded Sortformer diarizer. The
+     // bundle GGUF (scripts/compose-multitalker-bundle.py) carries the
+diff -ruN -x build -x '.applied-*' a/src/transcribe.cpp b/src/transcribe.cpp
+--- a/src/transcribe.cpp	2026-12-07 16:26:10.000000000 +0100
++++ b/src/transcribe.cpp	2026-12-09 21:14:33.121918085 +0100
+@@ -1226,6 +1226,10 @@
+     return model->variant.c_str();
+ }
+ 
++extern "C" int32_t transcribe_model_weight_repack_count(const struct transcribe_model * model) {
++    return model != nullptr ? model->weight_repack_tensors : 0;
++}
++
+ extern "C" const char * transcribe_model_meta_val_str(const struct transcribe_model * model, const char * key) {
+     // Generic GGUF string-metadata getter, mirroring llama_model_meta_val_str.
+     // Returns a model-owned string (valid until the model is freed) or "" when
+diff -ruN -x build -x '.applied-*' a/src/transcribe-load-common.cpp b/src/transcribe-load-common.cpp
+--- a/src/transcribe-load-common.cpp	2026-12-07 16:26:10.000000000 +0100
++++ b/src/transcribe-load-common.cpp	2026-12-09 21:14:13.142915729 +0100
+@@ -30,6 +30,7 @@
+ #include <fstream>
+ #include <ios>
+ #include <stdexcept>
++#include <unordered_set>
+ #include <vector>
+ 
+ namespace transcribe::load_common {
+@@ -39,6 +40,27 @@
+ // produce garbage transcripts there (Handy issue #1608). No generic ggml
+ // capability exposes this — MUL_MAT's supports_op only needs simdgroup
+ // *reduction*, which these GPUs do report — so ask Metal directly.
++bool cpu_extra_layout_buffer(ggml_backend_buffer_t buffer) noexcept {
++    if (buffer == nullptr) {
++        return false;
++    }
++    ggml_backend_buffer_type_t buft = ggml_backend_buffer_get_type(buffer);
++    if (buft == nullptr) {
++        return false;
++    }
++    ggml_backend_dev_t dev = ggml_backend_buft_get_device(buft);
++    return dev != nullptr && ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU &&
++           !ggml_backend_buft_is_host(buft);
++}
++
++bool cpu_repack_layout_buffer(ggml_backend_buffer_t buffer) noexcept {
++    if (!cpu_extra_layout_buffer(buffer)) {
++        return false;
++    }
++    const char * name = ggml_backend_buft_name(ggml_backend_buffer_get_type(buffer));
++    return name != nullptr && std::strcmp(name, "CPU_REPACK") == 0;
++}
++
+ bool metal_backend_lacks_simdgroup_mm(ggml_backend_t be, ggml_backend_dev_t dev) {
+     // Test hook: force the "missing" verdict by device-name substring
+     // ("*" matches any) so the gate can be exercised on healthy hardware.
+@@ -496,6 +518,12 @@
+     mapped_buffer_ = nullptr;
+     safe_buffer_free(copy_buffer_);
+     copy_buffer_ = nullptr;
++    for (ggml_backend_buffer_t buffer : extra_buffers_) {
++        safe_buffer_free(buffer);
++    }
++    extra_buffers_.clear();
++    extra_weight_tensors_ = 0;
++    extra_weight_bytes_   = 0;
+     file_.reset();
+ }
+ 
+@@ -541,18 +569,128 @@
+     size_t n_misaligned = 0;  // file offset not aligned for the device
+ };
+ 
++struct ExtraWeightSelection {
++    ggml_backend_buffer_type_t  buft = nullptr;
++    std::vector<ggml_tensor *> tensors;
++};
++
++// Quantized two-dimensional weights are matmul operands throughout the
++// families built here, with two important exceptions: token embeddings are
++// also GET_ROWS operands, and Parakeet's decoder weights are copied to host
++// fp32 vectors at load time. Repacked tensors can do neither (their layout is
++// opaque and they expose no get_tensor), so keep those names in the ordinary
++// canonical buffer. This is a conservative usage filter; the dummy MUL_MAT
++// support query below then lets each extra buffer type reject shapes and
++// types it cannot accelerate.
++bool repack_excluded_name(const char * name) {
++    if (name == nullptr) {
++        return true;
++    }
++    return std::strstr(name, ".embed") != nullptr || std::strncmp(name, "pred.", 5) == 0 ||
++           std::strncmp(name, "joint.", 6) == 0;
++}
++
++// Ask the CPU device whether `buft` accelerates a MUL_MAT with `w` as src0,
++// using llama.cpp's zero-size dummy-buffer trick: the extra buffer type's
++// supports_op inspects src0->buffer->buft, while no real allocation or data
++// movement takes place. `w` is unallocated on entry and remains so on exit.
++bool weight_buft_supported(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft, ggml_tensor * w) {
++    ggml_init_params ip{};
++    ip.mem_size   = 8 * ggml_tensor_overhead();
++    ip.mem_buffer = nullptr;
++    ip.no_alloc   = true;
++    ggml_context * ctx = ggml_init(ip);
++    if (ctx == nullptr) {
++        return false;
++    }
++
++    ggml_tensor * activation = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, w->ne[0], 512, w->ne[2], w->ne[3]);
++    ggml_tensor * op         = activation != nullptr ? ggml_mul_mat(ctx, w, activation) : nullptr;
++    if (op == nullptr) {
++        ggml_free(ctx);
++        return false;
++    }
++
++    ggml_backend_buffer_t dummy = ggml_backend_buft_alloc_buffer(buft, 0);
++    if (dummy == nullptr) {
++        ggml_free(ctx);
++        return false;
++    }
++    w->buffer         = dummy;
++    const bool result = ggml_backend_dev_supports_op(dev, op);
++    w->buffer         = nullptr;
++    safe_buffer_free(dummy);
++    ggml_free(ctx);
++    return result;
++}
++
++// Pick the CPU extra buffer type for every eligible weight tensor, in the
++// backend's own priority order. Anything unsupported by every extra type
++// keeps today's mmap/copy placement exactly.
++std::vector<ExtraWeightSelection> select_cpu_extra_weights(ggml_context *      ctx_meta,
++                                                           const BackendPlan & plan,
++                                                           const char *        error_tag) {
++    std::vector<ExtraWeightSelection> out;
++    if (plan.primary_kind != BackendKind::Cpu || env::flag("TRANSCRIBE_NO_REPACK")) {
++        return out;
++    }
++
++    ggml_backend_dev_t dev = ggml_backend_get_device(plan.primary);
++    ggml_backend_reg_t reg = dev != nullptr ? ggml_backend_dev_backend_reg(dev) : nullptr;
++    if (reg == nullptr) {
++        return out;
++    }
++    const auto get_extra_bufts = reinterpret_cast<ggml_backend_dev_get_extra_bufts_t>(
++        ggml_backend_reg_get_proc_address(reg, "ggml_backend_dev_get_extra_bufts"));
++    if (get_extra_bufts == nullptr) {
++        return out;
++    }
++    ggml_backend_buffer_type_t * extra_bufts = get_extra_bufts(dev);
++    if (extra_bufts == nullptr) {
++        return out;
++    }
++
++    size_t n_tested = 0;
++    for (ggml_tensor * t = ggml_get_first_tensor(ctx_meta); t != nullptr; t = ggml_get_next_tensor(ctx_meta, t)) {
++        if (t->data != nullptr || t->buffer != nullptr || t->view_src != nullptr || ggml_n_dims(t) != 2 ||
++            !ggml_is_contiguous(t) || !ggml_is_quantized(t->type) || repack_excluded_name(ggml_get_name(t))) {
++            continue;
++        }
++        ++n_tested;
++        for (ggml_backend_buffer_type_t * it = extra_bufts; *it != nullptr; ++it) {
++            if (!weight_buft_supported(dev, *it, t)) {
++                continue;
++            }
++            auto found = std::find_if(out.begin(), out.end(), [&](const ExtraWeightSelection & selection) {
++                return selection.buft == *it;
++            });
++            if (found == out.end()) {
++                out.push_back({ *it, {} });
++                found = std::prev(out.end());
++            }
++            found->tensors.push_back(t);
++            break;
++        }
++    }
++    if (out.empty() && n_tested > 0) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "%s: no CPU extra weight layout supports this model", error_tag);
++    }
++    return out;
++}
++
+ // Map every tensor of ctx_meta whose file bytes are usable as-is. When nothing
+ // can be mapped, `file` and `out_buffer` are left empty, `why` says why, and
+ // the result is still TRANSCRIBE_OK: the caller copies everything instead.
+-transcribe_status map_weights(const std::string &     path,
+-                              const gguf_context *    gguf_data,
+-                              ggml_context *          ctx_meta,
+-                              ggml_backend_dev_t      dev,
+-                              const char *            error_tag,
+-                              MappedFile &            file,
+-                              ggml_backend_buffer_t & out_buffer,
+-                              MapCounts &             counts,
+-                              std::string &           why) {
++transcribe_status map_weights(const std::string &                     path,
++                              const gguf_context *                    gguf_data,
++                              ggml_context *                          ctx_meta,
++                              ggml_backend_dev_t                      dev,
++                              const char *                            error_tag,
++                              const std::unordered_set<ggml_tensor *> * no_mmap,
++                              MappedFile &                            file,
++                              ggml_backend_buffer_t &                 out_buffer,
++                              MapCounts &                             counts,
++                              std::string &                           why) {
+     if (!file.open(path, &why)) {
+         log_msg(TRANSCRIBE_LOG_LEVEL_WARN, "%s: cannot memory-map %s (%s); copying weights instead", error_tag,
+                 path.c_str(), why.c_str());
+@@ -576,6 +714,9 @@
+             if (t->data != nullptr || t->buffer != nullptr || t->view_src != nullptr) {
+                 continue;  // already has storage
+             }
++            if (no_mmap != nullptr && no_mmap->find(t) != no_mmap->end()) {
++                continue;  // optimized CPU layouts cannot alias the file bytes
++            }
+             const int64_t idx = gguf_find_tensor(gguf_data, ggml_get_name(t));
+             if (idx < 0) {
+                 continue;  // stream_tensor_data reports it
+@@ -688,6 +829,12 @@
+     }
+     ggml_backend_dev_t dev = ggml_backend_get_device(plan.primary);
+ 
++    std::vector<ExtraWeightSelection> extra_weights = select_cpu_extra_weights(ctx_meta, plan, error_tag);
++    std::unordered_set<ggml_tensor *>       no_mmap;
++    for (const ExtraWeightSelection & selection : extra_weights) {
++        no_mmap.insert(selection.tensors.begin(), selection.tensors.end());
++    }
++
+     std::string why;
+     MapCounts   counts;
+     if (!mmap_allowed(params)) {
+@@ -697,15 +844,55 @@
+     } else if (!device_can_map(plan, dev)) {
+         why = "device keeps weights in its own memory";
+     } else if (const transcribe_status st =
+-                   map_weights(path, gguf_data, ctx_meta, dev, error_tag, out.file_, out.mapped_buffer_, counts, why);
++                   map_weights(path, gguf_data, ctx_meta, dev, error_tag, &no_mmap, out.file_, out.mapped_buffer_,
++                               counts, why);
+                st != TRANSCRIBE_OK) {
+         return st;
+     }
+ 
++    for (ExtraWeightSelection & selection : extra_weights) {
++        if (selection.tensors.empty()) {
++            continue;
++        }
++        ggml_backend_buffer_t buffer = ggml_backend_buft_alloc_buffer_n(
++            selection.buft, selection.tensors.data(), static_cast<int>(selection.tensors.size()));
++        if (buffer == nullptr) {
++            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: CPU extra weight buffer allocation failed", error_tag);
++            return TRANSCRIBE_ERR_OOM;
++        }
++        ggml_backend_buffer_set_usage(buffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
++        out.extra_buffers_.push_back(buffer);
++    }
++
+     if (const transcribe_status st = allocate_copied_weights(ctx_meta, plan, error_tag, out); st != TRANSCRIBE_OK) {
+         return st;
+     }
+ 
++    size_t n_repacked = 0, repacked_bytes = 0;
++    for (const ExtraWeightSelection & selection : extra_weights) {
++        for (ggml_tensor * t : selection.tensors) {
++            if (t->buffer != nullptr && cpu_extra_layout_buffer(t->buffer)) {
++                ++n_repacked;
++                repacked_bytes += ggml_backend_buffer_get_alloc_size(t->buffer, t);
++            }
++        }
++    }
++    out.extra_weight_tensors_ = n_repacked;
++    out.extra_weight_bytes_   = repacked_bytes;
++    if (n_repacked > 0) {
++        std::string names;
++        for (const ExtraWeightSelection & selection : extra_weights) {
++            if (!selection.tensors.empty()) {
++                if (!names.empty()) {
++                    names += ", ";
++                }
++                names += ggml_backend_buft_name(selection.buft);
++            }
++        }
++        log_msg(TRANSCRIBE_LOG_LEVEL_INFO, "%s: weights repacked: %zu tensors (%.1f MiB) in %s", error_tag, n_repacked,
++                repacked_bytes / k_mib, names.c_str());
++    }
++
+     size_t n_copied = 0, copied_bytes = 0;
+     for (ggml_tensor * t = ggml_get_first_tensor(ctx_meta); t != nullptr; t = ggml_get_next_tensor(ctx_meta, t)) {
+         if (out.copy_buffer_ != nullptr && t->buffer == out.copy_buffer_) {
+@@ -796,12 +983,15 @@
+             return TRANSCRIBE_ERR_GGUF;
+         }
+ 
++        const bool cpu_extra_layout = t->buffer != nullptr && cpu_extra_layout_buffer(t->buffer);
++
+         // Host buffers (the CPU) take the file bytes directly: no staging
+         // copy. Everything else (Metal, Vulkan, CUDA, ...) is uploaded in
+         // chunks through ggml_backend_tensor_set, which needs a buffer type
+-        // that accepts partial writes: every default one does (ggml's CPU
+-        // repack buffers would not, and assert).
+-        if (t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer)) {
++        // that accepts partial writes: every default one does. The CPU extra
++        // weight layouts instead require exactly one whole-tensor write so
++        // their set_tensor hook can transform the canonical file bytes.
++        if (!cpu_extra_layout && t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer)) {
+             fin.read(static_cast<char *>(t->data), static_cast<std::streamsize>(nbytes));
+             if (!fin) {
+                 log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: short read for tensor \"%s\" (%zu bytes)", error_tag, t->name,
+@@ -811,6 +1001,20 @@
+             continue;
+         }
+ 
++        if (cpu_extra_layout) {
++            if (staging.size() < nbytes) {
++                staging.resize(nbytes);
++            }
++            fin.read(reinterpret_cast<char *>(staging.data()), static_cast<std::streamsize>(nbytes));
++            if (!fin) {
++                log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: short read for tensor \"%s\" (%zu bytes)", error_tag, t->name,
++                        nbytes);
++                return TRANSCRIBE_ERR_GGUF;
++            }
++            ggml_backend_tensor_set(t, staging.data(), 0, nbytes);
++            continue;
++        }
++
+         const size_t chunk = std::min(nbytes, k_stage_chunk);
+         if (staging.size() < chunk) {
+             staging.resize(chunk);
+diff -ruN -x build -x '.applied-*' a/src/transcribe-load-common.h b/src/transcribe-load-common.h
+--- a/src/transcribe-load-common.h	2026-12-07 16:26:10.000000000 +0100
++++ b/src/transcribe-load-common.h	2026-12-09 21:14:13.142468549 +0100
+@@ -45,6 +45,19 @@
+ // the gate unit test.
+ bool metal_backend_lacks_simdgroup_mm(ggml_backend_t be, ggml_backend_dev_t dev);
+ 
++// True when `buffer` uses one of the CPU backend's non-host extra weight
++// layouts (CPU_REPACK, KleidiAI, ...). Those layouts are not the file's row
++// order: they need one whole-tensor write and, unless their layout is known
++// to be row-blocked, cannot be byte-aliased into a larger canonical tensor.
++// every non-CPU buffer, and backends without extra buffer types.
++bool cpu_extra_layout_buffer(ggml_backend_buffer_t buffer) noexcept;
++
++// True when `buffer` is specifically ggml's CPU_REPACK layout. Unlike other
++// extra layouts, CPU_REPACK is row-blocked: concatenating repacked tensors
++// whose row counts each fill whole blocks is the same bytes as repacking their
++// concatenation, so cohere_v2's byte-alias packing remains valid in it.
++bool cpu_repack_layout_buffer(ggml_backend_buffer_t buffer) noexcept;
++
+ // Resolve a BackendPlan from a caller's backend request by walking
+ // ggml's device registry.
+ //
+@@ -85,9 +98,10 @@
+ // Storage behind a model's GGUF-backed weight tensors (its ctx_meta).
+ //
+ // Mapped tensors point straight into a read-only MappedFile of the GGUF,
+-// wrapped as a backend buffer (`mapped_buffer`). Every other tensor lives in
+-// an ordinary backend buffer filled from the file (`copy_buffer`). With
+-// mapping off, unavailable, or impossible for every tensor, copy_buffer
++// wrapped as a backend buffer (`mapped_buffer`). CPU-backend weights selected
++// for an extra optimized layout live in `extra_buffers`; every other tensor
++// lives in an ordinary backend buffer filled from the file (`copy_buffer`).
++// With mapping off, unavailable, or impossible for every tensor, copy_buffer
+ // holds them all: the classic path.
+ //
+ // Mapped weights are READ-ONLY: writing one (ggml_backend_tensor_set, an
+@@ -115,6 +129,12 @@
+     // True when `t`'s data lives in the file mapping.
+     bool is_mapped(const ggml_tensor * t) const noexcept;
+ 
++    // How many tensors / bytes were placed in CPU extra optimized weight
++    // layouts by the last allocate_weights call (0 when repacking is off,
++    // unsupported, or the primary backend is not CPU).
++    size_t extra_weight_tensors() const noexcept { return extra_weight_tensors_; }
++    size_t extra_weight_bytes() const noexcept { return extra_weight_bytes_; }
++
+   private:
+     friend transcribe_status allocate_weights(const std::string &                  path,
+                                               const gguf_context *                 gguf_data,
+@@ -128,9 +148,12 @@
+                                                      const char *        error_tag,
+                                                      WeightStorage &     out);
+ 
+-    MappedFile            file_;
+-    ggml_backend_buffer_t mapped_buffer_ = nullptr;
+-    ggml_backend_buffer_t copy_buffer_   = nullptr;
++    MappedFile                         file_;
++    ggml_backend_buffer_t              mapped_buffer_ = nullptr;
++    ggml_backend_buffer_t              copy_buffer_   = nullptr;
++    std::vector<ggml_backend_buffer_t> extra_buffers_;
++    size_t                             extra_weight_tensors_ = 0;
++    size_t                             extra_weight_bytes_   = 0;
+ };
+ 
+ // Whether a load may memory-map weights: false when params->no_mmap is set
+diff -ruN -x build -x '.applied-*' a/src/transcribe-model.h b/src/transcribe-model.h
+--- a/src/transcribe-model.h	2026-12-07 16:26:10.000000000 +0100
++++ b/src/transcribe-model.h	2026-12-09 21:14:13.143101673 +0100
+@@ -132,6 +132,11 @@
+     // derived from this model — load time is a model-scoped fact.
+     int64_t t_load_us = 0;
+ 
++    // CPU extra-layout weight placement during load (0 when off or
++    // unsupported). Surfaced by transcribe_model_weight_repack_count().
++    int32_t weight_repack_tensors = 0;
++    int64_t weight_repack_bytes   = 0;
++
+     // Loaded with metadata_only: header phase only, no backend or weights.
+     bool metadata_only = false;
+ 

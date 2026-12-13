@@ -1,0 +1,280 @@
+diff --git a/ggml/src/ggml-cpu/arch/x86/repack.cpp b/ggml/src/ggml-cpu/arch/x86/repack.cpp
+index af1ceba..863251d 100644
+--- a/ggml/src/ggml-cpu/arch/x86/repack.cpp
++++ b/ggml/src/ggml-cpu/arch/x86/repack.cpp
+@@ -14,6 +14,7 @@
+ #include <cassert>
+ #include <cstdlib> // for qsort
+ #include <cstdio>  // for GGML_ASSERT
++#include <vector>
+ 
+ #define GGML_CPU_CLANG_WORKAROUND
+ #include "../../repack.h"
+@@ -1445,8 +1446,254 @@ static void gemm_q4_b32_8x8_q8_0_lut_avx(int n, float * GGML_RESTRICT s, size_t
+ 
+ #endif // defined(__AVX2__) || defined(__AVX512F__)
+ 
++#if defined(__AVX2__) && defined(__F16C__) && !defined(__AVX512BW__)
++// Fast AVX2 Q4_0_8x8 x Q8_0 GEMV/GEMM without PSHUFB LUT or vpabsb/vpsignb:
++// block_q4_0x8 stores two's-complement 4-bit nibbles (q - 8) & 0xF. XORing each
++// byte with 0x88 converts both nibbles to unsigned [0, 15] = q_signed + 8.
++// vpmaddubsw(u8, s8) then runs directly on (q_u8, y_s8) with zero sign-flipping.
++// Each vpmaddubsw lane is in [-3840, +3810], so summing all 8 slices in int16
++// stays in [-30720, +30480] (no overflow) and needs only ONE vpmaddwd per 8 cols.
++// 8 * sum_32(y) and fp32 row scales are precomputed once per row strip (outside
++// the column loop), and weight halves are unpacked on the fly to avoid AVX2
++// register spills.
++static void gemv_q4_0_8x8_q8_0_avx2_fast(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc) {
++    const int nb   = n / QK8_0;
++    const int b_nb = nb;
++
++    const block_q4_0x8 * b_ptr_start = (const block_q4_0x8 *) vx;
++    const block_q8_0   * a_ptr_start = (const block_q8_0   *) vy;
++
++    const __m256i m4b             = _mm256_set1_epi8(0x0F);
++    const __m256i v88             = _mm256_set1_epi8((char) 0x88);
++    const __m256i ones16          = _mm256_set1_epi16(1);
++    const __m128i v8_128          = _mm_set1_epi8(8);
++    const __m128i ones16_128      = _mm_set1_epi16(1);
++    const __m128i changemask      = _mm_set_epi8(15, 14, 7, 6, 13, 12, 5, 4, 11, 10, 3, 2, 9, 8, 1, 0);
++    const __m256i finalpermutemask = _mm256_set_epi32(7, 5, 3, 1, 6, 4, 2, 0);
++
++    int32_t stack_bias[512];
++    float   stack_scale[512];
++    std::vector<int32_t> heap_bias;
++    std::vector<float>   heap_scale;
++    int32_t * row_bias  = stack_bias;
++    float   * row_scale = stack_scale;
++    if (nb > 512) {
++        heap_bias.resize(nb);
++        heap_scale.resize(nb);
++        row_bias  = heap_bias.data();
++        row_scale = heap_scale.data();
++    }
++
++    for (int64_t y = 0; y < nr; y++) {
++        const block_q8_0 * a_ptr = a_ptr_start + (y * nb);
++        for (int64_t b = 0; b < nb; b++) {
++            const __m128i l0 = _mm_loadu_si128((const __m128i *) a_ptr[b].qs);
++            const __m128i l1 = _mm_loadu_si128((const __m128i *) (a_ptr[b].qs + 16));
++            const __m128i s16 = _mm_add_epi16(_mm_maddubs_epi16(v8_128, l0), _mm_maddubs_epi16(v8_128, l1));
++            __m128i s32 = _mm_madd_epi16(s16, ones16_128);
++            s32 = _mm_add_epi32(s32, _mm_shuffle_epi32(s32, 0x4E));
++            s32 = _mm_add_epi32(s32, _mm_shuffle_epi32(s32, 0xB1));
++            row_bias[b]  = _mm_cvtsi128_si32(s32);
++            row_scale[b] = GGML_CPU_FP16_TO_FP32(a_ptr[b].d);
++        }
++
++        for (int64_t x = 0; x < nc / 8; x++) {
++            const block_q4_0x8 * b_ptr = b_ptr_start + (x * b_nb);
++            __m256 acc_row = _mm256_setzero_ps();
++
++            for (int64_t b = 0; b < nb; b++) {
++                const __m256i lhs0 = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *) a_ptr[b].qs));
++                const __m256i lhs1 = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *) (a_ptr[b].qs + 16)));
++
++                const __m256i raw0 = _mm256_xor_si256(_mm256_loadu_si256((const __m256i *) (b_ptr[b].qs)), v88);
++                const __m256i raw1 = _mm256_xor_si256(_mm256_loadu_si256((const __m256i *) (b_ptr[b].qs + 32)), v88);
++                const __m256i lo0 = _mm256_and_si256(raw0, m4b);
++                const __m256i lo1 = _mm256_and_si256(raw1, m4b);
++                __m256i psum = _mm256_add_epi16(
++                    _mm256_maddubs_epi16(_mm256_blend_epi32(lo0, _mm256_shuffle_epi32(lo1, 177), 170), _mm256_shuffle_epi32(lhs0, 0)),
++                    _mm256_maddubs_epi16(_mm256_blend_epi32(_mm256_shuffle_epi32(lo0, 177), lo1, 170), _mm256_shuffle_epi32(lhs0, 85)));
++                const __m256i hi0 = _mm256_and_si256(_mm256_srli_epi16(raw0, 4), m4b);
++                const __m256i hi1 = _mm256_and_si256(_mm256_srli_epi16(raw1, 4), m4b);
++                psum = _mm256_add_epi16(psum, _mm256_add_epi16(
++                    _mm256_maddubs_epi16(_mm256_blend_epi32(hi0, _mm256_shuffle_epi32(hi1, 177), 170), _mm256_shuffle_epi32(lhs1, 0)),
++                    _mm256_maddubs_epi16(_mm256_blend_epi32(_mm256_shuffle_epi32(hi0, 177), hi1, 170), _mm256_shuffle_epi32(lhs1, 85))));
++
++                const __m256i raw2 = _mm256_xor_si256(_mm256_loadu_si256((const __m256i *) (b_ptr[b].qs + 64)), v88);
++                const __m256i raw3 = _mm256_xor_si256(_mm256_loadu_si256((const __m256i *) (b_ptr[b].qs + 96)), v88);
++                const __m256i lo2 = _mm256_and_si256(raw2, m4b);
++                const __m256i lo3 = _mm256_and_si256(raw3, m4b);
++                psum = _mm256_add_epi16(psum, _mm256_add_epi16(
++                    _mm256_maddubs_epi16(_mm256_blend_epi32(lo2, _mm256_shuffle_epi32(lo3, 177), 170), _mm256_shuffle_epi32(lhs0, 170)),
++                    _mm256_maddubs_epi16(_mm256_blend_epi32(_mm256_shuffle_epi32(lo2, 177), lo3, 170), _mm256_shuffle_epi32(lhs0, 255))));
++                const __m256i hi2 = _mm256_and_si256(_mm256_srli_epi16(raw2, 4), m4b);
++                const __m256i hi3 = _mm256_and_si256(_mm256_srli_epi16(raw3, 4), m4b);
++                psum = _mm256_add_epi16(psum, _mm256_add_epi16(
++                    _mm256_maddubs_epi16(_mm256_blend_epi32(hi2, _mm256_shuffle_epi32(hi3, 177), 170), _mm256_shuffle_epi32(lhs1, 170)),
++                    _mm256_maddubs_epi16(_mm256_blend_epi32(_mm256_shuffle_epi32(hi2, 177), hi3, 170), _mm256_shuffle_epi32(lhs1, 255))));
++
++                const __m256i iacc = _mm256_sub_epi32(_mm256_madd_epi16(psum, ones16), _mm256_set1_epi32(row_bias[b]));
++                const __m256 col_scale_f32 = GGML_F32Cx8_REARRANGE_LOAD(b_ptr[b].d, changemask);
++                acc_row = _mm256_fmadd_ps(_mm256_cvtepi32_ps(iacc), _mm256_mul_ps(col_scale_f32, _mm256_set1_ps(row_scale[b])), acc_row);
++            }
++            acc_row = _mm256_permutevar8x32_ps(acc_row, finalpermutemask);
++            _mm256_storeu_ps(s + (y * bs + x * 8), acc_row);
++        }
++    }
++}
++
++static inline void avx2_q4_precompute_row_group(const block_q8_0x4 * a_ptr, int nb, int32_t * bias_out, float * scale_out) {
++    const __m256i v8     = _mm256_set1_epi8(8);
++    const __m256i ones16 = _mm256_set1_epi16(1);
++    for (int64_t b = 0; b < nb; b++) {
++        const __m256i l0 = _mm256_loadu_si256((const __m256i *) (a_ptr[b].qs));
++        const __m256i l1 = _mm256_loadu_si256((const __m256i *) (a_ptr[b].qs + 32));
++        const __m256i l2 = _mm256_loadu_si256((const __m256i *) (a_ptr[b].qs + 64));
++        const __m256i l3 = _mm256_loadu_si256((const __m256i *) (a_ptr[b].qs + 96));
++        const __m256i bs16 = _mm256_add_epi16(
++            _mm256_add_epi16(_mm256_maddubs_epi16(v8, l0), _mm256_maddubs_epi16(v8, l1)),
++            _mm256_add_epi16(_mm256_maddubs_epi16(v8, l2), _mm256_maddubs_epi16(v8, l3)));
++        const __m256i bs32 = _mm256_madd_epi16(bs16, ones16);
++        const __m256i bsum = _mm256_add_epi32(bs32, _mm256_shuffle_epi32(bs32, 0xB1));
++        const __m128i lo = _mm256_castsi256_si128(bsum);
++        const __m128i hi = _mm256_extracti128_si256(bsum, 1);
++        bias_out[b * 4 + 0] = _mm_cvtsi128_si32(lo);
++        bias_out[b * 4 + 1] = _mm_extract_epi32(lo, 2);
++        bias_out[b * 4 + 2] = _mm_cvtsi128_si32(hi);
++        bias_out[b * 4 + 3] = _mm_extract_epi32(hi, 2);
++        const __m128 sc = _mm_cvtph_ps(_mm_loadl_epi64((const __m128i *) a_ptr[b].d));
++        _mm_storeu_ps(scale_out + b * 4, sc);
++    }
++}
++
++// Zero-spill 4-row x 8-col AVX2 Q4_0_8x8 GEMM:
++// Keeps acc0..3 (4), p00..p11 (4), m4b+v88 (2), and 6 scratch YMMs = 16 YMMs.
++static void gemm_q4_0_8x8_q8_0_avx2_fast_4r(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc) {
++    const int nb   = n / QK8_0;
++    const int b_nb = nb;
++
++    const block_q4_0x8 * b_ptr_start = (const block_q4_0x8 *) vx;
++    const block_q8_0x4 * a_ptr_start = (const block_q8_0x4 *) vy;
++
++    const __m256i m4b    = _mm256_set1_epi8(0x0F);
++    const __m256i v88    = _mm256_set1_epi8((char) 0x88);
++    const __m256i ones16 = _mm256_set1_epi16(1);
++
++    int32_t stack_bias[512 * 4];
++    float   stack_scale[512 * 4];
++    std::vector<int32_t> heap_bias;
++    std::vector<float>   heap_scale;
++    int32_t * row_bias  = stack_bias;
++    float   * row_scale = stack_scale;
++    if (nb > 512) {
++        heap_bias.resize((size_t) nb * 4);
++        heap_scale.resize((size_t) nb * 4);
++        row_bias  = heap_bias.data();
++        row_scale = heap_scale.data();
++    }
++
++    auto acc_slice = [](const __m256i r0145, const __m256i r2367, const int8_t * a_qs,
++                        __m256i & p00, __m256i & p01, __m256i & p10, __m256i & p11, bool first) {
++        const __m256i r0_sp1 = _mm256_shuffle_epi32(r0145, 0x88);
++        const __m256i r0_sp2 = _mm256_shuffle_epi32(r0145, 0xDD);
++        const __m256i l01    = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *) (a_qs)));
++        const __m256i t00    = _mm256_add_epi16(
++            _mm256_maddubs_epi16(r0_sp1, _mm256_shuffle_epi32(l01, 0xA0)),
++            _mm256_maddubs_epi16(r0_sp2, _mm256_shuffle_epi32(l01, 0xF5)));
++        p00 = first ? t00 : _mm256_add_epi16(p00, t00);
++
++        const __m256i l23 = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *) (a_qs + 16)));
++        const __m256i t10 = _mm256_add_epi16(
++            _mm256_maddubs_epi16(r0_sp1, _mm256_shuffle_epi32(l23, 0xA0)),
++            _mm256_maddubs_epi16(r0_sp2, _mm256_shuffle_epi32(l23, 0xF5)));
++        p10 = first ? t10 : _mm256_add_epi16(p10, t10);
++
++        const __m256i r2_sp1 = _mm256_shuffle_epi32(r2367, 0x88);
++        const __m256i r2_sp2 = _mm256_shuffle_epi32(r2367, 0xDD);
++        const __m256i t11    = _mm256_add_epi16(
++            _mm256_maddubs_epi16(r2_sp1, _mm256_shuffle_epi32(l23, 0xA0)),
++            _mm256_maddubs_epi16(r2_sp2, _mm256_shuffle_epi32(l23, 0xF5)));
++        p11 = first ? t11 : _mm256_add_epi16(p11, t11);
++
++        const __m256i l01b = _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i *) (a_qs)));
++        const __m256i t01  = _mm256_add_epi16(
++            _mm256_maddubs_epi16(r2_sp1, _mm256_shuffle_epi32(l01b, 0xA0)),
++            _mm256_maddubs_epi16(r2_sp2, _mm256_shuffle_epi32(l01b, 0xF5)));
++        p01 = first ? t01 : _mm256_add_epi16(p01, t01);
++#if defined(__GNUC__)
++        // Keep GCC's reassociation pass from hoisting all 32 vpmaddubsw across
++        // slices and spilling 24 temporaries on 16-register AVX2.
++        __asm__("" : "+x"(p00), "+x"(p01), "+x"(p10), "+x"(p11));
++#endif
++    };
++
++    for (int64_t y = 0; y < nr / 4; y++) {
++        const block_q8_0x4 * a_ptr = a_ptr_start + (y * nb);
++        avx2_q4_precompute_row_group(a_ptr, nb, row_bias, row_scale);
++
++        for (int64_t x = 0; x < nc / 8; x++) {
++            const block_q4_0x8 * b_ptr = b_ptr_start + (x * b_nb);
++            __m256 acc0 = _mm256_setzero_ps();
++            __m256 acc1 = _mm256_setzero_ps();
++            __m256 acc2 = _mm256_setzero_ps();
++            __m256 acc3 = _mm256_setzero_ps();
++
++            for (int64_t b = 0; b < nb; b++) {
++                __m256i p00, p01, p10, p11;
++
++                {
++                    const __m256i raw_a = _mm256_xor_si256(_mm256_loadu_si256((const __m256i *) (b_ptr[b].qs)), v88);
++                    const __m256i raw_b = _mm256_xor_si256(_mm256_loadu_si256((const __m256i *) (b_ptr[b].qs + 32)), v88);
++                    const __m256i raw_0145 = _mm256_permute2x128_si256(raw_a, raw_b, 0x20);
++                    const __m256i raw_2367 = _mm256_permute2x128_si256(raw_a, raw_b, 0x31);
++                    acc_slice(_mm256_and_si256(raw_0145, m4b), _mm256_and_si256(raw_2367, m4b),
++                              a_ptr[b].qs, p00, p01, p10, p11, true);
++                    acc_slice(_mm256_and_si256(_mm256_srli_epi16(raw_0145, 4), m4b),
++                              _mm256_and_si256(_mm256_srli_epi16(raw_2367, 4), m4b),
++                              a_ptr[b].qs + 64, p00, p01, p10, p11, false);
++                }
++                {
++                    const __m256i raw_a = _mm256_xor_si256(_mm256_loadu_si256((const __m256i *) (b_ptr[b].qs + 64)), v88);
++                    const __m256i raw_b = _mm256_xor_si256(_mm256_loadu_si256((const __m256i *) (b_ptr[b].qs + 96)), v88);
++                    const __m256i raw_0145 = _mm256_permute2x128_si256(raw_a, raw_b, 0x20);
++                    const __m256i raw_2367 = _mm256_permute2x128_si256(raw_a, raw_b, 0x31);
++                    acc_slice(_mm256_and_si256(raw_0145, m4b), _mm256_and_si256(raw_2367, m4b),
++                              a_ptr[b].qs + 32, p00, p01, p10, p11, false);
++                    acc_slice(_mm256_and_si256(_mm256_srli_epi16(raw_0145, 4), m4b),
++                              _mm256_and_si256(_mm256_srli_epi16(raw_2367, 4), m4b),
++                              a_ptr[b].qs + 96, p00, p01, p10, p11, false);
++                }
++
++                const __m256i im00 = _mm256_madd_epi16(p00, ones16);
++                const __m256i im01 = _mm256_madd_epi16(p01, ones16);
++                const __m256i im10 = _mm256_madd_epi16(p10, ones16);
++                const __m256i im11 = _mm256_madd_epi16(p11, ones16);
++
++                const __m256i irow0 = _mm256_sub_epi32(_mm256_blend_epi32(im00, _mm256_shuffle_epi32(im01, 78), 204), _mm256_set1_epi32(row_bias[b * 4 + 0]));
++                const __m256i irow1 = _mm256_sub_epi32(_mm256_blend_epi32(_mm256_shuffle_epi32(im00, 78), im01, 204), _mm256_set1_epi32(row_bias[b * 4 + 1]));
++                const __m256i irow2 = _mm256_sub_epi32(_mm256_blend_epi32(im10, _mm256_shuffle_epi32(im11, 78), 204), _mm256_set1_epi32(row_bias[b * 4 + 2]));
++                const __m256i irow3 = _mm256_sub_epi32(_mm256_blend_epi32(_mm256_shuffle_epi32(im10, 78), im11, 204), _mm256_set1_epi32(row_bias[b * 4 + 3]));
++
++                const __m256 col_scale = GGML_F32Cx8_LOAD(b_ptr[b].d);
++                acc0 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(irow0), _mm256_mul_ps(col_scale, _mm256_set1_ps(row_scale[b * 4 + 0])), acc0);
++                acc1 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(irow1), _mm256_mul_ps(col_scale, _mm256_set1_ps(row_scale[b * 4 + 1])), acc1);
++                acc2 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(irow2), _mm256_mul_ps(col_scale, _mm256_set1_ps(row_scale[b * 4 + 2])), acc2);
++                acc3 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(irow3), _mm256_mul_ps(col_scale, _mm256_set1_ps(row_scale[b * 4 + 3])), acc3);
++            }
++            _mm256_storeu_ps(s + ((y * 4 + 0) * bs + x * 8), acc0);
++            _mm256_storeu_ps(s + ((y * 4 + 1) * bs + x * 8), acc1);
++            _mm256_storeu_ps(s + ((y * 4 + 2) * bs + x * 8), acc2);
++            _mm256_storeu_ps(s + ((y * 4 + 3) * bs + x * 8), acc3);
++        }
++    }
++}
++
++#endif
++
+ void ggml_gemv_q4_0_8x8_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc) {
+-#if defined(__AVX2__) || defined(__AVX512F__)
++#if defined(__AVX2__) && defined(__F16C__) && !defined(__AVX512BW__)
++    gemv_q4_0_8x8_q8_0_avx2_fast(n, s, bs, vx, vy, nr, nc);
++    return;
++#elif defined(__AVX2__) || defined(__AVX512F__)
+     {
+         // Lookup table to convert signed nibbles to signed bytes
+         __m256i signextendlut = _mm256_castsi128_si256(_mm_set_epi8(-1, -2, -3, -4, -5, -6, -7, -8, 7, 6, 5, 4, 3, 2, 1, 0));
+@@ -2024,7 +2271,10 @@ void ggml_gemv_q2_K_8x8_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const vo
+ }
+ 
+ void ggml_gemm_q4_0_8x8_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc) {
+-#if defined(__AVX2__) || defined(__AVX512F__)
++#if defined(__AVX2__) && defined(__F16C__) && !defined(__AVX512BW__)
++    gemm_q4_0_8x8_q8_0_avx2_fast_4r(n, s, bs, vx, vy, nr, nc);
++    return;
++#elif defined(__AVX2__) || defined(__AVX512F__)
+     {
+         // Lookup table to convert signed nibbles to signed bytes
+         __m256i signextendlut = _mm256_castsi128_si256(_mm_set_epi8(-1, -2, -3, -4, -5, -6, -7, -8, 7, 6, 5, 4, 3, 2, 1, 0));

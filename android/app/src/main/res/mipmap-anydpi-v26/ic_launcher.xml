@@ -1,0 +1,7 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/launcher_background" />
+    <!-- Hox launcher icon: cream mic with the orange record dot on the OddBit dark background. -->
+    <foreground><inset android:drawable="@drawable/hox_launcher_mark" android:inset="20%" /></foreground>
+    <!-- Android 13+ themed icons tint this layer; hex_mark is already single-colour. -->
+    <monochrome><inset android:drawable="@drawable/hex_mark" android:inset="26%" /></monochrome>
+</adaptive-icon>

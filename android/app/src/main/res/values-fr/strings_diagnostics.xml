@@ -1,0 +1,41 @@
+<resources>
+    <string name="labs_troubleshooting">Dépannage</string>
+    <string name="diagnostics">Diagnostic</string>
+    <string name="diagnostics_detail">Un rapport sur le fonctionnement de Hox sur ce téléphone</string>
+    <string name="diagnostics_contents">Le rapport contient le modèle de ce téléphone, la version d’Android, la mémoire, le processeur et la prise en charge de la vibration, ainsi que la version de Hox, ses réglages, les durées de test et la durée de votre dernière dictée. Rien de ce que vous avez écrit ou dit, et rien n’est envoyé.</string>
+    <string name="diagnostics_check">Vérifier ce téléphone</string>
+    <string name="diagnostics_none">Touchez Vérifier ce téléphone ou un test pour créer le rapport.</string>
+    <string name="diagnostics_copy">Copier le rapport</string>
+    <string name="diagnostics_speed">Test de rapidité</string>
+    <string name="diagnostics_speed_detail">Transcrit deux fois un extrait anglais de 11 secondes fourni, de chaque façon dont Hox peut l’exécuter. Cela peut prendre quelques minutes.</string>
+    <string name="diagnostics_run_app">Exécuter dans l’app</string>
+    <string name="diagnostics_run_keyboard">Exécuter dans le clavier</string>
+    <string name="diagnostics_run_keyboard_detail">Ouvrez ensuite un champ de texte dans une autre app</string>
+    <string name="diagnostics_waiting">Ouvrez un champ de texte dans une autre app pour le démarrer</string>
+    <string name="diagnostics_running">Exécution %1$d sur %2$d</string>
+    <string name="diagnostics_done">Terminé. Les durées sont dans le rapport.</string>
+    <string name="diagnostics_failed">Le modèle vocal n’a pas pu être chargé</string>
+    <string name="diagnostics_haptics">Retour haptique</string>
+    <string name="diagnostics_haptics_detail">Écrivez quelques lettres dans une autre app, comme Messages, puis revenez ici.</string>
+    <string name="diagnostics_tick">Tapotement via le vibreur</string>
+    <string name="diagnostics_tick_detail">Ce qu’une pression de touche joue, avec les interrupteurs de Hox</string>
+    <string name="diagnostics_android_tap">Tapotement Android du clavier</string>
+    <string name="diagnostics_android_tap_detail">Le tapotement de clavier propre à Android, contrôlé par ses réglages</string>
+    <string name="diagnostics_tap_press">Pression de touche</string>
+    <string name="diagnostics_tap_release">Relâchement d’une touche maintenue</string>
+    <string name="diagnostics_tap_start">Début de dictée</string>
+    <string name="diagnostics_tap_end">Fin de dictée</string>
+    <string name="diagnostics_tap_word">Mot supprimé par Effacer maintenu</string>
+    <string name="diagnostics_tap_heavy_click">clic fort</string>
+    <string name="diagnostics_tap_click">clic</string>
+    <string name="diagnostics_tap_tick">tic</string>
+    <string name="diagnostics_tap_predefined" formatted="false">%1$s : « %2$s » d’Android</string>
+    <string name="diagnostics_tap_pulse" formatted="false">%1$s : une impulsion de %2$d ms %3$s, car ce téléphone n’a pas le « %4$s » d’Android</string>
+    <string name="diagnostics_tap_default_strength">à la force par défaut du téléphone</string>
+    <string name="diagnostics_tap_strength" formatted="false">à %1$d&#160;%% de force</string>
+    <string name="diagnostics_pulse">Impulsion plus forte</string>
+    <string name="diagnostics_pulse_detail">Une impulsion longue à pleine force, quels que soient les interrupteurs</string>
+    <string name="diagnostics_strip_running">Test de rapidité de Hox en cours…</string>
+    <string name="diagnostics_strip_done">Test de rapidité terminé. Touchez pour le voir</string>
+    <string name="diagnostics_dismiss">Fermer</string>
+</resources>

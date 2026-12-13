@@ -1,0 +1,518 @@
+--- a/include/transcribe.h
++++ b/include/transcribe.h
+@@ -2639,6 +2639,33 @@
+  */
+ TRANSCRIBE_API const char * transcribe_detected_language(const struct transcribe_session * session);
+ 
++/*
++ * Hox language-pick result for cohere_v2's comma-separated language list.
++ * Returns the winning candidate index, or -1 when the latest run did not pick
++ * among several languages. Up to n candidate sequence scores are copied into
++ * scores (mean raw-softmax log-probabilities per generated token; end-of-text
++ * included), and us receives the language-pick decode time in microseconds.
++ * scores and us may be NULL. This is a small experimental addition used by the
++ * Android host.
++ */
++TRANSCRIBE_API int transcribe_language_choice(const struct transcribe_session * session,
++                                              double *                         scores,
++                                              int                              n,
++                                              int64_t *                        us);
++
++/*
++ * Per-candidate details behind transcribe_language_choice, for the host-side
++ * verification harness: the raw log-probability sum, the number of generated
++ * tokens it covers (end-of-text included), and the decoded text's length in
++ * Unicode code points. A failed pass has length -1. Returns 1 when index names
++ * a candidate of the latest pick and copies every non-NULL output; otherwise 0.
++ */
++TRANSCRIBE_API int transcribe_language_choice_stats(const struct transcribe_session * session,
++                                                    int                              index,
++                                                    double *                         lp,
++                                                    int *                            lp_n,
++                                                    int *                            length);
++
+ /* ----------------------------------------------------------------------- */
+ /* Result accessors - per-item rows                                        */
+ /* ----------------------------------------------------------------------- */
+--- a/src/transcribe-asr.cpp
++++ b/src/transcribe-asr.cpp
+@@ -136,7 +136,27 @@
+     // Source-language gate: the advertised languages plus any aliases or
+     // mode keywords ("auto") the family declared at load. Inert when the
+     // model advertises no languages.
+-    if (params->language != nullptr && !session->model->accepts_language(params->language)) {
++    bool language_accepted = params->language == nullptr || session->model->accepts_language(params->language);
++    if (!language_accepted && params->language != nullptr && session->model->arch != nullptr &&
++        std::strcmp(session->model->arch->name, "cohere_v2") == 0 && std::strchr(params->language, ',') != nullptr) {
++        // cohere_v2's Hox language pick: every comma-separated candidate must itself be supported.
++        const std::string list(params->language);
++        size_t at = 0;
++        language_accepted = true;
++        for (;;) {
++            const size_t comma = std::min(list.find(',', at), list.size());
++            const std::string code = list.substr(at, comma - at);
++            if (code.empty() || !session->model->accepts_language(code.c_str())) {
++                language_accepted = false;
++                break;
++            }
++            if (comma == list.size()) {
++                break;
++            }
++            at = comma + 1;
++        }
++    }
++    if (params->language != nullptr && !language_accepted) {
+         return TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE;
+     }
+     // Translation-target gate: for a TRANSLATE request naming a target
+@@ -1912,6 +1932,47 @@
+     return session->detected_language.c_str();
+ }
+ 
++extern "C" int transcribe_language_choice(const struct transcribe_session * session,
++                                          double *                         scores,
++                                          int                              n,
++                                          int64_t *                        us) {
++    if (session == nullptr || !session->has_result) {
++        return -1;
++    }
++    if (scores != nullptr) {
++        const int count = std::min(n, static_cast<int>(session->language_choice_scores.size()));
++        for (int i = 0; i < count; ++i) {
++            scores[i] = session->language_choice_scores[static_cast<size_t>(i)];
++        }
++    }
++    if (us != nullptr) {
++        *us = session->language_choice_us;
++    }
++    return session->language_choice;
++}
++
++extern "C" int transcribe_language_choice_stats(const struct transcribe_session * session,
++                                                int                              index,
++                                                double *                         lp,
++                                                int *                            lp_n,
++                                                int *                            length) {
++    if (session == nullptr || !session->has_result || index < 0 ||
++        static_cast<size_t>(index) >= session->language_choice_lengths.size()) {
++        return 0;
++    }
++    const size_t i = static_cast<size_t>(index);
++    if (lp != nullptr) {
++        *lp = session->language_choice_lp[i];
++    }
++    if (lp_n != nullptr) {
++        *lp_n = session->language_choice_lp_n[i];
++    }
++    if (length != nullptr) {
++        *length = session->language_choice_lengths[i];
++    }
++    return 1;
++}
++
+ extern "C" transcribe_timestamp_kind transcribe_returned_timestamp_kind(const struct transcribe_session * session) {
+     if (session == nullptr || !session->has_result) {
+         return TRANSCRIBE_TIMESTAMPS_NONE;
+--- a/src/transcribe-model.cpp
++++ b/src/transcribe-model.cpp
+@@ -43,6 +43,13 @@
+     full_text.clear();
+     raw_text.clear();
+     detected_language.clear();
++    language_choice = -1;
++    language_choice_scores.clear();
++    language_choice_lp.clear();
++    language_choice_lp_n.clear();
++    language_choice_lengths.clear();
++    language_choice_us = 0;
++    language_choice_has_text = false;
+     result_kind = TRANSCRIBE_TIMESTAMPS_NONE;
+     has_result  = false;
+ 
+--- a/src/transcribe-session.h
++++ b/src/transcribe-session.h
+@@ -184,6 +184,17 @@
+     // supplied a hint, family doesn't support LID) or detection produced
+     // a non-language sentinel (e.g. SenseVoice's <|nospeech|>).
+     std::string               detected_language;
++    // cohere_v2's comma-list language pick: the winning candidate index (-1 when
++    // no pick ran), each candidate's mean score, raw log-probability sum and
++    // count, decoded-text length in Unicode code points, and the decode time of
++    // the pick passes in microseconds. Session-owned until the next run.
++    int                       language_choice    = -1;
++    std::vector<double>       language_choice_scores;
++    std::vector<double>       language_choice_lp;
++    std::vector<int>          language_choice_lp_n;
++    std::vector<int>          language_choice_lengths;
++    int64_t                   language_choice_us = 0;
++    bool                      language_choice_has_text = false;
+     transcribe_timestamp_kind result_kind = TRANSCRIBE_TIMESTAMPS_NONE;
+     bool                      has_result  = false;
+ 
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -41,6 +41,7 @@
+ #include <fstream>
+ #include <functional>
+ #include <initializer_list>
++#include <limits>
+ #include <memory>
+ #include <string>
+ #include <type_traits>
+@@ -383,6 +384,7 @@
+     if (const auto st = read_languages_kv(loader.gguf(), *m); st != TRANSCRIBE_OK) {
+         return st;
+     }
++    m->set_language_aliases({ "auto" });
+     if (const auto st = read_hparams(loader.gguf(), m->hparams); st != TRANSCRIBE_OK) {
+         return st;
+     }
+@@ -504,9 +506,15 @@
+ // Per-run configuration
+ // ---------------------------------------------------------------------------
+ 
++struct LanguagePrompt {
++    std::string          language;
++    std::vector<int32_t> prompt;
++};
++
+ struct RunConfig {
+     std::vector<int32_t>      prompt;
+     std::string               language;  // a code, or "auto"
++    std::vector<LanguagePrompt> picks;   // comma-separated language choice; empty or one is the ordinary prompt
+     transcribe_timestamp_kind ts_kind = TRANSCRIBE_TIMESTAMPS_WORD;
+     DumpLevel                 dump    = DumpLevel::None;
+     int                       cap     = 0;  // total sequence cap (prompt included)
+@@ -643,22 +651,59 @@
+         return TRANSCRIBE_ERR_INVALID_ARG;
+     }
+     rc.prompt.push_back(style_id);
+-    if (params == nullptr || params->language == nullptr || params->language[0] == '\0') {
+-        rc.language = "auto";
+-        rc.prompt.push_back(hp.prompt_auto_language_id);
+-    } else {
+-        rc.language     = params->language;
++    const std::vector<int32_t> prompt_before_language = rc.prompt;
++    const std::string          requested =
++        params == nullptr || params->language == nullptr ? "" : std::string(params->language);
++    std::vector<std::string> codes;
++    for (size_t at = 0;;) {
++        const size_t comma = std::min(requested.find(',', at), requested.size());
++        codes.push_back(requested.substr(at, comma - at));
++        if (comma == requested.size()) {
++            break;
++        }
++        at = comma + 1;
++    }
++    auto language_prompt = [&](const std::string & code, LanguagePrompt & out) {
++        out.language = code;
++        out.prompt   = prompt_before_language;
++        if (code.empty() || code == "auto") {
++            out.language = "auto";
++            out.prompt.push_back(hp.prompt_auto_language_id);
++            return TRANSCRIBE_OK;
++        }
+         int32_t lang_id = -1;
+         for (size_t i = 0; i < hp.prompt_languages.size(); ++i) {
+-            if (hp.prompt_languages[i] == rc.language) {
++            if (hp.prompt_languages[i] == code) {
+                 lang_id = hp.prompt_language_ids[i];
+             }
+         }
+         if (lang_id < 0) {
+-            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: unsupported language \"%s\"", kTag, rc.language.c_str());
++            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "%s: unsupported language \"%s\"", kTag, code.c_str());
+             return TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE;
+         }
+-        rc.prompt.push_back(lang_id);
++        out.prompt.push_back(lang_id);
++        return TRANSCRIBE_OK;
++    };
++    if (codes.size() <= 1) {
++        LanguagePrompt one;
++        if (const auto st = language_prompt(codes.front(), one); st != TRANSCRIBE_OK) {
++            return st;
++        }
++        rc.language = one.language;
++        rc.prompt   = std::move(one.prompt);
++    } else {
++        for (const auto & code : codes) {
++            if (code.empty()) {
++                return TRANSCRIBE_ERR_UNSUPPORTED_LANGUAGE;
++            }
++            LanguagePrompt pick;
++            if (const auto st = language_prompt(code, pick); st != TRANSCRIBE_OK) {
++                return st;
++            }
++            rc.picks.push_back(std::move(pick));
++        }
++        rc.language = rc.picks.front().language;
++        rc.prompt   = rc.picks.front().prompt;
+     }
+ 
+     // AUTO resolves to the finest kind this model file supports (WORD with
+@@ -1037,8 +1082,41 @@
+     bool                 truncated  = false;
+     bool                 repetition = false;
+     int                  cap        = 0;  // effective sequence cap, prompt included
++    double               lp         = 0;  // raw-softmax log-probability, end-of-text included, when scoring
++    int                  lp_n       = 0;
+ };
+ 
++// Language-pick scoring: the sequence score is the mean of the chosen tokens'
++// raw log-probabilities, end-of-text included. Generation itself is unchanged.
++constexpr bool   k_language_pick_mean_per_token = true;
++// A decoded candidate shorter than this fraction of the longest successful
++// candidate cannot win, however high its mean score is.
++constexpr double k_language_pick_min_length = 0.9;
++
++double log_sum_exp(const float * x, int n) {
++    double m = x[0];
++    for (int i = 1; i < n; ++i) {
++        m = x[i] > m ? x[i] : m;
++    }
++    double total = 0;
++    for (int i = 0; i < n; ++i) {
++        total += std::exp(static_cast<double>(x[i]) - m);
++    }
++    return m + std::log(total);
++}
++
++double language_pick_score(const StreamOut & out) {
++    return k_language_pick_mean_per_token ? out.lp / std::max(1, out.lp_n) : out.lp;
++}
++
++// m->text.decode returns valid UTF-8; continuation bytes do not start a new
++// Unicode code point.
++size_t utf8_codepoint_count(const std::string & text) {
++    return static_cast<size_t>(std::count_if(text.begin(), text.end(), [](unsigned char ch) {
++        return (ch & 0xC0u) != 0x80u;
++    }));
++}
++
+ // Six tokens/s cut the end of sentences from fast speakers on public clips
+ // (2 of 4,168 French, 1 of 12,643 AMI). Ten tokens/s plus a 16-token
+ // short-clip allowance cuts none of those and adds no runaway text there;
+@@ -1062,6 +1140,7 @@
+     const transcribe::PhraseBoost *    boost     = nullptr;
+     int                                empty_retry_tokens     = 0;  // wrapper: retry empty speech with K masked tokens
+     int                                block_terminal_tokens  = 0;  // this pass: mask terminating tokens for K tokens
++    bool                               score                  = false;  // language pick: raw-softmax score of chosen tokens
+ };
+ 
+ int32_t host_argmax(const float * x, int n) {
+@@ -1263,12 +1342,16 @@
+         if (single && req.long_form && req.dump != DumpLevel::None) {
+             transcribe::debug::dump_tensor("dec.logits_raw", dg.logits, kTag);
+         }
+-        if ((req.boost != nullptr && !req.boost->empty()) || !retry_masked.empty()) {
++        if (req.score || (req.boost != nullptr && !req.boost->empty()) || !retry_masked.empty()) {
+             const size_t V = static_cast<size_t>(hp.vocab_size);
+             std::vector<float> logits(V * static_cast<size_t>(P) * B);
+             ggml_backend_tensor_get(dg.logits, logits.data(), 0, logits.size() * sizeof(float));
+             for (int b = 0; b < B; ++b) {
+                 float * col = logits.data() + (static_cast<size_t>(b) * P + (P - 1)) * V;
++                std::vector<float> raw;
++                if (req.score) {
++                    raw.assign(col, col + V);
++                }
+                 if (req.boost != nullptr && !req.boost->empty()) {
+                     req.boost->apply(boost_state[b], col, hp.vocab_size, -1);
+                 }
+@@ -1278,6 +1361,10 @@
+                     }
+                 }
+                 next[b] = host_argmax(col, hp.vocab_size);
++                if (req.score) {
++                    outs[b].lp += raw[next[b]] - log_sum_exp(raw.data(), hp.vocab_size);
++                    outs[b].lp_n++;
++                }
+             }
+         } else {
+             std::vector<int32_t> am(static_cast<size_t>(P) * B);
+@@ -1409,7 +1496,7 @@
+         std::vector<int32_t>              am(static_cast<size_t>(nb));
+         std::vector<std::vector<int32_t>> repeat_masked(static_cast<size_t>(nb));
+         std::vector<char>                 terminal_masked(static_cast<size_t>(nb), 0);
+-        bool                              host_select = boost_active;
++        bool                              host_select = boost_active || req.score;
+         for (int i = 0; i < nb; ++i) {
+             repeat_masked[static_cast<size_t>(i)] = transcribe::repetition_start_tokens(outs[active[i]].generated);
+             if (boost_active) {
+@@ -1429,6 +1516,10 @@
+             ggml_backend_tensor_get(dg.logits, logits.data(), 0, logits.size() * sizeof(float));
+             for (int i = 0; i < nb; ++i) {
+                 float * col = logits.data() + static_cast<size_t>(i) * V;
++                std::vector<float> raw;
++                if (req.score) {
++                    raw.assign(col, col + V);
++                }
+                 if (boost_active) {
+                     req.boost->apply(boost_state[active[i]], col, hp.vocab_size, -1);
+                 }
+@@ -1445,6 +1536,11 @@
+                     }
+                 }
+                 am[i] = host_argmax(col, hp.vocab_size);
++                if (req.score) {
++                    auto & scored = outs[active[i]];
++                    scored.lp += raw[am[i]] - log_sum_exp(raw.data(), hp.vocab_size);
++                    scored.lp_n++;
++                }
+             }
+         } else {
+             ggml_backend_tensor_get(dg.argmax, am.data(), 0, am.size() * sizeof(int32_t));
+@@ -1573,6 +1669,94 @@
+     return first_status;
+ }
+ 
++struct LanguagePickOutcome {
++    int                 chosen = -1;
++    std::vector<double> scores;   // mean raw-softmax log-probability per generated token
++    std::vector<double> lp;       // raw-softmax log-probability sums, end-of-text included
++    std::vector<int>    lp_n;     // generated-token counts, end-of-text included
++    std::vector<int>    lengths;  // decoded-text Unicode code points; -1 is a failed pass
++};
++
++// Decode one encoded piece once per language prompt. A candidate is eligible
++// only when its decoded text is at least k_language_pick_min_length times the
++// longest successful candidate; among those the highest mean raw-softmax score
++// wins. Strictly greater wins, so ties keep the first (the keyboard's own)
++// language. A failed later pass is ignored, but an abort anywhere aborts the
++// whole run. The encoder output and the session's KV-cache allocation are
++// reused; only decoder prefill/steps run again.
++transcribe_status decode_language_pick(CohereV2Session *     s,
++                                       CohereV2Model *       m,
++                                       const Encoded &       enc,
++                                       const RunConfig &     rc,
++                                       const DecodeRequest & base,
++                                       std::vector<StreamOut> & outs,
++                                       LanguagePickOutcome &  pick) {
++    pick = LanguagePickOutcome();
++    if (rc.picks.empty()) {
++        return decode_streams(s, m, { &enc }, base, outs);
++    }
++
++    const int n = static_cast<int>(rc.picks.size());
++    pick.scores.assign(static_cast<size_t>(n), -std::numeric_limits<double>::infinity());
++    pick.lp.assign(static_cast<size_t>(n), 0.0);
++    pick.lp_n.assign(static_cast<size_t>(n), 0);
++    pick.lengths.assign(static_cast<size_t>(n), -1);
++    std::vector<std::vector<StreamOut>> all(static_cast<size_t>(n));
++    auto measure = [&](int i) {
++        const StreamOut &   out  = all[static_cast<size_t>(i)][0];
++        const std::string   text = m->text.decode(out.generated.data(), out.generated.size());
++        pick.scores[static_cast<size_t>(i)]  = language_pick_score(out);
++        pick.lp[static_cast<size_t>(i)]      = out.lp;
++        pick.lp_n[static_cast<size_t>(i)]    = out.lp_n;
++        pick.lengths[static_cast<size_t>(i)] = static_cast<int>(utf8_codepoint_count(text));
++    };
++
++    // The first pass is authoritative: if it fails there is no prior text to keep.
++    DecodeRequest first = base;
++    first.prompt        = &rc.picks[0].prompt;
++    first.score         = true;
++    const transcribe_status first_status = decode_streams(s, m, { &enc }, first, all[0]);
++    if (first_status != TRANSCRIBE_OK) {
++        return first_status;
++    }
++    measure(0);
++
++    for (int i = 1; i < n; ++i) {
++        if (s->poll_abort()) {
++            return TRANSCRIBE_ERR_ABORTED;
++        }
++        DecodeRequest next = base;
++        next.prompt        = &rc.picks[static_cast<size_t>(i)].prompt;
++        next.score         = true;
++        const transcribe_status st = decode_streams(s, m, { &enc }, next, all[static_cast<size_t>(i)]);
++        if (st == TRANSCRIBE_ERR_ABORTED) {
++            return st;
++        }
++        if (st != TRANSCRIBE_OK) {
++            log_msg(TRANSCRIBE_LOG_LEVEL_WARN, "%s: mean/length language pass \"%s\" failed (%s); keeping an earlier language",
++                    kTag, rc.picks[static_cast<size_t>(i)].language.c_str(), transcribe_status_string(st));
++            continue;
++        }
++        measure(i);
++    }
++
++    int longest = 0;
++    for (const int length : pick.lengths) {
++        longest = std::max(longest, length);
++    }
++    for (int i = 0; i < n; ++i) {
++        const int length = pick.lengths[static_cast<size_t>(i)];
++        if (length < 0 || length < k_language_pick_min_length * longest) {
++            continue;
++        }
++        if (pick.chosen < 0 || pick.scores[static_cast<size_t>(i)] > pick.scores[static_cast<size_t>(pick.chosen)]) {
++            pick.chosen = i;
++        }
++    }
++    outs = std::move(all[static_cast<size_t>(pick.chosen)]);
++    return TRANSCRIBE_OK;
++}
++
+ // ---------------------------------------------------------------------------
+ // Results
+ // ---------------------------------------------------------------------------
+@@ -1588,11 +1772,11 @@
+     int                      cap         = 0;
+ };
+ 
+-void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, bool dump, PieceResult & pr) {
++void align_piece(CohereV2Model * m, const RunConfig & rc, const Encoded & e, bool dump, PieceResult & pr, const std::string & language) {
+     const HParams &      hp = m->hparams;
+     std::vector<CtcWord> words;
+     bool                 label_error = false;
+-    m->text.map_to_ctc_labels(pr.text, rc.language, words, label_error);
++    m->text.map_to_ctc_labels(pr.text, language, words, label_error);
+     AlignParams ap;
+     ap.subsampling_factor  = hp.ts_sub_factor;
+     ap.window_frames       = hp.ts_window_frames;
+@@ -1782,7 +1966,8 @@
+         dr.long_form          = long_form;
+         dr.boost              = rc.boost_active ? &rc.phrase_boost : nullptr;
+         dr.empty_retry_tokens = rc.empty_retry_tokens;
+-        st                    = decode_streams(s, m, { &enc }, dr, outs);
++        LanguagePickOutcome piece_pick;
++        st = decode_language_pick(s, m, enc, rc, dr, outs, piece_pick);
+         if (!outs.empty()) {
+             pr.text       = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
+             pr.truncated  = outs[0].truncated;
+@@ -1790,9 +1975,23 @@
+             pr.cap        = outs[0].cap;
+         }
+         if (st == TRANSCRIBE_OK && rc.want_words()) {
+-            align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr);
++            align_piece(m, rc, enc, !long_form && dump >= DumpLevel::Light, pr,
++                        piece_pick.chosen >= 0 ? rc.picks[static_cast<size_t>(piece_pick.chosen)].language : rc.language);
++        }
++        if (!rc.picks.empty() && piece_pick.chosen >= 0 &&
++            (s->language_choice < 0 || (!s->language_choice_has_text && !pr.text.empty()))) {
++            s->language_choice         = piece_pick.chosen;
++            s->language_choice_scores  = piece_pick.scores;
++            s->language_choice_lp      = piece_pick.lp;
++            s->language_choice_lp_n    = piece_pick.lp_n;
++            s->language_choice_lengths = piece_pick.lengths;
++            s->language_choice_has_text = !pr.text.empty();
++        }
++        const int64_t piece_decode_us = ggml_time_us() - t_dec0;
++        dec_us += piece_decode_us;
++        if (!rc.picks.empty()) {
++            s->language_choice_us += piece_decode_us;
+         }
+-        dec_us += ggml_time_us() - t_dec0;
+         if (long_form && dump != DumpLevel::None) {
+             transcribe::debug::pop_name_prefix();
+         }
+@@ -1977,7 +2176,7 @@
+             pr.repetition  = outs[i].repetition;
+             pr.cap         = outs[i].cap;
+             if (st == TRANSCRIBE_OK && rc.want_words()) {
+-                align_piece(m, rc, encs[b], false, pr);
++                align_piece(m, rc, encs[b], false, pr, rc.language);
+             }
+             std::vector<PieceResult> pieces{ std::move(pr) };
+             log_alignment_errors(pieces);

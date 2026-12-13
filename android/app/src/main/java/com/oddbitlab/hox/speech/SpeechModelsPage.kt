@@ -1,0 +1,378 @@
+package com.oddbitlab.hox.speech
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.oddbitlab.hox.Action
+import com.oddbitlab.hox.Card
+import com.oddbitlab.hox.Label
+import com.oddbitlab.hox.R
+import com.oddbitlab.hox.Rule
+import com.oddbitlab.hox.Section
+import com.oddbitlab.hox.inter
+import com.oddbitlab.hox.modelAction
+import com.oddbitlab.hox.modelStatus
+import com.oddbitlab.hox.update.ModelUpdateJob
+import com.oddbitlab.hox.update.UpdateCenter
+import java.util.Locale
+
+internal fun modelTitle(name: String) = if (name.endsWith(".gguf", ignoreCase = true)) name.dropLast(5) else name
+/** File names have no spaces, so let a long one wrap after "-" or "_" and never in the middle of a word. */
+internal fun breakable(name: String) = name.replace(Regex("(?<=[-_])(?=[^-_])"), "\u200B")
+internal fun readableVariant(variant: String) = variant.split('-', '_').filter { it.isNotBlank() && !it.equals("transcribe", ignoreCase = true) }.joinToString(" ") { part ->
+    when (part.lowercase()) {
+        "cohere" -> "Cohere"
+        else -> part.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+    }
+}
+internal fun validModelName(name: String) = name.trim().length in 1..60
+
+/** Settings › Dictation › Speech models. Production supplies the state so tests can draw every row and dialog. */
+@Composable
+internal fun SpeechModelsPage(
+    importedModels: List<ImportedModel>,
+    activeModel: ActiveSpeechModel,
+    english: ModelStore.State,
+    englishSize: Int,
+    whisper: ModelStore.State,
+    tinyBundled: Boolean,
+    importJob: ModelImportJob.State,
+    moxAction: () -> Unit,
+    chooseModel: (SpeechModelKind, String?) -> Unit,
+    englishAction: () -> Unit,
+    whisperAction: () -> Unit,
+    chooseFile: () -> Unit,
+    openLink: () -> Unit,
+    cancelImport: () -> Unit,
+    renameModel: (String, String) -> Unit,
+    deleteModel: (String) -> Unit,
+    modelUpdate: UpdateCenter.ModelOffer? = null,
+    modelUpdateJob: ModelUpdateJob.State = ModelUpdateJob.State.Idle,
+    modelUpdateAction: () -> Unit = {},
+    modelUpdateKeep: () -> Unit = {},
+    modelUpdateDiscard: () -> Unit = {},
+    rollbackLabel: String? = null,
+    rollbackAction: () -> Unit = {},
+    appUpdateAction: () -> Unit = {},
+) {
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<ImportedModel?>(null) }
+    var deleting by remember { mutableStateOf<ImportedModel?>(null) }
+
+    val sortedImported = importedModels.sortedByDescending { Mox.isMox(it) }
+    Section(stringResource(R.string.speech_models_yours))
+    Card(mod = Modifier.testTag("speech-models-yours")) {
+        if (sortedImported.none { Mox.isMox(it) }) {
+            BuiltinRow("Mox", stringResource(R.string.speech_model_mox_detail, Mox.megabytes), false,
+                stringResource(R.string.setup_mox_download), moxAction)
+            if (sortedImported.isNotEmpty()) Rule()
+        }
+        sortedImported.forEachIndexed { index, model ->
+            if (index != 0) Rule()
+            ImportedModelRow(model, activeModel.kind == SpeechModelKind.Custom && activeModel.customId == model.id,
+                menuOpen = menuFor == model.id,
+                openMenu = { menuFor = model.id }, closeMenu = { menuFor = null },
+                choose = { chooseModel(SpeechModelKind.Custom, model.id) },
+                rename = { menuFor = null; renaming = model },
+                delete = { menuFor = null; deleting = model })
+        }
+    }
+
+    if (modelUpdate != null || modelUpdateJob !is ModelUpdateJob.State.Idle || rollbackLabel != null) {
+        Section(stringResource(R.string.model_update_section))
+        Card(mod = Modifier.testTag("speech-models-update")) {
+            var firstRow = true
+            if (modelUpdate != null) {
+                if (!firstRow) Rule()
+                firstRow = false
+                if (modelUpdate.needsAppUpdate) {
+                    ActionRow(stringResource(R.string.model_update_needs_app, modelUpdate.model.id),
+                        stringResource(R.string.publisher_update_ready), appUpdateAction)
+                } else {
+                    val french = Locale.getDefault().language.startsWith("fr")
+                    val better = (if (french) modelUpdate.model.betterFr else modelUpdate.model.betterEn).take(2).joinToString(". ")
+                    ActionRow(stringResource(R.string.model_update_available, modelUpdate.model.version),
+                        listOf(better, stringResource(R.string.model_update_size,
+                            ((modelUpdate.variant.size + 500_000) / 1_000_000).toString())).filter { it.isNotBlank() }.joinToString("\n"),
+                        modelUpdateAction, action = stringResource(R.string.model_update_download))
+                }
+            }
+            when (val job = modelUpdateJob) {
+                is ModelUpdateJob.State.Downloading -> {
+                    if (!firstRow) Rule()
+                firstRow = false
+                    ActionRow(stringResource(R.string.model_update_download),
+                        stringResource(R.string.model_update_downloading,
+                            ((job.done + 500_000) / 1_000_000).toString(), ((job.total + 500_000) / 1_000_000).toString()), {})
+                }
+                ModelUpdateJob.State.Validating -> {
+                    if (!firstRow) Rule()
+                firstRow = false
+                    ActionRow(stringResource(R.string.model_update_validating), "", {})
+                }
+                is ModelUpdateJob.State.Done -> {
+                    if (!firstRow) Rule()
+                firstRow = false
+                    ActionRow(stringResource(R.string.model_update_ready), "", {})
+                }
+                is ModelUpdateJob.State.ValidationFailed -> {
+                    if (!firstRow) Rule()
+                firstRow = false
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Label(stringResource(R.string.model_update_validation_failed), size = 14, muted = true)
+                        Row {
+                            Action(stringResource(R.string.model_update_keep_file), modelUpdateKeep)
+                            Action(stringResource(R.string.model_update_delete_file), modelUpdateDiscard)
+                        }
+                    }
+                }
+                ModelUpdateJob.State.Failed -> {
+                    if (!firstRow) Rule()
+                firstRow = false
+                    ActionRow(stringResource(R.string.model_update_failed), "", modelUpdateAction,
+                        action = stringResource(R.string.model_update_try_again))
+                }
+                else -> Unit
+            }
+            if (rollbackLabel != null) {
+                if (!firstRow) Rule()
+                firstRow = false
+                ActionRow(stringResource(R.string.model_update_go_back, rollbackLabel),
+                    stringResource(R.string.model_update_rollback_detail), rollbackAction)
+            }
+        }
+    }
+
+    Section(stringResource(R.string.speech_models_builtin))
+    Card(mod = Modifier.testTag("speech-models-builtin")) {
+        val englishNote = when (english) {
+            ModelStore.State.Available -> stringResource(R.string.fast_english_download, englishSize)
+            ModelStore.State.WaitingForWifi -> stringResource(R.string.fast_english_waiting_wifi, englishSize)
+            is ModelStore.State.Loading -> stringResource(R.string.fast_english_loading, englishSize, english.percent)
+            is ModelStore.State.Retry -> stringResource(when (english.problem) {
+                ModelStore.Problem.Connection -> R.string.fast_english_no_connection
+                ModelStore.Problem.Space -> R.string.fast_english_no_space
+                ModelStore.Problem.Server -> R.string.fast_english_stopped
+            })
+            ModelStore.State.Ready -> stringResource(R.string.fast_english_ready, englishSize)
+        } + "\n" + stringResource(R.string.speech_model_parakeet_note)
+        BuiltinRow(stringResource(R.string.speech_model_parakeet), englishNote,
+            activeModel.kind == SpeechModelKind.Parakeet,
+            if (activeModel.kind != SpeechModelKind.Parakeet) modelAction(english)?.let { stringResource(it) } else null,
+            { chooseModel(SpeechModelKind.Parakeet, null); englishAction() })
+        Rule()
+        BuiltinRow(stringResource(R.string.speech_model_whisper_small), modelStatus(whisper),
+            activeModel.kind == SpeechModelKind.WhisperSmall,
+            if (activeModel.kind != SpeechModelKind.WhisperSmall) modelAction(whisper)?.let { stringResource(it) } else null,
+            { chooseModel(SpeechModelKind.WhisperSmall, null); whisperAction() })
+        if (tinyBundled) {
+            Rule()
+            BuiltinRow(stringResource(R.string.speech_model_whisper_tiny), stringResource(R.string.model_available),
+                activeModel.kind == SpeechModelKind.WhisperTiny, null,
+                { chooseModel(SpeechModelKind.WhisperTiny, null) })
+        }
+    }
+
+    Section(stringResource(R.string.speech_models_add))
+    Card(mod = Modifier.testTag("speech-models-actions")) {
+        ActionRow(stringResource(R.string.custom_model_import), stringResource(R.string.custom_model_import_detail), chooseFile)
+        Rule()
+        ActionRow(stringResource(R.string.link_page_title), stringResource(R.string.link_page_detail), openLink)
+        when (val job = importJob) {
+            is ModelImportJob.State.Copying -> if (job.source == ModelImportJob.Source.File) {
+                Rule()
+                ActionRow(stringResource(R.string.custom_model_importing),
+                    job.totalBytes?.let { stringResource(R.string.model_progress_known, job.copiedBytes / 1_000_000f, it / 1_000_000f) }
+                        ?: stringResource(R.string.model_progress_unknown, job.copiedBytes / 1_000_000f),
+                    cancelImport, action = stringResource(R.string.words_cancel))
+            }
+            is ModelImportJob.State.Failed -> if (job.source == ModelImportJob.Source.File) {
+                Rule()
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Label(stringResource(when (job.problem) {
+                        ModelJobProblem.ReadFailed -> R.string.custom_model_read_failed
+                        ModelJobProblem.NotGguf -> R.string.custom_model_bad_file
+                        ModelJobProblem.WrongArchitecture -> R.string.custom_model_wrong_architecture
+                        ModelJobProblem.Space -> R.string.custom_model_no_space
+                        else -> R.string.link_problem_title
+                    }), size = 14, muted = true)
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    renaming?.let { model -> RenameModelDialog(model, dismiss = { renaming = null }, save = { name ->
+        renameModel(model.id, name); renaming = null
+    }) }
+    deleting?.let { model -> DeleteModelDialog(model,
+        active = activeModel.kind == SpeechModelKind.Custom && activeModel.customId == model.id,
+        dismiss = { deleting = null }, confirm = { deleteModel(model.id); deleting = null }) }
+}
+
+@Composable
+private fun ImportedModelRow(model: ImportedModel, active: Boolean, menuOpen: Boolean, openMenu: () -> Unit,
+                             closeMenu: () -> Unit, choose: () -> Unit, rename: () -> Unit, delete: () -> Unit) {
+    val title = modelTitle(model.shownName)
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = choose).heightIn(min = 64.dp)
+            .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Label(breakable(title), weight = FontWeight.Medium)
+                val detail = stringResource(R.string.speech_model_custom_detail,
+                    (model.size + 500_000) / 1_000_000, readableVariant(model.variant))
+                Label(if (Mox.isMox(model)) stringResource(R.string.speech_model_recommended) + ", " + detail else detail,
+                    size = 13, muted = true)
+            }
+            if (active) Image(painterResource(R.drawable.ic_check), stringResource(R.string.speech_model_active),
+                Modifier.size(22.dp), colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
+            val more = stringResource(R.string.speech_model_more, title)
+            // The menu floats over the list, anchored to the dots, so the card keeps its size.
+            Box {
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp))
+                    .clickable(role = Role.Button, onClick = openMenu)
+                    .semantics { contentDescription = more }.testTag("speech-model-menu-" + model.id),
+                    contentAlignment = Alignment.Center) {
+                    Image(painterResource(R.drawable.ic_more), null, Modifier.size(22.dp),
+                        colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
+                }
+                DropdownMenu(menuOpen, closeMenu, Modifier.testTag("speech-model-open-menu"),
+                    shape = RoundedCornerShape(14.dp), containerColor = colorResource(R.color.menu),
+                    tonalElevation = 0.dp, shadowElevation = 8.dp) {
+                    MenuItem(stringResource(R.string.speech_model_rename), rename)
+                    MenuItem(stringResource(R.string.speech_model_delete), delete)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuItem(text: String, click: () -> Unit) {
+    DropdownMenuItem(text = { Label(text, weight = FontWeight.Medium) }, onClick = click,
+        contentPadding = PaddingValues(horizontal = 18.dp))
+}
+
+@Composable
+private fun BuiltinRow(title: String, note: String, active: Boolean, actionText: String?, choose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = choose).heightIn(min = 62.dp)
+        .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            Label(title, weight = FontWeight.Medium)
+            Label(note, size = 13, muted = true)
+        }
+        if (active) Image(painterResource(R.drawable.ic_check), stringResource(R.string.speech_model_active), Modifier.size(22.dp),
+            colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
+        else if (actionText != null) Label(actionText, muted = true, size = 14)
+    }
+}
+
+@Composable
+private fun ActionRow(title: String, note: String, click: () -> Unit, action: String? = null) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = click).heightIn(min = 56.dp)
+        .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) {
+            Label(title, weight = FontWeight.Medium)
+            Label(note, size = 13, muted = true)
+        }
+        Label(action ?: "›", muted = true, size = if (action == null) 22 else 15)
+    }
+}
+
+@Composable
+private fun ModelDialog(title: String, dismiss: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(onDismissRequest = dismiss) {
+        ModelDialogCard(title, content)
+    }
+}
+
+@Composable
+internal fun ModelDialogCard(title: String, content: @Composable () -> Unit) {
+        Column(Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(colorResource(R.color.sheet)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Label(title, size = 20, weight = FontWeight.SemiBold)
+            content()
+        }
+}
+
+@Composable
+private fun RenameModelDialog(model: ImportedModel, dismiss: () -> Unit, save: (String) -> Unit) {
+    var text by remember(model.id) { mutableStateOf(modelTitle(model.shownName).take(60)) }
+    ModelDialog(stringResource(R.string.speech_model_rename_title), dismiss) {
+        RenameModelDialogContent(text, { if (it.length <= 60) text = it }, dismiss) { save(text.trim()) }
+    }
+}
+
+@Composable
+internal fun RenameModelDialogContent(text: String, change: (String) -> Unit, cancel: () -> Unit, save: () -> Unit) {
+    val valid = validModelName(text)
+    val ink = colorResource(R.color.ink)
+    Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp))
+        .background(colorResource(R.color.page)).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
+        BasicTextField(text, change, singleLine = true,
+            textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp), cursorBrush = SolidColor(ink),
+            modifier = Modifier.fillMaxWidth().testTag("speech-model-rename-field"))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Action(stringResource(R.string.words_cancel), cancel)
+        Box(Modifier.testTag("speech-model-rename-save")) {
+            if (valid) Action(stringResource(R.string.speech_model_save), save)
+            else Label(stringResource(R.string.speech_model_save), muted = true, size = 15,
+                mod = Modifier.padding(horizontal = 12.dp, vertical = 14.dp))
+        }
+    }
+}
+
+@Composable
+private fun DeleteModelDialog(model: ImportedModel, active: Boolean, dismiss: () -> Unit, confirm: () -> Unit) {
+    val title = modelTitle(model.shownName)
+    ModelDialog(stringResource(R.string.speech_model_delete_title), dismiss) {
+        Label(stringResource(R.string.speech_model_delete_detail, title, (model.size + 500_000) / 1_000_000),
+            muted = true, size = 14)
+        if (active) Label(stringResource(R.string.speech_model_delete_active), muted = true, size = 14)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Action(stringResource(R.string.words_cancel), dismiss)
+            Action(stringResource(R.string.speech_model_delete), confirm)
+        }
+    }
+}

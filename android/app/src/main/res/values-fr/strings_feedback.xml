@@ -1,0 +1,35 @@
+<resources>
+    <string name="feedback_send_feedback">Envoyer des commentaires</string>
+    <string name="feedback_problem">Problème</string>
+    <string name="feedback_idea">Idée</string>
+    <string name="feedback_question">Question</string>
+    <string name="feedback_other">Autre</string>
+    <string name="feedback_subject">Objet (facultatif)</string>
+    <string name="feedback_message">Que s’est-il passé, ou que souhaitez-vous&#160;?</string>
+    <string name="feedback_count">%1$s sur %2$s caractères</string>
+    <string name="feedback_pictures">Images</string>
+    <string name="feedback_add">Ajouter</string>
+    <string name="feedback_add_picture">Ajouter une image</string>
+    <string name="feedback_picture">Image %1$d</string>
+    <string name="feedback_remove_picture">Enlever l’image %1$d</string>
+    <string name="feedback_window_note">La première image montre Hox tel qu’il était à l’ouverture de cette page. Une dictée visible sur l’accueil en est exclue.</string>
+    <string name="feedback_picture_unreadable">Cette image n’a pas pu être ouverte.</string>
+    <string name="feedback_email">E-mail pour une réponse (facultatif)</string>
+    <string name="feedback_sends_email">Quand vous touchez Envoyer, Hox envoie votre message, les images ci-dessus, votre e-mail, la version de Hox et la langue et le modèle vocal utilisés, le modèle de votre téléphone, la version et la langue d’Android, l’écran depuis lequel vous avez ouvert ceci, et un identifiant d’installation aléatoire qui regroupe vos rapports, vers la boîte de commentaires Hox configurée. Rien de ce que vous dictez ou écrivez ailleurs n’est envoyé.</string>
+    <string name="feedback_sends_anonymous">Quand vous touchez Envoyer, Hox envoie votre message, les images ci-dessus, la version de Hox et la langue et le modèle vocal utilisés, le modèle de votre téléphone, la version et la langue d’Android, et l’écran depuis lequel vous avez ouvert ceci vers la boîte de commentaires Hox configurée. Sans e-mail, c’est anonyme&#160;: aucun identifiant d’installation n’est envoyé et personne ne peut vous répondre. Rien de ce que vous dictez ou écrivez ailleurs n’est envoyé.</string>
+    <string name="feedback_send">Envoyer</string>
+    <string name="feedback_sending">Envoi… %1$d&#160;%%</string>
+    <string name="feedback_retrying">Envoi… nouvelle tentative</string>
+    <string name="feedback_message_too_long">Le message est trop long. Restez sous 20&#160;000 caractères.</string>
+    <string name="feedback_pictures_too_large">Les images sont trop volumineuses ensemble. Enlevez-en une et réessayez.</string>
+    <string name="feedback_invalid_email">Cet e-mail semble incorrect. Corrigez-le, ou effacez-le pour envoyer sans e-mail.</string>
+    <string name="feedback_offline">Envoi impossible&#160;: votre téléphone semble hors ligne. Votre message est toujours là&#160;; réessayez une fois connecté.</string>
+    <string name="feedback_too_large">C’est trop volumineux pour être envoyé. Enlevez une image, ou ajoutez-en une plus petite, puis réessayez.</string>
+    <string name="feedback_try_later">Trop de rapports pour l’instant. Réessayez dans un moment.</string>
+    <string name="feedback_unavailable">Les commentaires ne sont pas disponibles dans cette version de Hox.</string>
+    <string name="feedback_failed">Impossible d’envoyer vos commentaires. Réessayez dans un moment.</string>
+    <string name="feedback_thanks_title">Merci pour vos commentaires</string>
+    <string name="feedback_thanks_email">L’équipe Hox les a reçus. Si elle répond, vous recevrez un e-mail à %1$s et devrez confirmer votre adresse une fois depuis cet e-mail. Rien n’a encore été envoyé par e-mail.</string>
+    <string name="feedback_thanks_anonymous">L’équipe Hox les a reçus. Vous n’avez pas ajouté d’e-mail, ils ont donc été envoyés anonymement et ne peuvent pas recevoir de réponse.</string>
+    <string name="feedback_thanks">L’équipe Hox les a reçus.</string>
+</resources>

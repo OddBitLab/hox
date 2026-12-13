@@ -1,0 +1,59 @@
+# 0.3.17
+[New]
+- A redesigned guided setup walks through the notice, microphone, keyboard checklist, keyboard layout, photos and clipboard, Mox and a first voice test.
+- Keyboard layout cards let you pick QWERTY, AZERTY, QWERTZ or another layout with a preview of the top letter row in both setup and Settings.
+- Setup includes an optional step to allow photos access for recent screenshots and images.
+- A new switch lets you show the clipboard panel and paste offers in password fields (off by default; passwords and sensitive clips are still never saved).
+- Mox is the recommended speech model and can be downloaded during setup with progress, pause, resume and retry.
+- A What's new card appears once after an update.
+- Settings has an About page with the changelog, credits and warranty notice.
+- Settings has a Models page showing speech model storage.
+- Inactive downloaded speech models can be deleted after confirmation.
+- Hox checks for signed app and Mox updates at most once a day, never on mobile data. You can try new versions early or go back to the previous Mox.
+[Better]
+- Setup and all Settings screens share a cleaner Material 3 look with grouped cards, icons, switches and centered action buttons.
+- Setup resumes at the first unfinished step, handles Back navigation cleanly, and moves on automatically once microphone or keyboard setup completes.
+- Interrupted Mox downloads continue where they stopped.
+- Downloaded Mox files are checked before Hox uses them.
+- When a new model has worked once, Hox can offer to remove older model files it replaces.
+[Fixed]
+- Extra space under the keyboard on first open with 3-button navigation, long-press accent order (most used accent first, digit last), and compact setup layout cards with the Hox key icon on the test step.
+- Setup step progress bar count, stray status labels and premature voice test confirmation.
+- Dictation stops more reliably.
+- Keyboard colors follow the theme while the keyboard is open.
+- A copied-text offer survives keyboard recreation.
+- Password manager suggestions now match the height of the other chips.
+- The clipboard page uses the keyboard's grey colors.
+[Changed]
+- The app is now Hox by The OddBit Lab.
+- Automatic language handling stays the default during setup and can still be changed in Settings.
+- The privacy policy, credits and diagnostics wording were updated.
+
+# 0.3.16
+[New]
+- Faster English dictation can use the Parakeet model after an explicit download.
+- Imported Cohere speech models can be chosen in Dictation settings.
+[Better]
+- Speech model downloads can resume after an interruption.
+- Dictation language choices follow the phone and keyboard more closely.
+[Fixed]
+- Several keyboard and dictation reliability problems.
+
+# 0.3.15
+[Better]
+- Noise reduction, voice activity detection and dictation startup were improved.
+- Keyboard language support was expanded.
+[Fixed]
+- Several keyboard and transcription problems.
+
+# 0.3.14
+[Better]
+- The keyboard, clipboard tools and settings were refined.
+[Fixed]
+- Several keyboard and dictation problems.
+
+# 0.3.13
+[New]
+- Clipboard history and copied-text offers were added.
+[Better]
+- Dictation cleanup and keyboard suggestions were improved.

@@ -1,0 +1,98 @@
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -663,6 +663,11 @@
+         }
+         at = comma + 1;
+     }
++    // "en,auto" is how the apps ask for automatic language. A model whose auto
++    // word was trained needs no second pass for it: one decode is as good.
++    if (hp.prompt_auto_language_trained && codes.size() == 2 && codes[0] == "en" && codes[1] == "auto") {
++        codes = { "auto" };
++    }
+     auto language_prompt = [&](const std::string & code, LanguagePrompt & out) {
+         out.language = code;
+         out.prompt   = prompt_before_language;
+@@ -1153,6 +1158,25 @@
+     return best;
+ }
+ 
++// The auto-language control token is prompt-only. The output head is tied to the
++// embedding table, so a trained auto-language row can win the argmax and loop;
++// it is never a legal output.
++void mask_unklang(float * col, const HParams & hp) {
++    const int32_t id = hp.prompt_auto_language_id;
++    if (id >= 0 && id < hp.vocab_size) {
++        col[id] = -1.0e30f;
++    }
++}
++
++// Device-argmax path: choose again from one logits row without the control token.
++int32_t unklang_row(ggml_tensor * logits, size_t row, const HParams & hp) {
++    const size_t       V = static_cast<size_t>(hp.vocab_size);
++    std::vector<float> col(V);
++    ggml_backend_tensor_get(logits, col.data(), row * V * sizeof(float), V * sizeof(float));
++    mask_unklang(col.data(), hp);
++    return host_argmax(col.data(), hp.vocab_size);
++}
++
+ constexpr const char * k_word_start_piece = "\xE2\x96\x81";
+ 
+ bool piece_starts_word(const std::string & piece) {
+@@ -1360,6 +1384,7 @@
+                         col[token] = -1.0e30f;
+                     }
+                 }
++                mask_unklang(col, hp);
+                 next[b] = host_argmax(col, hp.vocab_size);
+                 if (req.score) {
+                     outs[b].lp += raw[next[b]] - log_sum_exp(raw.data(), hp.vocab_size);
+@@ -1371,6 +1396,9 @@
+             ggml_backend_tensor_get(dg.argmax, am.data(), 0, am.size() * sizeof(int32_t));
+             for (int b = 0; b < B; ++b) {
+                 next[b] = am[static_cast<size_t>(b) * P + (P - 1)];
++                if (next[b] == hp.prompt_auto_language_id) {
++                    next[b] = unklang_row(dg.logits, static_cast<size_t>(b) * P + (P - 1), hp);
++                }
+             }
+         }
+         for (int b = 0; b < B; ++b) {
+@@ -1535,6 +1563,7 @@
+                         }
+                     }
+                 }
++                mask_unklang(col, hp);
+                 am[i] = host_argmax(col, hp.vocab_size);
+                 if (req.score) {
+                     auto & scored = outs[active[i]];
+@@ -1544,6 +1573,11 @@
+             }
+         } else {
+             ggml_backend_tensor_get(dg.argmax, am.data(), 0, am.size() * sizeof(int32_t));
++            for (int i = 0; i < nb; ++i) {
++                if (am[i] == hp.prompt_auto_language_id) {
++                    am[i] = unklang_row(dg.logits, static_cast<size_t>(i), hp);
++                }
++            }
+         }
+         std::vector<int> still;
+         for (int i = 0; i < nb; ++i) {
+--- a/src/arch/cohere_v2/weights.cpp
++++ b/src/arch/cohere_v2/weights.cpp
+@@ -196,6 +196,7 @@
+     CV2_STATUS(req_strs(g, P "languages", hp.prompt_languages));
+     CV2_STATUS(req_i32s(g, P "language_token_ids", hp.prompt_language_ids));
+     CV2_STATUS(req_u32(g, P "auto_language_token_id", hp.prompt_auto_language_id));
++    CV2_STATUS(read_optional_bool_kv(g, P "auto_language_trained", kTag, false, hp.prompt_auto_language_trained));
+     CV2_STATUS(req_strs(g, P "transcript_styles", hp.prompt_styles));
+     CV2_STATUS(req_i32s(g, P "transcript_style_token_ids", hp.prompt_style_ids));
+     CV2_STATUS(req_str(g, P "default_transcript_style", hp.prompt_default_style));
+--- a/src/arch/cohere_v2/weights.h
++++ b/src/arch/cohere_v2/weights.h
+@@ -72,6 +72,7 @@
+     std::vector<std::string> prompt_languages;
+     std::vector<int32_t>     prompt_language_ids;
+     int32_t                  prompt_auto_language_id = 0;
++    bool                     prompt_auto_language_trained = false;  // optional key; see the language list in model.cpp
+     std::vector<std::string> prompt_styles;
+     std::vector<int32_t>     prompt_style_ids;
+     std::string              prompt_default_style;

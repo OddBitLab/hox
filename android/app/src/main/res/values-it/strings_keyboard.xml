@@ -1,0 +1,67 @@
+<resources>
+    <string name="keyboard_tool_paste">Incolla</string>
+    <string name="keyboard_menu_clipboard">Appunti</string>
+    <string name="keyboard_paste_copied">Incolla “%1$s”</string>
+    <string name="keyboard_clipboard_hint">Tocca per incollare, tieni premuto per fissare o eliminare</string>
+    <string name="keyboard_clipboard_pin">Fissa</string>
+    <string name="keyboard_clipboard_unpin">Togli il fissaggio</string>
+    <string name="keyboard_clipboard_pinned">Fissato</string>
+    <string name="keyboard_clipboard_delete">Elimina</string>
+    <string name="keyboard_clipboard_cancel">Annulla</string>
+    <string name="keyboard_clipboard_clear">Cancella</string>
+    <string name="keyboard_image_not_accepted">Questa app non accetta immagini qui</string>
+    <string name="keyboard_clipboard_off">Attivala per conservare qui testi e immagini copiati.</string>
+    <string name="keyboard_clipboard_empty">I testi e le immagini copiati appaiono qui. Fissali per conservarli.</string>
+    <string name="keyboard_clipboard_pinned_section">Fissati</string>
+    <string name="keyboard_clipboard_recent_section">Recenti</string>
+    <string name="keyboard_clipboard_image">Immagine copiata</string>
+    <string name="keyboard_clipboard_copy">Copia</string>
+    <string name="keyboard_clipboard_history_switch">Cronologia degli appunti</string>
+    <string name="keyboard_clipboard_delete_all">Cancella cronologia</string>
+    <string name="keyboard_clipboard_footer">Gli elementi non fissati vengono eliminati dopo 1 ora</string>
+    <string name="keyboard_clipboard_empty_title">I testi e le immagini copiati appaiono qui</string>
+    <string name="keyboard_clipboard_empty_detail">Copia qualcosa e appare qui</string>
+    <string name="keyboard_clipboard_off_title">La cronologia degli appunti è disattivata</string>
+    <string name="keyboard_clipboard_turn_on">Attiva</string>
+    <string name="keyboard_clipboard_selected">Selezionato</string>
+    <string name="keyboard_clipboard_filter_all">Tutti</string>
+    <string name="keyboard_clipboard_filter_text">Testo</string>
+    <string name="keyboard_clipboard_filter_images">Immagini</string>
+    <string name="keyboard_clipboard_filter_pinned">Fissati</string>
+    <string name="keyboard_clipboard_search_hint">Cerca</string>
+    <string name="keyboard_clipboard_screenshot_permission">Consenti a Hox di proporre screenshot</string>
+    <string name="keyboard_clipboard_grant">Consenti</string>
+    <string name="keyboard_clipboard_type_text">Testo</string>
+    <string name="keyboard_clipboard_time_now">ora</string>
+    <string name="keyboard_clipboard_time_yesterday">ieri</string>
+    <string name="keyboard_clipboard_no_matches">Nessun elemento corrispondente</string>
+    <string name="keyboard_clipboard_no_matches_detail">Prova un\'altra ricerca o un altro filtro</string>
+    <string name="keyboard_clipboard_clear_title">Cancellare la cronologia degli appunti?</string>
+    <string name="keyboard_paste_english">Incolla in inglese</string>
+    <string name="keyboard_paste_spoken">Incolla come detto</string>
+    <plurals name="keyboard_clipboard_items">
+        <item quantity="one">%d elemento</item>
+        <item quantity="other">%d elementi</item>
+        <item quantity="many">%d elementi</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_minutes">
+        <item quantity="one">%d min</item>
+        <item quantity="other">%d min</item>
+        <item quantity="many">%d min</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_hours">
+        <item quantity="one">%d h</item>
+        <item quantity="other">%d h</item>
+        <item quantity="many">%d h</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_days">
+        <item quantity="one">%d g</item>
+        <item quantity="other">%d g</item>
+        <item quantity="many">%d g</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_clear_confirm">
+        <item quantity="one">Rimuovere %1$d elemento? I fissati restano.</item>
+        <item quantity="other">Rimuovere %1$d elementi? I fissati restano.</item>
+        <item quantity="many">Rimuovere %1$d elementi? I fissati restano.</item>
+    </plurals>
+</resources>

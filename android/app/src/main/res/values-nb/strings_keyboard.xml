@@ -1,0 +1,62 @@
+<resources>
+    <string name="keyboard_tool_paste">Lim inn</string>
+    <string name="keyboard_menu_clipboard">Utklippstavle</string>
+    <string name="keyboard_paste_copied">Lim inn «%1$s»</string>
+    <string name="keyboard_clipboard_hint">Trykk for å lime inn, hold for å feste eller slette</string>
+    <string name="keyboard_clipboard_pin">Fest</string>
+    <string name="keyboard_clipboard_unpin">Løs</string>
+    <string name="keyboard_clipboard_pinned">Festet</string>
+    <string name="keyboard_clipboard_delete">Slett</string>
+    <string name="keyboard_clipboard_cancel">Avbryt</string>
+    <string name="keyboard_clipboard_clear">Tøm</string>
+    <string name="keyboard_image_not_accepted">Denne appen tar ikke imot bilder her</string>
+    <string name="keyboard_clipboard_off">Slå den på for å beholde kopiert tekst og bilder her.</string>
+    <string name="keyboard_clipboard_empty">Kopiert tekst og bilder vises her. Fest dem for å beholde dem.</string>
+    <string name="keyboard_clipboard_pinned_section">Festet</string>
+    <string name="keyboard_clipboard_recent_section">Nylige</string>
+    <string name="keyboard_clipboard_image">Kopiert bilde</string>
+    <string name="keyboard_clipboard_copy">Kopier</string>
+    <string name="keyboard_clipboard_history_switch">Utklippstavlehistorikk</string>
+    <string name="keyboard_clipboard_delete_all">Tøm historikk</string>
+    <string name="keyboard_clipboard_footer">Ufestede elementer slettes etter 1 time</string>
+    <string name="keyboard_clipboard_empty_title">Kopiert tekst og bilder vises her</string>
+    <string name="keyboard_clipboard_empty_detail">Kopier noe, så vises det her</string>
+    <string name="keyboard_clipboard_off_title">Utklippstavlehistorikken er av</string>
+    <string name="keyboard_clipboard_turn_on">Slå på</string>
+    <string name="keyboard_clipboard_selected">Valgt</string>
+    <string name="keyboard_clipboard_filter_all">Alle</string>
+    <string name="keyboard_clipboard_filter_text">Tekst</string>
+    <string name="keyboard_clipboard_filter_images">Bilder</string>
+    <string name="keyboard_clipboard_filter_pinned">Festet</string>
+    <string name="keyboard_clipboard_search_hint">Søk</string>
+    <string name="keyboard_clipboard_screenshot_permission">Tillat at Hox tilbyr skjermbilder</string>
+    <string name="keyboard_clipboard_grant">Tillat</string>
+    <string name="keyboard_clipboard_type_text">Tekst</string>
+    <string name="keyboard_clipboard_time_now">nå</string>
+    <string name="keyboard_clipboard_time_yesterday">i går</string>
+    <string name="keyboard_clipboard_no_matches">Ingen passende elementer</string>
+    <string name="keyboard_clipboard_no_matches_detail">Prøv et annet søk eller filter</string>
+    <string name="keyboard_clipboard_clear_title">Tømme utklippstavlehistorikken?</string>
+    <string name="keyboard_paste_english">Lim inn på engelsk</string>
+    <string name="keyboard_paste_spoken">Lim inn som sagt</string>
+    <plurals name="keyboard_clipboard_items">
+        <item quantity="one">%d element</item>
+        <item quantity="other">%d elementer</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_minutes">
+        <item quantity="one">%d min</item>
+        <item quantity="other">%d min</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_hours">
+        <item quantity="one">%d t</item>
+        <item quantity="other">%d t</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_days">
+        <item quantity="one">%d d</item>
+        <item quantity="other">%d d</item>
+    </plurals>
+    <plurals name="keyboard_clipboard_clear_confirm">
+        <item quantity="one">Fjerne %1$d element? Festede blir værende.</item>
+        <item quantity="other">Fjerne %1$d elementer? Festede blir værende.</item>
+    </plurals>
+</resources>
