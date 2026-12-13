@@ -1,6 +1,7 @@
 package com.oddbitlab.hox.update
 
 import android.app.ActivityManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -190,12 +191,29 @@ internal object UpdateCenter {
             return false
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
-        val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
-            .setData(uri)
+        // Some phones ignore an install request that has no explicit APK type, so the type is always given.
+        val view = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, APK_TYPE)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        val install = Intent(Intent.ACTION_INSTALL_PACKAGE)
+            .setDataAndType(uri, APK_TYPE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        for (intent in listOf(view, install)) {
+            try { context.startActivity(intent); return true } catch (_: ActivityNotFoundException) {} catch (_: SecurityException) {}
+        }
+        openWebsite(context)
         return true
     }
+
+    /** The public download page, for phones whose installer will not take the file from Hox. */
+    fun openWebsite(context: Context) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(WEBSITE)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {}
+    }
+
+    private const val APK_TYPE = "application/vnd.android.package-archive"
+    private const val WEBSITE = "https://oddbitlab.com/hox/"
 
     fun resetForTest() {
         state = Snapshot()

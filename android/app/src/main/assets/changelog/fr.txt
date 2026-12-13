@@ -1,3 +1,7 @@
+# 0.3.19
+[Fixed]
+- Installer la mise à jour ouvre maintenant l’installateur sur plus de téléphones, et la carte de mise à jour a un bouton pour prendre l’app sur le site.
+
 # 0.3.18
 [Changed]
 - Modèles et Modèles vocaux ne font plus qu’une page : la place utilisée s’affiche en haut, et les modèles intégrés téléchargés peuvent y être supprimés.

@@ -589,6 +589,7 @@
     <string name="publisher_update_download">Güncellemeyi indir</string>
     <string name="publisher_update_downloading">%2$s içinden %1$s indiriliyor</string>
     <string name="publisher_update_install">Güncellemeyi kur</string>
+    <string name="publisher_update_website">Web sitesinden al</string>
     <string name="publisher_update_download_failed">Güncelleme indirilemedi.</string>
     <string name="publisher_update_try_again">Yeniden dene</string>
     <string name="publisher_update_auto">Güncellemeleri otomatik olarak denetle</string>

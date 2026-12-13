@@ -700,6 +700,7 @@
     <string name="publisher_update_download">Download update</string>
     <string name="publisher_update_downloading">Downloading %1$s of %2$s</string>
     <string name="publisher_update_install">Install update</string>
+    <string name="publisher_update_website">Get it from the website</string>
     <string name="publisher_update_download_failed">The update could not be downloaded.</string>
     <string name="publisher_update_try_again">Try again</string>
     <string name="publisher_update_auto">Check for updates automatically</string>

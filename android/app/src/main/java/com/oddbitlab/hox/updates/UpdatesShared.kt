@@ -68,6 +68,7 @@ internal object UpdatesShared {
                         Formatter.formatShortFileSize(context, transfer.done), Formatter.formatShortFileSize(context, transfer.total)), size = 14)
                     is UpdateCenter.AppTransfer.Ready -> Row {
                         Action(stringResource(R.string.publisher_update_install)) { UpdateCenter.installDownloaded(context) }
+                        Action(stringResource(R.string.publisher_update_website)) { UpdateCenter.openWebsite(context) }
                     }
                     UpdateCenter.AppTransfer.Failed -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Label(stringResource(R.string.publisher_update_download_failed), size = 14)

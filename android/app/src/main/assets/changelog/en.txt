@@ -1,3 +1,7 @@
+# 0.3.19
+[Fixed]
+- Install update now opens the installer on more phones, and the update card has a button to get the app from the website.
+
 # 0.3.18
 [Changed]
 - Models and Speech models are now one page: storage use is shown at the top, and downloaded built-in models can be deleted there.

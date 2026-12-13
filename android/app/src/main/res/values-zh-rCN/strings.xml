@@ -570,6 +570,7 @@
     <string name="publisher_update_download">下载更新</string>
     <string name="publisher_update_downloading">正在下载 %1$s / %2$s</string>
     <string name="publisher_update_install">安装更新</string>
+    <string name="publisher_update_website">从网站获取</string>
     <string name="publisher_update_download_failed">无法下载更新。</string>
     <string name="publisher_update_try_again">重试</string>
     <string name="publisher_update_auto">自动检查更新</string>

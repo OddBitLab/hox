@@ -605,6 +605,7 @@
     <string name="publisher_update_download">Télécharger la mise à jour</string>
     <string name="publisher_update_downloading">Téléchargement : %1$s sur %2$s</string>
     <string name="publisher_update_install">Installer la mise à jour</string>
+    <string name="publisher_update_website">Le prendre sur le site</string>
     <string name="publisher_update_download_failed">La mise à jour n’a pas pu être téléchargée.</string>
     <string name="publisher_update_try_again">Réessayer</string>
     <string name="publisher_update_auto">Vérifier automatiquement les mises à jour</string>
