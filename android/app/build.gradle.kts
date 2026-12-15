@@ -116,8 +116,8 @@ android {
         applicationId = "com.oddbitlab.hox"
         minSdk = 31
         targetSdk = 36
-        versionCode = 44
-        versionName = "0.3.20"
+        versionCode = 45
+        versionName = "0.3.21"
         buildConfigField("String", "FEEDBACK_KEY", "\"$feedbackKey\"")
         buildConfigField("String", "FEEDBACK_ENDPOINT", "\"$feedbackEndpoint\"")
         // Labs › Diagnostics: Hex Preview and debug builds (below), never the Play release.

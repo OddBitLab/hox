@@ -171,8 +171,8 @@ class LivePiecesTest {
     }
 
     @Test fun speechIsFoundAsARecordingsIs() {
-        val pcm = ShortArray(16_000) + Utterance().say(2_000, 0).pcm() + ShortArray(16_000)
-        assertEquals(16_000 - 4_800..48_000 + 8_000 - 1, speechIn(pcm, 0, pcm.size)!!.let { it.first..it.last })
+        val pcm = ShortArray(32_000) + Utterance().say(2_000, 0).pcm() + ShortArray(16_000)
+        assertEquals(32_000 - 16 * SPEECH_LEAD_MS..64_000 + 8_000 - 1, speechIn(pcm, 0, pcm.size)!!.let { it.first..it.last })
         assertNull(speechIn(ShortArray(32_000), 0, 32_000))
         assertNotNull(speechIn(pcm, 16_000, 48_000))
     }

@@ -5,7 +5,7 @@
     <string name="changelog_new">Nouveau</string>
     <string name="changelog_better">Amélioré</string>
     <string name="changelog_fixed">Corrigé</string>
-    <string name="changelog_changed">Changé</string>
+    <string name="changelog_changed">Modifié</string>
     <string name="changelog_worse">Moins bien ou retiré</string>
     <string name="settings_about">À propos</string>
     <string name="about_version">Hox %1$s</string>

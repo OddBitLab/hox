@@ -17,6 +17,22 @@ internal data class LocalizedChanges(val en: Map<String, List<String>>, val fr: 
     }
 }
 
+internal fun changeSections(sections: JSONObject?): Map<String, List<String>> {
+    if (sections == null) return emptyMap()
+    fun lines(name: String): List<String> {
+        val array = sections.optJSONArray(name) ?: return emptyList()
+        return List(array.length()) { array.getString(it).take(400) }.filter { it.isNotBlank() }
+    }
+    val out = linkedMapOf<String, List<String>>()
+    fun put(name: String) {
+        if (name.isNotBlank() && name !in out) lines(name).takeIf { it.isNotEmpty() }?.let { out[name] = it }
+    }
+    ChangeKind.entries.forEach { put(it.wire) }
+    val keys = sections.keys()
+    while (keys.hasNext()) put(keys.next())
+    return out
+}
+
 internal data class PlatformUpdate(val platform: String, val version: String, val versionCode: Long, val url: String,
                                    val size: Long, val sha256: String, val minOs: String,
                                    val changelog: LocalizedChanges)
@@ -119,16 +135,8 @@ internal object UpdateManifestParser {
         return out
     }
 
-    private fun parseChanges(obj: JSONObject?): LocalizedChanges {
-        fun lang(name: String): Map<String, List<String>> {
-            val language = obj?.optJSONObject(name) ?: return emptyMap()
-            return ChangeKind.entries.mapNotNull { section ->
-                val lines = language.optJSONArray(section.wire) ?: return@mapNotNull null
-                section.wire to List(lines.length()) { lines.getString(it).take(400) }.filter { it.isNotBlank() }
-            }.filter { it.second.isNotEmpty() }.toMap()
-        }
-        return LocalizedChanges(lang("en"), lang("fr"))
-    }
+    private fun parseChanges(obj: JSONObject?): LocalizedChanges =
+        LocalizedChanges(changeSections(obj?.optJSONObject("en")), changeSections(obj?.optJSONObject("fr")))
 }
 
 internal fun validVersion(version: String) = version.matches(Regex("[0-9]+(\\.[0-9]+){0,3}([-+][A-Za-z0-9._-]+)?"))

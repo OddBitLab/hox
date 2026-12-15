@@ -31,6 +31,7 @@ import com.oddbitlab.hox.Rule
 import com.oddbitlab.hox.Toggle
 import com.oddbitlab.hox.keyboard.StripNotice
 import com.oddbitlab.hox.update.UpdateCenter
+import com.oddbitlab.hox.update.UpdateChangeLabels
 import java.util.Locale
 
 /** Shared publisher-controlled update UI. It is made only from the settings screen's existing Card, Label,
@@ -57,7 +58,7 @@ internal object UpdatesShared {
                 Label(stringResource(R.string.publisher_update_size_build, update.versionCode.toString(),
                     Formatter.formatShortFileSize(context, update.size)), muted = true, size = 14)
                 update.changelog.language(french).take(8).forEach { (section, line) ->
-                    Label("$section: $line", size = 14, lines = 4)
+                    Label("${UpdateChangeLabels.label(context, section)}: $line", size = 14, lines = 4)
                 }
                 Spacer(Modifier.height(2.dp))
                 when (val transfer = snapshot.transfer) {

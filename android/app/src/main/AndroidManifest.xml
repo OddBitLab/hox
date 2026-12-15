@@ -84,6 +84,7 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/problem_files" />
         </provider>
+        <receiver android:name=".update.UpdateInstallReceiver" android:exported="false" />
         <!-- Robolectric's Compose host for unit tests; it has no intent filter and is never user-visible. -->
         <activity android:name="androidx.activity.ComponentActivity" android:exported="false" />
         <service android:name=".keyboard.HexKeyboard" android:label="@string/app_name"

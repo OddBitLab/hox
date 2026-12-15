@@ -29,6 +29,7 @@ import com.oddbitlab.hox.speech.swipeUnreadableIn
 import com.oddbitlab.hox.speech.typingLayout
 import com.oddbitlab.hox.speech.phoneLanguage
 import com.oddbitlab.hox.speech.SpeechEdges
+import com.oddbitlab.hox.speech.SPEECH_LEAD_MS
 import com.oddbitlab.hox.speech.speechSpan
 
 class InsertionTest {
@@ -588,8 +589,9 @@ class InsertionTest {
     }
     @Test fun whisperHearsTheSpeechAndAMarginNotTheQuietAround() {
         val second = 16_000
-        // A tap, 3 s of speech from 1 s, then quiet to the 60 s limit: 0.3 s before it to 0.5 s after it.
-        assertEquals(second * 7 / 10 until second * 9 / 2, speechSpan(second, 4 * second, 60 * second))
+        // A tap, 2 s of speech from 2 s, then quiet to the 60 s limit: SPEECH_LEAD_MS before it to 0.5 s after it.
+        assertEquals(2 * second - second * SPEECH_LEAD_MS / 1000 until second * 9 / 2, speechSpan(2 * second, 4 * second, 60 * second))
+        assertTrue(SPEECH_LEAD_MS in 300..1500)
         // Speech from the first block to the last keeps the whole recording.
         assertEquals(0 until 3 * second, speechSpan(0, 3 * second, 3 * second))
         // The margins stop at the recording's ends.

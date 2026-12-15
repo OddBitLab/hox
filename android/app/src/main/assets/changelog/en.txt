@@ -1,3 +1,9 @@
+# 0.3.21
+[Fixed]
+- In-app updates now install on phones that refused them before.
+- Soft or whispered first words are no longer cut off.
+- Update notes now show their section names in French.
+
 # 0.3.20
 [Better]
 - Automatic speed settings now use only the phone's fastest cores, so dictation is up to 3 times faster on some phones.

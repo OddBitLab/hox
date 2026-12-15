@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -13,9 +14,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import com.oddbitlab.hox.BuildConfig
+import com.oddbitlab.hox.problems.HexProblems
+import com.oddbitlab.hox.problems.ProblemArea
+import com.oddbitlab.hox.problems.ProblemLevel
 import com.oddbitlab.hox.speech.CustomModels
 import com.oddbitlab.hox.speech.Mox
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -57,6 +62,7 @@ internal object UpdateCenter {
 
     /** The downloaded card is restored once in a process; resume-time install validation is keyed by its marker. */
     @Volatile private var restoreChecked = false
+    private val sessionFallbacks = ConcurrentHashMap.newKeySet<Int>()
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun automatic(context: Context) = prefs(context).getBoolean(AUTOMATIC, true)
@@ -200,14 +206,8 @@ internal object UpdateCenter {
             val item = JSONObject(text)
             fun changes(): LocalizedChanges {
                 val changelog = item.optJSONObject("changelog")
-                fun language(name: String): Map<String, List<String>> {
-                    val sections = changelog?.optJSONObject(name) ?: return emptyMap()
-                    return ChangeKind.entries.mapNotNull { kind ->
-                        val lines = sections.optJSONArray(kind.wire) ?: return@mapNotNull null
-                        kind.wire to List(lines.length()) { lines.getString(it).take(400) }.filter { it.isNotBlank() }
-                    }.filter { it.second.isNotEmpty() }.toMap()
-                }
-                return LocalizedChanges(language("en"), language("fr"))
+                return LocalizedChanges(changeSections(changelog?.optJSONObject("en")),
+                    changeSections(changelog?.optJSONObject("fr")))
             }
             val digest = item.getString("sha256").lowercase()
             val update = PlatformUpdate(item.getString("platform"), item.getString("version"), item.getLong("versionCode"),
@@ -257,14 +257,15 @@ internal object UpdateCenter {
 
     /** Brings back a card whose verified APK survived a process restart; a missing or changed download is just an
      * update that can be downloaded again. */
-    private fun restoreDownloaded(context: Context) {
-        val update = state.appUpdate ?: savedAppUpdate(context) ?: return
+    private fun restoreDownloaded(context: Context): Boolean {
+        val update = state.appUpdate ?: savedAppUpdate(context) ?: return false
         if (state.appUpdate == null) state = state.copy(appUpdate = update)
         val file = downloadedApk(context, update)
         val valid = file != null && file.size == update.size && file.sha256.equals(update.sha256, ignoreCase = true)
         state = if (valid) state.copy(transfer = AppTransfer.Ready(apkFile(context, update).name))
         else if (state.transfer is AppTransfer.Ready) state.copy(transfer = AppTransfer.Idle)
         else state
+        return valid
     }
 
     /** Android returns here after the unknown-apps screen. Exactly one install request is made for a marker, and only
@@ -333,6 +334,55 @@ internal object UpdateCenter {
             return false
         }
         if (!plan.install) return true
+        val app = context.applicationContext
+        if (!UpdateSessionInstall.install(app, update, file)) fallbackInstall(app)
+        return true
+    }
+
+    internal fun installSessionStatus(context: Context, sessionId: Int, status: Int, statusMessage: String?, confirmation: Intent?) {
+        val app = context.applicationContext
+        when (status) {
+            PackageInstaller.STATUS_SUCCESS -> Unit
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                var started = false
+                var recorded = false
+                if (confirmation != null) {
+                    try {
+                        app.startActivity(Intent(confirmation).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        started = true
+                    } catch (e: Exception) {
+                        recorded = true
+                        HexProblems.record(app, ProblemArea.Settings, ProblemLevel.Error,
+                            "update_install_confirmation_start_failed status=$status", e)
+                    }
+                }
+                if (!started) {
+                    if (!recorded) HexProblems.record(app, ProblemArea.Settings, ProblemLevel.Error,
+                        "update_install_confirmation_missing status=$status")
+                    fallbackOnce(app, sessionId)
+                }
+            }
+            PackageInstaller.STATUS_FAILURE_ABORTED -> restoreDownloaded(app)
+            else -> {
+                HexProblems.record(app, ProblemArea.Settings, ProblemLevel.Error,
+                    "update_install_session_failed status=$status message=${cleanInstallerStatusMessage(statusMessage)}")
+                restoreDownloaded(app)
+                fallbackOnce(app, sessionId)
+            }
+        }
+    }
+
+    private fun fallbackOnce(context: Context, sessionId: Int) {
+        if (sessionFallbacks.add(sessionId)) fallbackInstall(context)
+    }
+
+    private fun fallbackInstall(context: Context) {
+        if (!restoreDownloaded(context)) return
+        val update = state.appUpdate ?: return
+        if (!startViewInstall(context, apkFile(context, update))) openWebsite(context)
+    }
+
+    private fun startViewInstall(context: Context, file: File): Boolean {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
         // Some phones ignore an install request that has no explicit APK type, so the type is always given.
         val view = Intent(Intent.ACTION_VIEW)
@@ -344,8 +394,7 @@ internal object UpdateCenter {
         for (intent in listOf(view, install)) {
             try { context.startActivity(intent); return true } catch (_: ActivityNotFoundException) {} catch (_: SecurityException) {}
         }
-        openWebsite(context)
-        return true
+        return false
     }
 
     /** The public download page, for phones whose installer will not take the file from Hox. */
@@ -361,5 +410,6 @@ internal object UpdateCenter {
     fun resetForTest() {
         state = Snapshot()
         restoreChecked = false
+        sessionFallbacks.clear()
     }
 }

@@ -58,6 +58,14 @@ class UpdateManifestTest {
         assertTrue(UpdateManifestParser.parse("{\"schema\":2}") is ManifestRead.Invalid)
     }
 
+    @Test fun unknownChangelogSectionsAreKeptForTheUpdateCard() {
+        val withUnknown = baseBody.replace("\"New\":[\"One\"]", "\"New\":[\"One\"],\"Future section\":[\"Ahead\"]")
+        val read = UpdateManifestParser.parse(withUnknown)
+        assertTrue(read is ManifestRead.Ok)
+        val changes = (read as ManifestRead.Ok).manifest.platforms.getValue("android").changelog.language(false)
+        assertTrue(("Future section" to "Ahead") in changes)
+    }
+
     @Test fun onlyApprovedDownloadHostsAreAccepted() {
         assertTrue(allowedDownloadUrl("https://oddbitlab.com/update.apk"))
         assertTrue(allowedDownloadUrl("https://github.com/OddBitLab/hox/releases/download/v1/x.apk"))

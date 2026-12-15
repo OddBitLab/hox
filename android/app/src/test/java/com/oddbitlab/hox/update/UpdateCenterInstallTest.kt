@@ -2,7 +2,6 @@ package com.oddbitlab.hox.update
 
 import android.app.Application
 import android.content.Context
-import android.content.Intent
 import android.provider.Settings
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -91,13 +90,14 @@ class UpdateCenterInstallTest {
         shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
 
         UpdateCenter.appOpened(context)
-        val install = shadowOf(context).nextStartedActivity
-        assertNotNull(install)
-        assertTrue(install?.action in listOf(Intent.ACTION_VIEW, Intent.ACTION_INSTALL_PACKAGE))
+        val sessions = context.packageManager.packageInstaller.mySessions
+        assertEquals(1, sessions.size)
+        assertEquals(context.packageName, sessions.single().appPackageName)
         assertEquals(0L, prefs.getLong("pendingInstallVersionCode", 0L))
         assertNull(prefs.getString("pendingInstallSha256", null))
 
         UpdateCenter.appOpened(context)
+        assertEquals(1, context.packageManager.packageInstaller.mySessions.size)
         assertNull(shadowOf(context).nextStartedActivity)
     }
 

@@ -33,8 +33,12 @@ private const val LOG_TAG = "HoxSpeech"
 /** Audio Whisper hears before the first voiced 40 ms block and after the last. A word's soft edges (an
  * initial "h" or "f", a final "s" or "t", a quiet speaker's last syllable) can sit under the voiced test
  * for a few hundred milliseconds. The 40 benchmark clips and 15 long ones kept the same text with
- * 0.3, 0.4 and 0.5 s after the speech; the longer end costs nothing measurable, so it gets 0.5 s. */
-internal const val SPEECH_LEAD_MS = 300
+ * 0.3, 0.4 and 0.5 s after the speech; the longer end costs nothing measurable, so it gets 0.5 s.
+ * The start needs more: on 20 real whispered phrases, the same phrases spoken normally, and 20 that start whispered
+ * and go on aloud, 0.3 s before the first voiced block dropped soft first words ("On dose" heard as "La scie"), while
+ * 1 s matched no trimming at all (word errors 27.7 -> 24.8 % whispered, 24.5 -> 22.7 % mixed, 17.2 -> 14.6 % normal),
+ * at about 0.7 s of extra audio per dictation. */
+internal const val SPEECH_LEAD_MS = 1000
 internal const val SPEECH_TAIL_MS = 500
 
 /** The part of a recording Whisper transcribes: from [SPEECH_LEAD_MS] before the speech ([first], -1 for none:

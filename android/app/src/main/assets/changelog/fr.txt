@@ -1,3 +1,9 @@
+# 0.3.21
+[Fixed]
+- Les mises à jour dans l'app s'installent maintenant sur les téléphones qui les refusaient.
+- Les premiers mots chuchotés ou dits doucement ne sont plus coupés.
+- Les notes de mise à jour affichent leurs rubriques en français.
+
 # 0.3.20
 [Better]
 - Le réglage automatique de vitesse n’utilise plus que les cœurs les plus rapides du téléphone : la dictée va jusqu’à 3 fois plus vite sur certains téléphones.
