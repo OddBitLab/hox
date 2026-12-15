@@ -101,6 +101,10 @@ internal object SpeechModel {
      * pinned branch once. MainActivity sets it from `--es cpu_capacity 300,300,1024,1024` before anything reads them. */
     @Volatile var capacityOverride: List<Int?>? = null
 
+    /** Debug builds only: cpufreq maximums in kHz that stand in for the kernel's. MainActivity sets them from
+     * `--es cpu_max_freq 1500000,1500000,2400000,2400000` before anything reads them. */
+    @Volatile var maxFrequencyOverride: List<Long?>? = null
+
     /** The kernel's cpu_capacity for each core, or null for one it doesn't rate (an emulator's). */
     private val capacities: List<Int?> by lazy {
         capacityOverride?.takeIf { BuildConfig.DEBUG } ?: (0 until Runtime.getRuntime().availableProcessors()).map {
@@ -108,17 +112,21 @@ internal object SpeechModel {
         }
     }
 
-    /** One thread per fast core, at most eight: the work is split evenly, so a slow core holds up the
-     * rest. A core is fast with at least half the strongest core's capacity as the kernel rates it
-     * (cpu_capacity: 2 of 8 on a Snapdragon 695, all 8 on an 8 Elite); unrated cores all count. */
-    internal val threads: Int by lazy {
-        val rated = capacities.filterNotNull()
-        val fast = if (rated.size == capacities.size && rated.max() > 0) rated.count { it * 2 >= rated.max() } else capacities.size
-        fast.coerceIn(1, 8)
+    /** cpufreq's cpuinfo_max_freq for each core in kHz, or null for one Hox can't read. */
+    private val maxFrequencies: List<Long?> by lazy {
+        maxFrequencyOverride?.takeIf { BuildConfig.DEBUG } ?: (0 until Runtime.getRuntime().availableProcessors()).map {
+            runCatching { File("/sys/devices/system/cpu/cpu$it/cpufreq/cpuinfo_max_freq").readText().trim().toLong() }.getOrNull()
+        }
     }
 
-    /** The cores [threads] counts, for the pool the model keeps ([open]): 0 when Hox can't tell them apart. */
-    internal val poolMask: Long by lazy { fastCoreMask(capacities) }
+    /** One thread per fast core, at most eight: the work is split evenly, so a slower core holds up the rest. A core
+     * is fast only when it reaches 75% of the strongest core in every complete measure Hox has: cpu_capacity when the
+     * kernel rates every core, and cpuinfo_max_freq when it is readable for every core. With only one complete measure
+     * that measure decides; with neither, every core counts as before. */
+    internal val threads: Int by lazy { automaticThreads(capacities, maxFrequencies) }
+
+    /** The cores [threads] counts, for the pool the model keeps ([open]): 0 when every core counts or none can be named. */
+    internal val poolMask: Long by lazy { fastCoreMask(capacities, maxFrequencies) }
 
     /** Where dictation's threads are kept, for Labs › Diagnostics: the loaded model's pool (-1 for none, 0 for any core,
      * else a bit per core), or, before a model loads, where its pool would be (the same check, the kernel asked). */
@@ -127,6 +135,9 @@ internal object SpeechModel {
 
     /** The debug ratings standing in for the kernel's, or null (always null outside debug builds). */
     val debugRatings: List<Int?>? get() = capacityOverride?.takeIf { BuildConfig.DEBUG }
+
+    /** The debug cpufreq maximums standing in for the kernel's in kHz, or null (always null outside debug builds). */
+    val debugMaxFrequencies: List<Long?>? get() = maxFrequencyOverride?.takeIf { BuildConfig.DEBUG }
 
     /** Dictation's worker count: a manual setting when present, else Auto's fast-core count. Pools are remade when it
      * changes, and the native pool call already replaces one of another size. */
@@ -563,18 +574,43 @@ internal object SpeechModel {
     }
 }
 
-/** One bit per core the kernel rates at least half as strong as the strongest (cpu_capacity), the rule [SpeechModel.threads]
- * counts: a decode then runs its workers, and itself, on those cores instead of landing on slow ones.
- * 0, no restriction, when a core is unrated, when none has a positive rating, or when every core counts as fast (an 8
- * Elite: the rule can't tell them apart). Cores past 63 can't be named. */
-internal fun fastCoreMask(capacities: List<Int?>): Long {
+/** The indexes of the cores fast enough for dictation. [capacities] has one entry per core, null when unrated, and
+ * [maxFrequencies] is in the same core order. A measure applies only when it is complete for every core: cpu_capacity
+ * when the kernel rates them all, and cpuinfo_max_freq when every one is readable. With both complete, a core must
+ * reach 75% of each strongest value; with only one, that one decides; with neither, every core counts, as placement
+ * did before either measure was used. [maxFrequencies] may use any one unit (cpufreq reports kHz), since only its
+ * ratios matter. */
+internal fun fastCoreIndexes(capacities: List<Int?>, maxFrequencies: List<Long?>): List<Int> {
+    val count = capacities.size
+    val ratedCapacities = if (capacities.all { it != null }) capacities.map { it!! } else null
+    val capacityTop = ratedCapacities?.maxOrNull()?.takeIf { it > 0 }
+    val readFrequencies = if (maxFrequencies.size == count && maxFrequencies.all { it != null }) maxFrequencies.map { it!! } else null
+    val frequencyTop = readFrequencies?.maxOrNull()?.takeIf { it > 0 }
+    if (capacityTop == null && frequencyTop == null) return (0 until count).toList()
+    return (0 until count).filter { core ->
+        val capacityFast = capacityTop == null ||
+            ratedCapacities?.get(core)?.let { it.toLong() * 4 >= capacityTop.toLong() * 3 } == true
+        val frequencyFast = frequencyTop == null ||
+            readFrequencies?.get(core)?.let { it * 4 >= frequencyTop * 3 } == true
+        capacityFast && frequencyFast
+    }
+}
+
+/** The fast-core count [fastCoreIndexes] reaches. */
+internal fun fastCoreCount(capacities: List<Int?>, maxFrequencies: List<Long?>) = fastCoreIndexes(capacities, maxFrequencies).size
+
+/** Auto's worker count: one per fast core, clamped to the one-to-eight range the native decoders accept. */
+internal fun automaticThreads(capacities: List<Int?>, maxFrequencies: List<Long?>) =
+    fastCoreCount(capacities, maxFrequencies).coerceIn(1, 8)
+
+/** One bit per core [fastCoreIndexes] selects, the rule [SpeechModel.threads] counts: a decode then runs its workers,
+ * and itself, on those cores instead of landing on slow ones. 0, no restriction, when every core counts as fast (an
+ * 8 Elite: the rule can't tell them apart) or when cores past 63 would be needed. */
+internal fun fastCoreMask(capacities: List<Int?>, maxFrequencies: List<Long?>): Long {
     if (capacities.isEmpty() || capacities.size > 64) return 0
-    val rated = capacities.map { it ?: return 0 }
-    val top = rated.max()
-    if (top <= 0) return 0
-    val fast = rated.withIndex().filter { (_, capacity) -> capacity * 2 >= top }
-    if (fast.size == rated.size) return 0
-    return fast.fold(0L) { mask, (core, _) -> mask or (1L shl core) }
+    val fast = fastCoreIndexes(capacities, maxFrequencies)
+    if (fast.size == capacities.size) return 0
+    return fast.fold(0L) { mask, core -> mask or (1L shl core) }
 }
 
 /** How long the speech model stays loaded after a dictation: ten minutes when the phone plainly has room for it,

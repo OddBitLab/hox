@@ -1,3 +1,12 @@
+# 0.3.20
+[Better]
+- Automatic speed settings now use only the phone's fastest cores, so dictation is up to 3 times faster on some phones.
+- Quiet and whispered speech is no longer cut out.
+[Fixed]
+- After you allow installing unknown apps, the update now continues on its own.
+[Changed]
+- Tapping Update available in Settings now scrolls up to the update card with its Download button.
+
 # 0.3.19
 [Fixed]
 - Install update now opens the installer on more phones, and the update card has a button to get the app from the website.

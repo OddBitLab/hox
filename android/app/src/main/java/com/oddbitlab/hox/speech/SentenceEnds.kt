@@ -14,8 +14,6 @@ import kotlin.math.sqrt
  * periods; a capital alone after a pause added nothing on these clips, so names are left as they are. */
 internal object SentenceEnds {
     const val PAUSE_MS = 100
-    /** RMS a quiet 20 ms frame stays under: MicCapture's voiced test, −48 dBFS. */
-    private const val QUIET = .004
     private const val FRAME = 320
     private val I_FORMS = setOf("i", "i'm", "i'll", "i've", "i'd")
 
@@ -34,13 +32,21 @@ internal object SentenceEnds {
                 parts[1].toIntOrNull() ?: return@mapNotNull null)
         }
         if (words.isEmpty() || words.joinToString(" ") { it.text } != text) return text
+        val thresholdDb = voiceThresholdDb(pcm, count)
         return words.mapIndexed { i, word ->
             val next = words.getOrNull(i + 1)
-            if (next != null && endsSentence(word, next, pcm, count, lowercase)) word.text + "." else word.text
+            if (next != null && endsSentence(word, next, pcm, count, lowercase, thresholdDb)) word.text + "." else word.text
         }.joinToString(" ")
     }
 
-    private fun endsSentence(word: Word, next: Word, pcm: ShortArray, count: Int, lowercase: (String) -> Boolean): Boolean {
+    /** The recording's adaptive voice threshold: the same one its edges and live pieces use. */
+    private fun voiceThresholdDb(pcm: ShortArray, count: Int): Double {
+        val usable = count.coerceIn(0, pcm.size)
+        return VoiceGate.thresholdForBlocks(blockRms(pcm, 0, usable))
+    }
+
+    private fun endsSentence(word: Word, next: Word, pcm: ShortArray, count: Int, lowercase: (String) -> Boolean,
+                             thresholdDb: Double): Boolean {
         if (word.text.lastOrNull()?.let { it in ".?!,;:" } != false) return false
         val first = next.text.firstOrNull() ?: return false
         if (!first.isUpperCase()) return false
@@ -48,12 +54,15 @@ internal object SentenceEnds {
         if (letters.length > 1 && letters.all(Char::isUpperCase)) return false
         val plain = next.text.lowercase(java.util.Locale.ROOT).filter { it in 'a'..'z' || it in '0'..'9' || it == '\'' }
         if (plain.isEmpty() || plain in I_FORMS || !lowercase(plain)) return false
-        return quietMs(pcm, count, word.startMs, next.startMs) >= PAUSE_MS
+        return quietMs(pcm, count, word.startMs, next.startMs, thresholdDb) >= PAUSE_MS
     }
 
     /** The longest run of quiet 20 ms frames between [fromMs] and [toMs] (16 kHz); 0 for times out of order. Word times
      * come from the library, so they're clamped to the audio rather than trusted. */
-    fun quietMs(pcm: ShortArray, count: Int, fromMs: Int, toMs: Int): Int {
+    fun quietMs(pcm: ShortArray, count: Int, fromMs: Int, toMs: Int): Int =
+        quietMs(pcm, count, fromMs, toMs, voiceThresholdDb(pcm, count))
+
+    private fun quietMs(pcm: ShortArray, count: Int, fromMs: Int, toMs: Int, thresholdDb: Double): Int {
         if (fromMs >= toMs) return 0
         val samples = minOf(count, pcm.size).coerceAtLeast(0).toLong()
         var best = 0; var run = 0
@@ -62,7 +71,7 @@ internal object SentenceEnds {
         while (at < end - FRAME) {
             var energy = 0.0
             for (i in at until at + FRAME) energy += pcm[i].toDouble() * pcm[i]
-            if (sqrt(energy / FRAME) / 32768.0 < QUIET) { run += 20; best = maxOf(best, run) } else run = 0
+            if (!VoiceGate.voice(sqrt(energy / FRAME) / 32768.0, thresholdDb)) { run += 20; best = maxOf(best, run) } else run = 0
             at += FRAME
         }
         return best

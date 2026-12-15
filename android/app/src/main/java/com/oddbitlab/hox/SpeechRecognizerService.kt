@@ -52,7 +52,7 @@ internal object SpeechRecognizerLab {
     }
 
     /** The level [rms] (0–1 of full scale) as `onRmsChanged`'s dB, which callers draw from about -2 to 10:
-     * Hox's voiced test (−48 dBFS) reads 0.4 and full scale 10. */
+     * the energy gate's old −48 dBFS reference reads 0.4 and full scale 10. */
     fun rmsDb(rms: Float) = ((20 * log10(rms.coerceAtLeast(1e-5f)) + 50) / 5).coerceIn(-2f, 10f)
 }
 

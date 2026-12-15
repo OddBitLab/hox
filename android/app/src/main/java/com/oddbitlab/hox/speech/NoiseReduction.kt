@@ -56,22 +56,24 @@ internal class NoiseGateResult(val pcm: ShortArray, val speech: Boolean, val cha
 
 /** Recomputes the recording's energy speech edges after the gate has muted noise: the same 40 ms blocks and threshold
  * as the recording loop. [voiced] is in samples, as there. */
-internal class MeasuredSpeech(val edges: SpeechEdges, val voiced: Int)
-internal fun measureSpeech(pcm: ShortArray, count: Int, rate: Int = 16_000): MeasuredSpeech {
+internal class MeasuredSpeech(val edges: SpeechEdges, val voiced: Int, val thresholdDb: Double)
+internal fun measureSpeech(pcm: ShortArray, count: Int, rate: Int = 16_000, thresholdDb: Double? = null): MeasuredSpeech {
+    val levels = blockRms(pcm, 0, count, rate)
+    val threshold = thresholdDb ?: VoiceGate.thresholdForBlocks(levels)
     val edges = SpeechEdges(rate)
-    val block = rate / 25
+    val block = rate * VoiceGate.BLOCK_MS / 1000
     var at = 0
     var voiced = 0
-    while (at < count) {
+    var index = 0
+    while (at < count && index < levels.size) {
         val n = minOf(block, count - at)
-        var energy = 0.0
-        for (i in at until at + n) energy += pcm[i].toDouble() * pcm[i]
-        val voice = isVoice(sqrt(energy / n) / 32768.0)
+        val voice = isVoice(levels[index], threshold)
         if (voice) voiced += n
         edges.block(at, n, voice)
+        index++
         at += n
     }
-    return MeasuredSpeech(edges, voiced)
+    return MeasuredSpeech(edges, voiced, threshold)
 }
 
 private class BlockFeatures(val rms: DoubleArray, val flatness: DoubleArray, val highRatio: DoubleArray, val size: Int)
@@ -183,9 +185,10 @@ internal fun applyNoiseGate(pcm: ShortArray, count: Int, vad: IntArray?, rate: I
         var tonalAtLevel = 1.0
         var speechBand = 0.0
         var speechBandWeight = 0.0
+        val thresholdDb = VoiceGate.thresholdForBlocks(features.rms)
         for (b in 0 until features.rms.size) {
             loudest = max(loudest, features.rms[b])
-            if (features.rms[b] >= .004) {
+            if (VoiceGate.voice(features.rms[b], thresholdDb)) {
                 tonalAtLevel = min(tonalAtLevel, features.flatness[b])
                 speechBand += features.highRatio[b] * features.rms[b]
                 speechBandWeight += features.rms[b]
@@ -195,7 +198,7 @@ internal fun applyNoiseGate(pcm: ShortArray, count: Int, vad: IntArray?, rate: I
         // saves speech the VAD plainly missed: it is not what rejects noise. The ratio is energy-weighted so one noisy
         // gust or click cannot masquerade as sustained speech.
         val bandRatio = if (speechBandWeight > 0) speechBand / speechBandWeight else 0.0
-        val possibleSpeech = loudest >= .004 && tonalAtLevel < .28 && bandRatio > .20
+        val possibleSpeech = VoiceGate.voice(loudest, thresholdDb) && tonalAtLevel < .28 && bandRatio > .20
         return NoiseGateResult(pcm, possibleSpeech, false, 0, 0, 0)
     }
 

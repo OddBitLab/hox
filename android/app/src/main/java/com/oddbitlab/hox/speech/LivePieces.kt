@@ -1,7 +1,6 @@
 package com.oddbitlab.hox.speech
 
 import java.util.concurrent.RejectedExecutionException
-import kotlin.math.sqrt
 
 /** Transcribes the finished pieces of a dictation while it still records, so only its end is left at ✓ (desktop's
  * pause_chunks.rs). [PauseSegmenter] cuts in the middle of a pause; each piece is trimmed as a whole recording is and
@@ -26,10 +25,14 @@ internal class LivePieces(
      * transcribed while the person spoke, [tail] whether its end still had to be. */
     class Joined(val heard: Heard, val pieces: Int, val tail: Boolean, val tailPredecoded: Predecoded? = null)
     private class Piece(val text: String, val spoken: DictationLanguage?, val samples: Int, val predecoded: Predecoded? = null)
+    /** A cut piece and the session noise-floor threshold at the moment it was handed over. */
+    private class PendingPiece(val audio: ShortArray, val thresholdDb: Double)
 
     // The recording thread's.
     private val segmenter = PauseSegmenter()
     private var read = 0
+    private val voiceFloor = VoiceFloor()
+    @Volatile private var floorAt = 0
     /** The recording's sample where the last piece handed over starts, and that cut itself when a prediction is checked. */
     var sealedEnd = 0
         private set
@@ -53,16 +56,27 @@ internal class LivePieces(
     var decodeMs = 0L
         private set
 
+    /** Adds every complete 40 ms block now heard to this dictation's noise-floor estimate. */
+    private fun feedVoiceFloor(count: Int, includePartial: Boolean = false) {
+        val block = rate * VoiceGate.BLOCK_MS / 1000
+        while (floorAt < count && (includePartial || floorAt + block <= count)) {
+            val end = minOf(count, floorAt + block)
+            voiceFloor.addRms(normalizedRms(pcm, floorAt, end))
+            floorAt = end
+        }
+    }
+
     /** The recording holds [count] samples now. */
     fun heard(count: Int) {
         if (whole || count <= read) return
+        feedVoiceFloor(count)
         val cut = segmenter.push(pcm, read, count)
         read = count
         if (cut < 0) return
         lastCut = cut
         // Transcribing is behind: this pause is let go, and the next one or ✓ takes the longer piece.
         if (waiting.get() >= MAX_WAITING) { segmenter.setPieceStart(sealedEnd); return }
-        val piece = pcm.copyOfRange(sealedEnd, cut)
+        val piece = PendingPiece(pcm.copyOfRange(sealedEnd, cut), voiceFloor.thresholdDb())
         waiting.incrementAndGet()
         try {
             run { try { transcribe(piece) } finally { waiting.decrementAndGet() } }
@@ -74,24 +88,25 @@ internal class LivePieces(
         sealed++
     }
 
-    private fun transcribe(piece: ShortArray) {
+    private fun transcribe(piece: PendingPiece) {
         if (whole) return
         var text: Piece? = null
         try { text = attempt(piece) } finally { if (text == null) whole = true }
         text?.let { done += it }
     }
 
-    private fun attempt(piece: ShortArray): Piece? {
+    private fun attempt(piece: PendingPiece): Piece? {
         val now = model() ?: return null
         if (key == null) key = now else if (now != key) return null
         if (done.lastOrNull()?.let { SeamJoin.asks(it.text) } == true) return null
         val started = System.nanoTime()
-        return part(piece, 0, piece.size, SpeculationKind.Cut).also { decodeMs += (System.nanoTime() - started) / 1_000_000 }
+        return part(piece.audio, 0, piece.audio.size, SpeculationKind.Cut, piece.thresholdDb)
+            .also { decodeMs += (System.nanoTime() - started) / 1_000_000 }
     }
 
     /** [from] until [to] of [audio] exactly as [part] trims it, or null when there is no speech. */
-    private fun trim(audio: ShortArray, from: Int, to: Int): ShortArray? {
-        val span = speechIn(audio, from, to, rate) ?: return null
+    private fun trim(audio: ShortArray, from: Int, to: Int, thresholdDb: Double): ShortArray? {
+        val span = speechIn(audio, from, to, rate, thresholdDb) ?: return null
         val kept = span.last + 1 - span.first
         val trimmed = ShortArray(maxOf(kept, rate + rate / 10))
         audio.copyInto(trimmed, 0, span.first, span.last + 1)
@@ -99,7 +114,7 @@ internal class LivePieces(
     }
 
     /** This recording's [from] until [to] exactly as a piece or tail handed to the model is trimmed. */
-    fun trimmedPiece(from: Int, to: Int): ShortArray? = trim(pcm, from, to)
+    fun trimmedPiece(from: Int, to: Int): ShortArray? = trim(pcm, from, to, voiceFloor.thresholdDb())
 
     /** The piece the current pause will hand over if it stays quiet, before [PauseSegmenter] has decided it. */
     fun predictedPiece(): PredictedPiece? {
@@ -109,10 +124,10 @@ internal class LivePieces(
     }
 
     /** The text of [from] until [to] of [audio], trimmed to its speech as a whole recording is; null when there is none. */
-    private fun part(audio: ShortArray, from: Int, to: Int, kind: SpeculationKind): Piece? {
-        val span = speechIn(audio, from, to, rate) ?: return null
+    private fun part(audio: ShortArray, from: Int, to: Int, kind: SpeculationKind, thresholdDb: Double): Piece? {
+        val span = speechIn(audio, from, to, rate, thresholdDb) ?: return null
         val kept = span.last + 1 - span.first
-        val trimmed = trim(audio, from, to) ?: return null
+        val trimmed = trim(audio, from, to, thresholdDb) ?: return null
         val ready = predecoded(trimmed, trimmed.size, kind)
         val heard = (ready?.heard ?: decode(trimmed, trimmed.size)) ?: return null
         val text = heard.text?.trim()
@@ -124,16 +139,19 @@ internal class LivePieces(
      * model doesn't tell. */
     fun finish(count: Int, terms: List<String>, language: DictationLanguage?, finalAudio: ShortArray? = null,
                speechEnd: Int? = null): Joined? {
+        feedVoiceFloor(count, includePartial = true)
+        val thresholdDb = voiceFloor.thresholdDb()
         tailSamples = count - sealedEnd
         if (whole || sealed == 0 || done.size != sealed || count < sealedEnd || model() != key) return null
         val source = finalAudio ?: pcm
         // A VAD end is absolute in the recording and already carries Silero's padding. Limiting the tail with it
         // keeps breath or room noise in a thinking pause from becoming a decode; energy trimming still applies inside it.
         val tailEnd = if (speechEnd == null) count else minOf(count, speechEnd + rate * SPEECH_TAIL_MS / 1000)
-        val hasTailSpeech = speechEnd?.let { it > sealedEnd } != false && speechIn(source, sealedEnd, tailEnd, rate) != null
+        val hasTailSpeech = speechEnd?.let { it > sealedEnd } != false &&
+            speechIn(source, sealedEnd, tailEnd, rate, thresholdDb) != null
         val tail = if (!hasTailSpeech) null else {
             if (SeamJoin.asks(done.last().text)) return null
-            part(source, sealedEnd, tailEnd, SpeculationKind.Tail) ?: return null
+            part(source, sealedEnd, tailEnd, SpeculationKind.Tail, thresholdDb) ?: return null
         }
         val all = if (tail == null) done.toList() else done + tail
         val spoken = all.filter { it.spoken != null }.maxByOrNull { it.samples }?.spoken
@@ -147,19 +165,19 @@ internal class LivePieces(
 /** A pause's predicted piece: the recording's samples [from] until [cut] are the exact ones it will hand over. */
 internal class PredictedPiece(val from: Int, val cut: Int)
 
-/** Whether a block this loud is voice: −48 dBFS. */
-internal fun isVoice(rms: Double) = rms > .004
-
-/** Where [from] until [to] of [pcm] holds speech, margins included ([speechSpan]), or null when it holds none. */
-internal fun speechIn(pcm: ShortArray, from: Int, to: Int, rate: Int = 16_000): IntRange? {
+/** Where [from] until [to] of [pcm] holds speech, margins included ([speechSpan]), or null when it holds none. Without
+ * an explicit session [thresholdDb], the adaptive threshold is measured over this recording range itself. */
+internal fun speechIn(pcm: ShortArray, from: Int, to: Int, rate: Int = 16_000, thresholdDb: Double? = null): IntRange? {
+    val levels = blockRms(pcm, from, to, rate)
+    val threshold = thresholdDb ?: VoiceGate.thresholdForBlocks(levels)
     val edges = SpeechEdges(rate)
-    val block = rate / 25
+    val block = rate * VoiceGate.BLOCK_MS / 1000
     var at = from
-    while (at < to) {
+    var index = 0
+    while (at < to && index < levels.size) {
         val n = minOf(block, to - at)
-        var energy = 0.0
-        for (i in at until at + n) energy += pcm[i].toDouble() * pcm[i]
-        edges.block(at - from, n, isVoice(sqrt(energy / n) / 32768.0))
+        edges.block(at - from, n, isVoice(levels[index], threshold))
+        index++
         at += n
     }
     if (edges.first < 0) return null

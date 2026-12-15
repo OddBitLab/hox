@@ -1,3 +1,12 @@
+# 0.3.20
+[Better]
+- Le réglage automatique de vitesse n’utilise plus que les cœurs les plus rapides du téléphone : la dictée va jusqu’à 3 fois plus vite sur certains téléphones.
+- La voix basse et le chuchotement ne sont plus coupés.
+[Fixed]
+- Après avoir autorisé l’installation d’apps inconnues, la mise à jour continue toute seule.
+[Changed]
+- Toucher Mise à jour disponible dans les réglages remonte maintenant jusqu’à la carte de mise à jour et son bouton Télécharger.
+
 # 0.3.19
 [Fixed]
 - Installer la mise à jour ouvre maintenant l’installateur sur plus de téléphones, et la carte de mise à jour a un bouton pour prendre l’app sur le site.

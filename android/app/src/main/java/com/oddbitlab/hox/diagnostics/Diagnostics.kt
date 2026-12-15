@@ -51,6 +51,7 @@ import com.oddbitlab.hox.speech.ModelStore
 import com.oddbitlab.hox.speech.RanOn
 import com.oddbitlab.hox.speech.SpeechPreferences
 import com.oddbitlab.hox.speech.engineFor
+import com.oddbitlab.hox.speech.fastCoreCount
 import com.oddbitlab.hox.speech.SpeechModel
 import com.oddbitlab.hox.speech.Whisper
 import com.oddbitlab.hox.speech.lastDictation
@@ -72,19 +73,20 @@ internal object Diagnostics {
     private class Mode(val label: String, val threads: Int, val pool: Int, val mask: Long = 0, val english: Boolean = false)
 
     /** Each way to keep the threads, named by what it does so reports from different builds read the same: ggml's
-     * default of new threads for every graph, a kept pool on any core, the same pool on the fast cores (only where Hox
-     * can tell them apart: at least half the strongest core's cpu_capacity), and six kept ready on a processor whose
-     * kernel rates six or more cores fast. The row a dictation uses in this build says so ([DICTATION_ROW]). */
+     * default of new threads for every graph, a kept pool on any core, the same pool on the fast cores dictation's
+     * capacity/frequency rule finds, and six kept ready where that rule finds six or more. The row a dictation uses
+     * in this build says so ([DICTATION_ROW]). */
     private fun modes(c: Context): List<Mode> {
         val threads = SpeechModel.threads
-        val capacities = (0 until Runtime.getRuntime().availableProcessors())
-            .map { read("/sys/devices/system/cpu/cpu$it/cpu_capacity")?.toIntOrNull() }
+        val coreInfo = cores()
         val dictation = SpeechModel.dictationCores()
         fun label(name: String, used: Boolean) = if (used) "$name $DICTATION_ROW" else name
         return listOfNotNull(Mode(label(NEW_THREADS, dictation < 0), threads, 0),
             Mode(label(KEPT_ANY, dictation == 0L), threads, threads),
             Mode(label(KEPT_FAST, dictation > 0), threads, threads, SpeechModel.poolMask).takeIf { SpeechModel.poolMask != 0L },
-            Mode(KEPT_SIX, 6, 6, SpeechModel.poolMask).takeIf { fastCores(capacities) >= 6 },
+            Mode(KEPT_SIX, 6, 6, SpeechModel.poolMask).takeIf {
+                fastCoreCount(coreInfo.map { it.capacity }, coreInfo.map { it.maxKhz }) >= 6
+            },
             // Labs › Faster English dictation's model, once it is downloaded, whether or not its switch is on.
             Mode(FASTER_MODE, threads, 0, english = true).takeIf { ModelStore.english.installed(c) != null })
     }
@@ -212,7 +214,7 @@ internal object Diagnostics {
             // ROM's builder name, so it isn't used.
             "Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), " +
                 "build ${Build.ID}, security patch ${Build.VERSION.SECURITY_PATCH}",
-            processorLine("${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}", cores, SpeechModel.debugRatings),
+            processorLine("${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}", cores, SpeechModel.debugRatings, SpeechModel.debugMaxFrequencies),
             "Memory: ${gb(memory.totalMem)} total, ${gb(memory.availMem)} available" + if (memory.lowMemory) ", low" else "",
             "Speech: ${SpeechModel.threads} threads, $library, downloaded model " +
                 (if (ModelStore.small.installed(c) != null) "installed" else "not installed") +
@@ -339,13 +341,6 @@ internal fun taskStat(stat: String): Triple<String, Char, Int>? {
     return Triple(stat.substring(open + 1, close), fields[0].firstOrNull() ?: return null, cpu)
 }
 
-/** Cores the kernel rates at least half the strongest core's capacity; 0 when any core's capacity is unreadable. */
-internal fun fastCores(capacities: List<Int?>): Int {
-    if (capacities.isEmpty() || capacities.any { it == null }) return 0
-    val top = capacities.maxOf { it!! }
-    return if (top <= 0) 0 else capacities.count { it!! * 2 >= top }
-}
-
 /** What the report says about haptics: Hox's switch, Android's settings and what the vibrator says it plays. */
 internal class HapticsFacts(val hex: Boolean, val keyboardSettingHere: Boolean, val keyboardValue: String,
                             val touchFeedback: String, val touchStrength: String, val soundMode: String, val vibrator: Boolean,
@@ -433,10 +428,11 @@ internal fun parseCpuList(text: String?): Set<Int> = text.orEmpty().split(',').f
     when (bounds.size) { 1 -> bounds; 2 -> (bounds[0]..bounds[1]).toList(); else -> emptyList() }
 }.toSet()
 
-/** The Processor line; a debug build's stand-in core ratings say so, so its report can't pass for a phone's. */
-internal fun processorLine(soc: String, cores: List<Core>, debugRatings: List<Int?>?) =
+/** The Processor line; a debug build's stand-in core ratings or frequencies say so, so its report can't pass for a phone's. */
+internal fun processorLine(soc: String, cores: List<Core>, debugRatings: List<Int?>?, debugMaxFrequencies: List<Long?>? = null) =
     "Processor: $soc, ${cores.size} cores; ${clusterSummary(cores)}" +
-        (debugRatings?.let { r -> " (debug core ratings: ${r.joinToString(", ") { it?.toString() ?: "none" }})" } ?: "")
+        (debugRatings?.let { r -> " (debug core ratings: ${r.joinToString(", ") { it?.toString() ?: "none" }})" } ?: "") +
+        (debugMaxFrequencies?.let { f -> " (debug core frequencies in kHz: ${f.joinToString(", ") { it?.toString() ?: "none" }})" } ?: "")
 
 internal fun clusterSummary(cores: List<Core>): String =
     clusters(cores).joinToString("; ") { group ->

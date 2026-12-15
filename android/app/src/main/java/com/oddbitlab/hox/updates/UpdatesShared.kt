@@ -46,12 +46,12 @@ internal object UpdatesShared {
         }, dismiss = { show(null) }))
     }
 
-    @Composable fun HomeCard() {
+    @Composable fun HomeCard(modifier: Modifier = Modifier) {
         val context = LocalContext.current
         val snapshot = UpdateCenter.state
         val update = snapshot.appUpdate ?: return
         val french = Locale.getDefault().language.startsWith("fr")
-        Card {
+        Card(modifier) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Label(stringResource(R.string.publisher_update_available, update.version), weight = FontWeight.SemiBold, lines = 2)
                 Label(stringResource(R.string.publisher_update_size_build, update.versionCode.toString(),
@@ -81,7 +81,8 @@ internal object UpdatesShared {
         }
     }
 
-    @Composable fun SettingsCard() {
+    /** [showUpdate] brings the home update card, with its Download button, into view. */
+    @Composable fun SettingsCard(showUpdate: () -> Unit = {}) {
         val context = LocalContext.current
         val snapshot = UpdateCenter.state
         var automatic by remember { mutableStateOf(UpdateCenter.automatic(context)) }
@@ -105,7 +106,10 @@ internal object UpdatesShared {
                     snapshot.appUpdate != null || snapshot.modelOffer != null -> stringResource(R.string.publisher_update_ready)
                     snapshot.checkFailed -> stringResource(R.string.publisher_update_check_failed)
                     else -> stringResource(R.string.publisher_update_current)
-                }, action = { UpdateCenter.check(context, manual = true) })
+                }, action = {
+                    if (snapshot.appUpdate != null && !snapshot.checking) showUpdate()
+                    else UpdateCenter.check(context, manual = true)
+                })
         }
     }
 }

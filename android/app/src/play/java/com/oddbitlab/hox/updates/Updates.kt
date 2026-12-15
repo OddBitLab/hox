@@ -2,6 +2,7 @@ package com.oddbitlab.hox.updates
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import com.oddbitlab.hox.keyboard.StripNotice
 import com.oddbitlab.hox.update.UpdateCenter
 
@@ -9,6 +10,6 @@ import com.oddbitlab.hox.update.UpdateCenter
 internal object Updates {
     fun appOpened(context: Context) = UpdateCenter.appOpened(context)
     fun keyboardShown(context: Context, secure: Boolean, show: (StripNotice?) -> Unit) = UpdatesShared.keyboardShown(context, secure, show)
-    @Composable fun HomeCard() = UpdatesShared.HomeCard()
-    @Composable fun SettingsCard() = UpdatesShared.SettingsCard()
+    @Composable fun HomeCard(modifier: Modifier = Modifier) = UpdatesShared.HomeCard(modifier)
+    @Composable fun SettingsCard(showUpdate: () -> Unit = {}) = UpdatesShared.SettingsCard(showUpdate)
 }

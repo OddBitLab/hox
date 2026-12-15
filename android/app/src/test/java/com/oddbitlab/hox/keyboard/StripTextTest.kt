@@ -16,7 +16,7 @@ import com.oddbitlab.hox.diagnostics.tapCountLine
 import com.oddbitlab.hox.diagnostics.clockSummary
 import com.oddbitlab.hox.diagnostics.parseCpuList
 import com.oddbitlab.hox.diagnostics.cpuRanges
-import com.oddbitlab.hox.diagnostics.fastCores
+import com.oddbitlab.hox.speech.fastCoreCount
 import com.oddbitlab.hox.diagnostics.frequency
 import com.oddbitlab.hox.diagnostics.FASTER_MODE
 import com.oddbitlab.hox.diagnostics.fasterEnglishLine
@@ -80,27 +80,32 @@ class StripTextTest {
         val emulator = (0..3).map { Core(it, null, 2) }
         assertEquals("Processor: Google Ranchu, 4 cores; cpu 0-3: capacity not readable, top frequency not reported " +
             "(debug core ratings: 300, 300, 1024, 1024)", processorLine("Google Ranchu", emulator, listOf(300, 300, 1024, 1024)))
+        assertEquals("Processor: Google Ranchu, 4 cores; cpu 0-3: capacity not readable, top frequency not reported " +
+            "(debug core frequencies in kHz: 1500000, 1500000, 2400000, 2400000)",
+            processorLine("Google Ranchu", emulator, null, listOf(1_500_000L, 1_500_000L, 2_400_000L, 2_400_000L)))
         assertEquals("Processor: QTI SM8750, 8 cores; cpu 0-5: capacity 870, up to 3.53 GHz; cpu 6-7: capacity 1024, up to 4.32 GHz",
             processorLine("QTI SM8750", cores, null))
     }
     @Test fun diagnosticsCountFastCoresForTheSixThreadRun() {
-        assertEquals(8, fastCores(List(6) { 870 } + List(2) { 1024 })) // Snapdragon 8 Elite
-        assertEquals(2, fastCores(List(6) { 160 } + List(2) { 1024 })) // Snapdragon 695
-        assertEquals(0, fastCores(listOf(1024, null)))
+        val noFrequencies = List<Long?>(8) { null }
+        assertEquals(8, fastCoreCount(List(6) { 870 } + List(2) { 1024 }, noFrequencies)) // Snapdragon 8 Elite
+        assertEquals(2, fastCoreCount(List(6) { 160 } + List(2) { 1024 }, noFrequencies)) // Snapdragon 695
+        assertEquals(2, fastCoreCount(listOf(1024, null), List<Long?>(2) { null }))
     }
     @Test fun dictationKeepsItsThreadsOnTheFastCores() {
+        fun noFrequencies(count: Int) = List<Long?>(count) { null }
         // A MediaTek phone's four little cores at 477, three at 871 and one at 1024: cores 4-7.
-        assertEquals(0xF0, fastCoreMask(List(4) { 477 } + List(3) { 871 } + listOf(1024)))
+        assertEquals(0xF0, fastCoreMask(List(4) { 477 } + List(3) { 871 } + listOf(1024), noFrequencies(8)))
         // A Snapdragon 695's six at 160 and two at 1024: cores 6 and 7.
-        assertEquals(0xC0, fastCoreMask(List(6) { 160 } + List(2) { 1024 }))
+        assertEquals(0xC0, fastCoreMask(List(6) { 160 } + List(2) { 1024 }, noFrequencies(8)))
         // Nothing to choose between: every core counts as fast (a Snapdragon 8 Elite's eight), none is rated, or none
         // the kernel rates above zero. No restriction is better than one bit for every core.
-        assertEquals(0, fastCoreMask(List(8) { 1024 }))
-        assertEquals(0, fastCoreMask(List(6) { 870 } + List(2) { 1024 }))
-        assertEquals(0, fastCoreMask(listOf(0, 0, 0, 0)))
-        // One core Hex can't rate leaves placement to the kernel, as before.
-        assertEquals(0, fastCoreMask(listOf(477, 871, 1024, null)))
-        assertEquals(0, fastCoreMask(emptyList()))
+        assertEquals(0, fastCoreMask(List(8) { 1024 }, noFrequencies(8)))
+        assertEquals(0, fastCoreMask(List(6) { 870 } + List(2) { 1024 }, noFrequencies(8)))
+        assertEquals(0, fastCoreMask(listOf(0, 0, 0, 0), noFrequencies(4)))
+        // One core Hex can't rate, with no frequency to decide by, leaves placement to the kernel, as before.
+        assertEquals(0, fastCoreMask(listOf(477, 871, 1024, null), noFrequencies(4)))
+        assertEquals(0, fastCoreMask(emptyList(), emptyList()))
     }
     @Test fun diagnosticsGiveFrequenciesFromKilohertz() {
         assertEquals("2.00 GHz", frequency(2_000_000))

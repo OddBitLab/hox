@@ -16,6 +16,8 @@ import com.oddbitlab.hox.BuildConfig
 import com.oddbitlab.hox.speech.CustomModels
 import com.oddbitlab.hox.speech.Mox
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Publisher-controlled update state. Checks are signed, rate limited, and never carry identifiers. */
 internal object UpdateCenter {
@@ -25,6 +27,9 @@ internal object UpdateCenter {
     private const val LAST_CHECK = "lastCheck"
     private const val MOX_VERSION = "moxVersion"
     private const val MOX_PREVIOUS = "moxPrevious"
+    private const val APP_UPDATE_JSON = "appUpdateJson"
+    private const val PENDING_VERSION_CODE = "pendingInstallVersionCode"
+    private const val PENDING_SHA256 = "pendingInstallSha256"
     private const val DAY_MS = 24L * 60 * 60 * 1000
     const val CURRENT_MOX_VERSION = "2.0.0"
 
@@ -50,6 +55,9 @@ internal object UpdateCenter {
     var state by mutableStateOf(Snapshot())
         private set
 
+    /** The downloaded card is restored once in a process; resume-time install validation is keyed by its marker. */
+    @Volatile private var restoreChecked = false
+
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun automatic(context: Context) = prefs(context).getBoolean(AUTOMATIC, true)
     fun beta(context: Context) = prefs(context).getBoolean(BETA, false)
@@ -67,9 +75,15 @@ internal object UpdateCenter {
 
     fun moxPrevious(context: Context) = prefs(context).getString(MOX_PREVIOUS, null)
 
-    /** A cold-open check: automatic only, at most once a day, and never on metered or roaming data. */
+    /** A cold-open check: automatic only, at most once a day, and never on metered or roaming data. Before it, a
+     * verified download is put back on the card and an install interrupted by the permission screen is resumed. */
     fun appOpened(context: Context) {
         val app = context.applicationContext
+        if (!restoreChecked) {
+            restoreChecked = true
+            restoreDownloaded(app)
+        }
+        resumePendingInstall(app)
         if (!automatic(app)) return
         val last = prefs(app).getLong(LAST_CHECK, 0L)
         if (System.currentTimeMillis() - last < DAY_MS) return
@@ -124,6 +138,8 @@ internal object UpdateCenter {
             }
         }
         state = state.copy(appUpdate = appUpdate, modelOffer = offer)
+        saveAppUpdate(app, appUpdate)
+        if (appUpdate == null) clearPendingInstall(app)
     }
 
     private fun ramMb(context: Context): Long {
@@ -151,6 +167,122 @@ internal object UpdateCenter {
     private fun updateDirectory(context: Context) = File(context.cacheDir, "updates")
     private fun apkFile(context: Context, update: PlatformUpdate) = File(updateDirectory(context), "hox-${update.versionCode}.apk")
 
+    private data class StoredUpdate(val update: PlatformUpdate, val beta: Boolean)
+
+    /** The update metadata needed to bring back the same card after a process restart. The copy in preferences is
+     * treated as untrusted input and checked against the same shape the signed manifest enforces. */
+    private fun saveAppUpdate(context: Context, update: PlatformUpdate?) {
+        val edit = prefs(context).edit()
+        if (update == null) edit.remove(APP_UPDATE_JSON)
+        else edit.putString(APP_UPDATE_JSON, JSONObject().apply {
+            put("platform", update.platform)
+            put("version", update.version)
+            put("versionCode", update.versionCode)
+            put("url", update.url)
+            put("size", update.size)
+            put("sha256", update.sha256)
+            put("minOs", update.minOs)
+            put("beta", beta(context))
+            put("changelog", JSONObject().apply {
+                for ((language, sections) in listOf("en" to update.changelog.en, "fr" to update.changelog.fr)) {
+                    put(language, JSONObject().apply {
+                        for ((section, lines) in sections) put(section, JSONArray().apply { lines.forEach { put(it) } })
+                    })
+                }
+            })
+        }.toString())
+        edit.commit()
+    }
+
+    private fun readAppUpdate(context: Context): StoredUpdate? {
+        val text = prefs(context).getString(APP_UPDATE_JSON, null) ?: return null
+        return runCatching {
+            val item = JSONObject(text)
+            fun changes(): LocalizedChanges {
+                val changelog = item.optJSONObject("changelog")
+                fun language(name: String): Map<String, List<String>> {
+                    val sections = changelog?.optJSONObject(name) ?: return emptyMap()
+                    return ChangeKind.entries.mapNotNull { kind ->
+                        val lines = sections.optJSONArray(kind.wire) ?: return@mapNotNull null
+                        kind.wire to List(lines.length()) { lines.getString(it).take(400) }.filter { it.isNotBlank() }
+                    }.filter { it.second.isNotEmpty() }.toMap()
+                }
+                return LocalizedChanges(language("en"), language("fr"))
+            }
+            val digest = item.getString("sha256").lowercase()
+            val update = PlatformUpdate(item.getString("platform"), item.getString("version"), item.getLong("versionCode"),
+                item.getString("url"), item.getLong("size"), digest, item.opt("minOs")?.toString() ?: "", changes())
+            if (update.platform != "android" || update.version.isBlank() || update.versionCode <= 0 || update.size <= 0 ||
+                !Regex("[0-9a-f]{64}").matches(digest) || !allowedDownloadUrl(update.url)) null
+            else StoredUpdate(update, item.optBoolean("beta", false))
+        }.getOrNull()
+    }
+
+    /** A saved update only comes back while it is still newer than this build and, for one that came from the beta
+     * channel, while beta updates are on. */
+    private fun savedAppUpdate(context: Context): PlatformUpdate? {
+        val stored = readAppUpdate(context) ?: return null
+        if (stored.beta && !beta(context)) return null
+        return stored.update.takeIf {
+            it.versionCode > BuildConfig.VERSION_CODE && compareVersions(it.version, BuildConfig.VERSION_NAME) > 0 &&
+                Build.VERSION.SDK_INT >= (it.minOs.toIntOrNull() ?: Int.MAX_VALUE)
+        }
+    }
+
+    private fun savePendingInstall(context: Context, pending: PendingInstall) {
+        // The permission change can end this process before SharedPreferences' asynchronous write flushes.
+        prefs(context).edit()
+            .putLong(PENDING_VERSION_CODE, pending.versionCode)
+            .putString(PENDING_SHA256, pending.sha256)
+            .commit()
+    }
+
+    private fun pendingInstall(context: Context): PendingInstall? {
+        val code = prefs(context).getLong(PENDING_VERSION_CODE, 0L)
+        val digest = prefs(context).getString(PENDING_SHA256, null)
+        return if (code > 0 && !digest.isNullOrBlank()) PendingInstall(code, digest) else null
+    }
+
+    private fun clearPendingInstall(context: Context) {
+        prefs(context).edit().remove(PENDING_VERSION_CODE).remove(PENDING_SHA256).commit()
+    }
+
+    /** The APK bytes as they are now, with the digest empty when the size already rules the file out. */
+    private fun downloadedApk(context: Context, update: PlatformUpdate): DownloadedApk? {
+        val file = apkFile(context, update)
+        if (!file.isFile) return null
+        if (file.length() != update.size) return DownloadedApk(file.length(), "")
+        return DownloadedApk(file.length(), UpdateNetwork.sha256(file))
+    }
+
+    /** Brings back a card whose verified APK survived a process restart; a missing or changed download is just an
+     * update that can be downloaded again. */
+    private fun restoreDownloaded(context: Context) {
+        val update = state.appUpdate ?: savedAppUpdate(context) ?: return
+        if (state.appUpdate == null) state = state.copy(appUpdate = update)
+        val file = downloadedApk(context, update)
+        val valid = file != null && file.size == update.size && file.sha256.equals(update.sha256, ignoreCase = true)
+        state = if (valid) state.copy(transfer = AppTransfer.Ready(apkFile(context, update).name))
+        else if (state.transfer is AppTransfer.Ready) state.copy(transfer = AppTransfer.Idle)
+        else state
+    }
+
+    /** Android returns here after the unknown-apps screen. Exactly one install request is made for a marker, and only
+     * after the already downloaded bytes hash to the update they were saved for. */
+    private fun resumePendingInstall(context: Context) {
+        val pending = pendingInstall(context) ?: return
+        val update = state.appUpdate ?: savedAppUpdate(context)
+        if (update != null && state.appUpdate == null) state = state.copy(appUpdate = update)
+        val plan = PendingInstallDecision.resume(pending, update, update?.let { downloadedApk(context, it) },
+            context.packageManager.canRequestPackageInstalls())
+        if (plan.clearMarker) clearPendingInstall(context)
+        if (plan.showDownloadState) state = state.copy(transfer = AppTransfer.Idle)
+        if (plan.keepReadyCard && update != null && state.transfer !is AppTransfer.Ready) {
+            state = state.copy(transfer = AppTransfer.Ready(apkFile(context, update).name))
+        }
+        if (plan.install) installDownloaded(context)
+    }
+
     /** Delete stale update files. The APK currently ready to install and its partial download are the only ones kept. */
     fun cleanOldApks(context: Context, keep: File? = null) {
         updateDirectory(context).listFiles()?.forEach { file ->
@@ -162,6 +294,8 @@ internal object UpdateCenter {
         val update = state.appUpdate ?: return
         if (state.transfer is AppTransfer.Downloading || state.transfer is AppTransfer.Ready) return
         val app = context.applicationContext
+        clearPendingInstall(app)
+        saveAppUpdate(app, update)
         val target = apkFile(app, update)
         cleanOldApks(app, target)
         state = state.copy(transfer = AppTransfer.Downloading(0, update.size))
@@ -175,21 +309,30 @@ internal object UpdateCenter {
         }, "Hox app update download").start()
     }
 
-    /** Hands the verified APK to Android's installer. False means the system permission screen was opened first. */
+    /** Hands the verified APK to Android's installer. False means the system permission screen was opened first;
+     * in that case the verified file's identity is persisted so Hox can finish the install when it resumes. */
     fun installDownloaded(context: Context): Boolean {
         val update = state.appUpdate ?: return true
         val file = apkFile(context, update)
-        if (!file.isFile || file.length() != update.size || UpdateNetwork.sha256(file) != update.sha256) {
-            state = state.copy(transfer = AppTransfer.Failed)
+        val plan = PendingInstallDecision.pressed(update, downloadedApk(context, update),
+            context.packageManager.canRequestPackageInstalls())
+        if (plan.clearMarker) clearPendingInstall(context)
+        if (plan.showDownloadState) {
+            state = state.copy(transfer = AppTransfer.Idle)
             return true
         }
-        if (!context.packageManager.canRequestPackageInstalls()) {
+        plan.markerToSave?.let {
+            saveAppUpdate(context, update)
+            savePendingInstall(context, it)
+        }
+        if (plan.openPermission) {
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
                 .setData(Uri.parse("package:${context.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
             return false
         }
+        if (!plan.install) return true
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
         // Some phones ignore an install request that has no explicit APK type, so the type is always given.
         val view = Intent(Intent.ACTION_VIEW)
@@ -217,5 +360,6 @@ internal object UpdateCenter {
 
     fun resetForTest() {
         state = Snapshot()
+        restoreChecked = false
     }
 }

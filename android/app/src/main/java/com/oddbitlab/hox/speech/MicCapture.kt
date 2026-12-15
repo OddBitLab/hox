@@ -31,8 +31,8 @@ internal enum class SpeechPhase { Idle, Opening, Listening, Transcribing }
 private const val LOG_TAG = "HoxSpeech"
 
 /** Audio Whisper hears before the first voiced 40 ms block and after the last. A word's soft edges (an
- * initial "h" or "f", a final "s" or "t", a quiet speaker's last syllable) can sit under the voiced test's
- * −48 dBFS for a few hundred milliseconds. The 40 benchmark clips and 15 long ones kept the same text with
+ * initial "h" or "f", a final "s" or "t", a quiet speaker's last syllable) can sit under the voiced test
+ * for a few hundred milliseconds. The 40 benchmark clips and 15 long ones kept the same text with
  * 0.3, 0.4 and 0.5 s after the speech; the longer end costs nothing measurable, so it gets 0.5 s. */
 internal const val SPEECH_LEAD_MS = 300
 internal const val SPEECH_TAIL_MS = 500
@@ -761,7 +761,9 @@ internal class MicCapture(
             .setBufferSizeInBytes(maxOf(minBuffer, rate * 2 * 2)).build()
         var count = 0
         var voiced = 0
-        val edges = SpeechEdges(rate)
+        var voiceAt = 0
+        val adaptiveEdges = AdaptiveSpeechEdges(rate)
+        var edges = adaptiveEdges.current
         var lastUpdate = 0L
         var recordingStarted = 0L
         val silence = Silenced(rate)
@@ -841,8 +843,14 @@ internal class MicCapture(
                 var energy = 0.0
                 for (i in count until count + n) energy += pcm[i].toDouble() * pcm[i]
                 val rms = sqrt(energy / n) / 32768.0
-                if (isVoice(rms)) voiced += n
-                edges.block(count, n, isVoice(rms))
+                val readEnd = count + n
+                while (voiceAt + block <= readEnd) {
+                    val blockRms = normalizedRms(pcm, voiceAt, voiceAt + block)
+                    val voice = adaptiveEdges.block(voiceAt, block, blockRms)
+                    edges = adaptiveEdges.current
+                    if (voice) voiced += block
+                    voiceAt += block
+                }
                 count += n
                 if (!silenced) {
                     live.heard(count)
@@ -885,6 +893,12 @@ internal class MicCapture(
             var heardPcm = pcm
             var heardEdges = edges
             var heardVoiced = voiced
+            var heardThresholdDb: Double? = null
+            if (count > 0) measureSpeech(pcm, count, rate).let {
+                heardEdges = it.edges
+                heardVoiced = it.voiced
+                heardThresholdDb = it.thresholdDb
+            }
             var noiseOnly = false
             if (noiseReduction && !silenced && !ticket.cancelled && count > 0) {
                 val segments = runCatching { Whisper.vadSegments(context.assets, pcm, count) }.getOrNull()
@@ -899,7 +913,7 @@ internal class MicCapture(
                     if (!gate.speech) noiseOnly = true
                     else if (gate.changed) {
                         heardPcm = gate.pcm
-                        measureSpeech(heardPcm, count, rate).let {
+                        measureSpeech(heardPcm, count, rate, heardThresholdDb).let {
                             heardEdges = it.edges
                             heardVoiced = it.voiced
                         }

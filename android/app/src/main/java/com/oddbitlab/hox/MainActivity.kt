@@ -117,6 +117,10 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG) intent.getStringExtra("cpu_capacity")?.let { given ->
             SpeechModel.capacityOverride = given.split(',').map { it.trim().toIntOrNull() }
         }
+        // The same for cpufreq maximums in kHz: --es cpu_max_freq 1500000,1500000,2400000,2400000.
+        if (BuildConfig.DEBUG) intent.getStringExtra("cpu_max_freq")?.let { given ->
+            SpeechModel.maxFrequencyOverride = given.split(',').map { it.trim().toLongOrNull() }
+        }
         for (name in listOf(Settings.Secure.DEFAULT_INPUT_METHOD, Settings.Secure.ENABLED_INPUT_METHODS))
             contentResolver.registerContentObserver(Settings.Secure.getUriFor(name), false, changed)
         refresh()

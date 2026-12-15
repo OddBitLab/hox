@@ -8,6 +8,10 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -459,7 +463,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             practiceCard = it.boundsInWindow()
                             practiceCut = practiceCard!!.height < it.size.height - 1 || practiceCard!!.width < it.size.width - 1
                         }) { practice = it }
-                        Updates.HomeCard()
+                        // The Update available row at the bottom scrolls back up to this card.
+                        val updateCard = remember { BringIntoViewRequester() }
+                        val updateScope = rememberCoroutineScope()
+                        Updates.HomeCard(Modifier.bringIntoViewRequester(updateCard))
                         if (showWhatsNew) Changelog.current(context, packageInfo.versionName ?: "")?.let { entry ->
                             WhatsNewCard(entry) { whatsNewStore.dismiss(); showWhatsNew = false }
                         }
@@ -508,7 +515,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Entry(stringResource(R.string.home_run_setup), action = { setupPage(1) })
                             Rule(); Entry(stringResource(R.string.home_keyboard_settings), value = "↗", action = systemSettings)
                         }
-                        Updates.SettingsCard()
+                        Updates.SettingsCard(showUpdate = { updateScope.launch { updateCard.bringIntoView() } })
                     }
                     Page.Dictation -> {
                         Section(stringResource(R.string.section_speech))
