@@ -333,7 +333,9 @@ internal object SpeechModel {
         val supported = runCatching { Parakeet.languages(custom)?.toList() }.getOrNull().orEmpty()
         val requested = customWrittenLanguages(options.languages, options.automatic)
         val selection = customLanguageSelection(requested, supported, options.automatic)
-        val decoded = Parakeet.decode(custom, pcm, count,
+        // Quiet speech (whispers, a phone held away) raised to a normal level first: see SpeechLevel.
+        val heard = SpeechLevel.levelled(pcm, count)
+        val decoded = Parakeet.decode(custom, heard, minOf(count, heard.size),
             options.vocabulary.take(100).takeIf { it.isNotEmpty() }?.toTypedArray(), selection.argument, job)
             ?.decodeToString()
         customTimings = decoded?.let(::customEngineTimings)

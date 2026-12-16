@@ -1,3 +1,7 @@
+# 0.3.22
+[Better]
+- La voix chuchotée ou faible est mieux reconnue.
+
 # 0.3.21
 [Fixed]
 - Les mises à jour dans l'app s'installent maintenant sur les téléphones qui les refusaient.

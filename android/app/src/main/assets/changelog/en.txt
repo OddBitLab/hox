@@ -1,3 +1,7 @@
+# 0.3.22
+[Better]
+- Whispered and quiet speech is recognized more accurately.
+
 # 0.3.21
 [Fixed]
 - In-app updates now install on phones that refused them before.
