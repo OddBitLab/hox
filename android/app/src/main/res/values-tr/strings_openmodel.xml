@@ -28,7 +28,7 @@
     <string name="model_problem_not_model_title">Okunabilir bir model değil</string>
     <string name="model_problem_not_model_detail">Hox bir konuşma modeli (.gguf) veya sözcük dosyası (.hexwords) açabilir.</string>
     <string name="model_problem_wrong_title">Hox konuşma modeli değil</string>
-    <string name="model_problem_wrong_detail">Bu bir GGUF dosyası, ancak Hox’un kullanabildiği bir cohere_v2 konuşma modeli değil.</string>
+    <string name="model_problem_wrong_detail">Bu bir GGUF dosyası, ancak Hox’un kullanabileceği bir konuşma modeli değil.</string>
     <string name="model_problem_space_title">Yeterli depolama yok</string>
     <string name="model_problem_space_detail">Bu model %1$.0f MB boş alan gerektiriyor.</string>
     <string name="model_problem_read_title">Dosya okunamadı</string>
@@ -36,7 +36,7 @@
     <string name="model_problem_busy_title">Başka bir model kopyalanıyor</string>
     <string name="model_problem_busy_detail">O kopyalamayı bekleyin ya da iptal edin, sonra bu dosyayı yeniden deneyin.</string>
     <string name="link_page_title">Bağlantı yapıştır</string>
-    <string name="link_page_detail">Bir GGUF konuşma modelinin https adresini yapıştırın. Google Drive ve Hugging Face paylaşım bağlantıları anlaşılır.</string>
+    <string name="link_page_detail">Bir GGUF konuşma modelinin https adresini yapıştırın. Hox, Google Drive ve Hugging Face paylaşım bağlantılarını anlar.</string>
     <string name="link_field_hint">https://…</string>
     <string name="link_paste">Yapıştır</string>
     <string name="link_download">İndir</string>
@@ -66,7 +66,7 @@
     </plurals>
     <string name="words_unsupported_title">Bu dosya açılamıyor</string>
     <string name="speech_models_yours">Modelleriniz</string>
-    <string name="speech_models_builtin">Yerleşik</string>
+    <string name="speech_models_builtin">Diğer modeller</string>
     <string name="speech_models_add">Model ekle</string>
     <string name="speech_model_custom_detail">%1$d MB · %2$s</string>
     <string name="speech_model_active">Etkin model</string>
@@ -77,6 +77,6 @@
     <string name="speech_model_rename_title">Modeli yeniden adlandır</string>
     <string name="speech_model_delete_title">Model silinsin mi?</string>
     <string name="speech_model_delete_detail">%1$s silinsin ve bu telefonda %2$d MB alan açılsın.</string>
-    <string name="speech_model_delete_active">Etkin model. Dikte yerleşik modeli kullanır.</string>
+    <string name="speech_model_delete_active">Etkin model bu. Hox telefonunuzdaki başka bir modeli kullanır ya da bir model indirmenizi ister.</string>
     <string name="clipboard_permission_partial_detail">Yalnızca seçilen fotoğraflar paylaşılıyor. Hox’un ekran görüntülerini görebilmesi için tüm fotoğraflara izin verin.</string>
 </resources>

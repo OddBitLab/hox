@@ -17,7 +17,9 @@ internal object UpdateNetwork {
     private const val MANIFEST_LIMIT = 512 * 1024
     private const val REDIRECTS = 6
 
-    data class FetchProblem(val source: String, val cause: Throwable? = null)
+    /** The thread the last whole-file hash ran on, recorded for the test that hashing never runs on the
+     * main thread. */
+    @Volatile internal var lastHashThread: Thread? = null
 
     /** Fetches the canonical manifest first and the GitHub fallback only when that file itself cannot be fetched. */
     fun fetchManifest(): UpdateManifest? {
@@ -106,46 +108,56 @@ internal object UpdateNetwork {
             part.delete()
             done = 0
         }
+        // The same space precheck the model downloads make, with their margin: a full disk ends the download here
+        // rather than halfway through a write.
+        if ((target.parentFile?.usableSpace ?: Long.MAX_VALUE) <= expectedSize - done + 8_000_000) return false
         val response = try {
             open(url, done)
         } catch (_: Exception) {
             return false
         }
-        response.use {
-            if (done > 0 && it.code != 206) {
+        try {
+            response.use {
+                if (done > 0 && it.code != 206) {
+                    part.delete()
+                    done = 0
+                    return false
+                }
+                if (done == 0L && it.code != 200) return false
+                java.io.FileOutputStream(part, done > 0).use { output ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) {
+                        if (cancelled()) return false
+                        val count = it.body.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        done += count
+                        if (done > expectedSize) {
+                            part.delete()
+                            return false
+                        }
+                        progress(done, expectedSize)
+                    }
+                    output.fd.sync()
+                }
+            }
+            if (done != expectedSize) return false
+            if (sha256(part) != expectedSha256) {
                 part.delete()
-                done = 0
                 return false
             }
-            if (done == 0L && it.code != 200) return false
-            java.io.FileOutputStream(part, done > 0).use { output ->
-                val buffer = ByteArray(128 * 1024)
-                while (true) {
-                    if (cancelled()) return false
-                    val count = it.body.read(buffer)
-                    if (count < 0) break
-                    output.write(buffer, 0, count)
-                    done += count
-                    if (done > expectedSize) {
-                        part.delete()
-                        return false
-                    }
-                    progress(done, expectedSize)
-                }
-                output.fd.sync()
-            }
-        }
-        if (done != expectedSize) return false
-        if (sha256(part) != expectedSha256) {
-            part.delete()
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) return false
+            return true
+        } catch (_: IOException) {
+            // A dropped connection or a full disk mid-transfer is an ordinary failed download, never a crash: the
+            // partial file stays, so the next attempt resumes it. The caller maps false to its Failed state.
             return false
         }
-        if (target.exists()) target.delete()
-        if (!part.renameTo(target)) return false
-        return true
     }
 
     fun sha256(file: File): String {
+        lastHashThread = Thread.currentThread()
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buffer = ByteArray(256 * 1024)

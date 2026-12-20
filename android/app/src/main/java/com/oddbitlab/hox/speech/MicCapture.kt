@@ -3,6 +3,7 @@ package com.oddbitlab.hox.speech
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -15,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -27,6 +29,11 @@ import com.oddbitlab.hox.problems.ProblemArea
 import com.oddbitlab.hox.problems.ProblemLevel
 
 internal enum class SpeechPhase { Idle, Opening, Listening, Transcribing }
+
+/** Active AudioRecord count across every MicCapture in this process, so key clicks stay silent while any
+ * microphone recording is open (including during AudioRecord shutdown right after ✓). */
+private val activeMicrophones = AtomicInteger()
+internal fun isMicRecording(): Boolean = activeMicrophones.get() > 0
 
 private const val LOG_TAG = "HoxSpeech"
 
@@ -49,14 +56,30 @@ internal fun speechSpan(first: Int, last: Int, count: Int, rate: Int = 16_000): 
     if (first < 0) 0 until count
     else maxOf(0, first - rate * SPEECH_LEAD_MS / 1000) until minOf(count, last + rate * SPEECH_TAIL_MS / 1000)
 
-/** The exact array a whole-recording pass hands to the model for these speech edges: [speechSpan], zero-padded to
- * 1.1 s as it has always been. Speculation and the real pass both build their input here, so equality is in code. */
-internal fun trimmedSpeech(pcm: ShortArray, first: Int, last: Int, count: Int, rate: Int = 16_000): ShortArray {
+/** A whole-recording model input: [pcm]'s first [count] samples. [pcm] may be the recording buffer itself when the
+ * trim kept all of it, so the decoder must receive [count], never [ShortArray.size]. */
+internal class TrimmedSpeech(val pcm: ShortArray, val count: Int)
+
+/** The exact input a whole-recording pass hands to the model for these speech edges: [speechSpan], zero-padded to
+ * 1.1 s as it has always been. Speculation and the real pass both build their input here, so equality is in code.
+ * With [reuseWhole], a trim keeping the whole recording returns [pcm] with [count] samples instead of copying;
+ * callers needing a snapshot while recording goes on pass false. */
+internal fun trimmedSpeechInput(pcm: ShortArray, first: Int, last: Int, count: Int, rate: Int = 16_000,
+                                reuseWhole: Boolean = true): TrimmedSpeech {
     val span = speechSpan(first, last, count, rate)
     val kept = span.last + 1 - span.first
-    val trimmed = ShortArray(maxOf(kept, rate + rate / 10))
+    val size = maxOf(kept, rate + rate / 10)
+    if (reuseWhole && pcm.size >= count && span.first == 0 && kept == count && size == count) return TrimmedSpeech(pcm, count)
+    val trimmed = ShortArray(size)
     pcm.copyInto(trimmed, 0, span.first, span.last + 1)
-    return trimmed
+    return TrimmedSpeech(trimmed, size)
+}
+
+/** The exact array a whole-recording pass hands to the model for these speech edges, zero-padded as it has always
+ * been. Returns [pcm] itself when the trim keeps the whole, exact-size buffer. */
+internal fun trimmedSpeech(pcm: ShortArray, first: Int, last: Int, count: Int, rate: Int = 16_000): ShortArray {
+    val input = trimmedSpeechInput(pcm, first, last, count, rate)
+    return if (input.pcm.size == input.count) input.pcm else input.pcm.copyOf(input.count)
 }
 
 /** Voiced 40 ms blocks less than SPEECH_GAP_MS apart form a stretch, which is speech once it holds SPEECH_MIN_MS of
@@ -91,35 +114,52 @@ internal class SpeechEnd(private val quietMs: Int, private val waitMs: Int, priv
         else count - edges.last >= rate.toLong() * quietMs / 1000
 }
 
-/** A microphone's own noise never reads exactly 0, so this long a run of nothing but zero samples, before any other,
+/** A microphone's own noise never reads exactly 0, so this long a run of nothing but zero samples before any other
  * means the phone muted the capture (Samsung's Modes and Routines when Hox isn't allowed, Android's microphone access
- * switch): the recorder starts and reports recording, but every buffer is silence. */
+ * switch): the recorder starts and reports recording, but every buffer is silence. After live audio, noise suppressors
+ * and Bluetooth headsets can also send exact zeros during a pause, so a run this long only asks Android whether the
+ * capture is silenced, then asks again every [SILENCED_RECHECK_MS] while the zeros go on. */
 internal const val SILENCED_MS = 1000
+internal const val SILENCED_RECHECK_MS = 500
 
-/** Said instead of "No speech heard" when [Silenced] ends a dictation. */
+/** Said instead of "No speech heard" when [Silenced] ends a dictation that never had any other sample. */
 internal const val MIC_MUTED_NOTE = "The phone muted the microphone"
+
+/** Said when a dictation is asked to start while another one still holds the microphone. */
+internal const val DICTATION_BUSY_NOTE = "Another dictation is still running"
 
 /** Said when recording reaches the chosen auto-stop time, or the memory safety ceiling with auto-stop off. */
 internal const val RECORDING_LIMIT_NOTE = "Recording stopped at its limit"
 
 /** Even with Auto-stop off, recording is bounded so one dictation cannot grow the process without limit.
- * Ten minutes at 16 kHz is about 19 MB of PCM; speech already cut at pauses is decoded while recording. */
+ * Ten minutes at 16 kHz is about 19 MB of PCM, reserved in chunks as it fills; speech already cut at pauses is
+ * decoded while recording. */
 internal const val RECORDING_SAFETY_MINUTES = 10
 
 /** The recording's hard sample ceiling in seconds: the person's auto-stop choice, or the safety ceiling when off. */
 internal fun captureLimitSeconds(autoStop: DictationAutoStop) =
     if (autoStop == DictationAutoStop.Off) RECORDING_SAFETY_MINUTES * 60 else autoStop.minutes * 60
 
-/** Whether a recording has so far read only exact zeros for [SILENCED_MS], fed its samples in order (leaving out the
- * head Labs › Dictation sounds zeroes itself). Once one sample isn't 0 it never is. */
+/** Tracks exact zero runs, fed recorded samples in order (leaving out the head Labs › Dictation sounds zeroes itself).
+ * Returns true after [SILENCED_MS] of zeros in a row, then again every [SILENCED_RECHECK_MS] while they go on.
+ * Before any other sample ([live] false), the phone muted the capture; after ([live] true), the caller checks
+ * whether Android silenced it. */
 internal class Silenced(private val rate: Int = 16_000) {
+    private val muted = rate * SILENCED_MS / 1000
+    private val recheck = rate * SILENCED_RECHECK_MS / 1000
     private var zeros = 0
-    private var live = false
+    private var checkAt = muted
+    /** Anything but exact zeros was read. */
+    var live = false
+        private set
     fun block(pcm: ShortArray, from: Int, to: Int): Boolean {
-        if (live) return false
-        for (i in from until to) if (pcm[i].toInt() != 0) { live = true; return false }
-        zeros += to - from
-        return zeros >= rate * SILENCED_MS / 1000
+        for (i in from until to) {
+            if (pcm[i].toInt() != 0) { live = true; zeros = 0; checkAt = muted }
+            else zeros++
+        }
+        if (zeros < checkAt) return false
+        checkAt = zeros + recheck
+        return true
     }
 }
 
@@ -128,6 +168,12 @@ private val jobs = AtomicLong()
 private val noiseSuppressorLogged = AtomicBoolean()
 private val vadProblemLogged = AtomicBoolean()
 private val neuralDenoiserProblemLogged = AtomicBoolean()
+/** Silero VAD warm-up: the first dictation of a process loads its model while recording, not after ✓. */
+private val sharedVadWarmup = VadWarmup { message ->
+    if (Log.isLoggable(LOG_TAG, Log.DEBUG)) Log.d(LOG_TAG, message)
+}
+/** 200 ms of silence: enough for [Whisper.vadSegments] to load the bundled Silero model, with no speech to find. */
+private const val VAD_WARMUP_SAMPLES = 3_200
 
 /** Where a dictation was made, for Labs › Diagnostics' last dictation. */
 internal enum class DictationPlace { Keyboard, Home, QuickSettings, SpeechRequest, Recognizer }
@@ -190,11 +236,28 @@ internal class MicCapture(
     private val power: (Context) -> SpeculationPower = { readSpeculationPower(it) },
     /** The causal enhancer used when noise reduction is on. Tests substitute a deterministic stream. */
     private val denoiserFactory: () -> StreamingDenoiser? = { GtcrnDenoiser.createOrNull() },
+    /** The once-per-process VAD warm-up and the call it runs; tests seam both. */
+    private val vadWarmup: VadWarmup = sharedVadWarmup,
+    private val vadWarm: () -> Unit = {
+        Whisper.vadSegments(context.assets, ShortArray(VAD_WARMUP_SAMPLES), VAD_WARMUP_SAMPLES)
+    },
+    /** Allocates the recording's arrays; tests make it run out of memory to prove the recording keeps what it heard. */
+    private val allocatePcm: (Int) -> ShortArray = { ShortArray(it) },
+    /** Whether Android reports this recording silenced (API 29+). Tests seam the system here. */
+    private val captureSilenced: (AudioRecord) -> Boolean = { it.activeRecordingConfiguration?.isClientSilenced == true },
+    /** A dictation the doubt rule flags ([DoubtRule]): its text goes here instead of [insert], offered rather than
+     * typed. Null callers (Home, the quick sheet, the speech service) keep today's behaviour. The text, what was
+     * heard, the options and the field number, as [insert] gets them. */
+    private val offer: ((String, String, SpeechOptions, Int) -> Unit)? = null,
 ) {
-    private class Ticket(val options: SpeechOptions, val field: Int, val end: SpeechEnd?, val audio: Context?) {
+    private class Ticket(val options: SpeechOptions, val field: Int, val end: SpeechEnd?, val audio: Context?,
+                         val noiseReduction: Boolean) {
         val job = jobs.incrementAndGet()
         @Volatile var finish = false
         @Volatile var cancelled = false
+        /** The device this recording captures from went away mid-dictation: its text goes in with the
+         * microphone note. */
+        @Volatile var deviceGone = false
         /** The keyboard's field went away: its notes aren't shown in the next one. */
         var left = false
         var done = false
@@ -204,6 +267,8 @@ internal class MicCapture(
         var heard: String? = null
         /** [options] in the language Labs › Automatic listens for the language chose for it, once decoded. */
         var written: SpeechOptions? = null
+        /** Set once the finished text is doubtful ([DoubtRule]) and an [offer] handler exists. */
+        var doubtful = false
         // Labs › Diagnostics' last dictation: System.nanoTime of each step (0: not reached) and sample counts.
         @Volatile var tickAt = 0L
         var preparedAt = 0L
@@ -271,8 +336,12 @@ internal class MicCapture(
      * also stops by itself once the speech ends (null: only ✓ or the recording limit ends it). [audio]: the context the
      * microphone is opened with, so Android counts it for the app that asked (null: Hox's own). */
     fun start(options: SpeechOptions, field: Int = 0, end: SpeechEnd? = null, audio: Context? = null) {
-        if (active != null) return
-        val ticket = Ticket(options, field, end, audio)
+        if (active != null) {
+            // Answer the tap instead of doing nothing: another dictation still holds the microphone.
+            publish(current(), DICTATION_BUSY_NOTE)
+            return
+        }
+        val ticket = Ticket(options, field, end, audio, SpeechPreferences(context).noiseReduction)
         DictationSounds.prepare(context)?.let { ticket.sounds = true; ticket.guardMs = it; ticket.startPending = true }
         active = ticket
         publish(SpeechPhase.Opening)
@@ -283,15 +352,19 @@ internal class MicCapture(
             } catch (t: Throwable) {
                 HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Error, "speech_model_prepare_failed", t)
             }
+            if (!ticket.cancelled) vadWarmup.warm(vadWarm)
         }
         recorder.execute {
             try {
                 record(ticket)
             } catch (e: SecurityException) {
-                HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "mic_permission_denied", e)
+                HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Warn, "mic_permission_denied", e)
                 complete(ticket, "Allow the microphone in Hox", failed = true)
             } catch (e: Exception) {
                 HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "mic_capture_failed", e)
+                complete(ticket, "Microphone unavailable. Try again.", failed = true)
+            } catch (_: OutOfMemoryError) {
+                HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "mic_capture_out_of_memory")
                 complete(ticket, "Microphone unavailable. Try again.", failed = true)
             }
         }
@@ -356,23 +429,35 @@ internal class MicCapture(
     }
 
     private fun publish(value: SpeechPhase, note: String? = null) {
+        val wasDictating = phase != SpeechPhase.Idle
         phase = value
+        // The keep timer must never free the model mid-dictation: count the process-wide dictations from these
+        // transitions (idle <-> anything else), so a long recording or a long decode cannot be cut by it, and
+        // the keep time runs from the last dictation's end. Both calls take no lock.
+        if (wasDictating != (value != SpeechPhase.Idle)) {
+            if (value == SpeechPhase.Idle) SpeechModel.dictationEnded(context) else SpeechModel.dictationStarted()
+        }
         update(value, note)
     }
 
     /** A dictation ends: recording stopped with nothing to transcribe, or its text is ready. */
     private fun complete(ticket: Ticket, note: String? = null, text: String? = null, heard: String? = null,
-                         written: SpeechOptions? = null, failed: Boolean = false) = main.post {
+                         written: SpeechOptions? = null, failed: Boolean = false, doubtful: Boolean = false) = main.post {
         if (active === ticket) active = null
         if (ticket.cancelled) { publish(current()); return@post }
         ticket.done = true; ticket.note = note; ticket.text = text; ticket.heard = heard; ticket.written = written
-        ticket.failed = failed
+        ticket.failed = failed; ticket.doubtful = doubtful
         if (ticket !in queue) queue.addLast(ticket)
         var shown: String? = null
         while (queue.firstOrNull()?.done == true) {
             val next = queue.removeFirst()
             if (!next.left) shown = next.note ?: shown
-            next.text?.let { insert(it, next.heard ?: it, next.written ?: next.options, next.field) }
+            next.text?.let {
+                // A doubtful dictation is offered, not typed; a caller without an offer handler never sees the flag.
+                val hand = offer
+                if (next.doubtful && hand != null) hand.invoke(it, next.heard ?: it, next.written ?: next.options, next.field)
+                else insert(it, next.heard ?: it, next.written ?: next.options, next.field)
+            }
             sound(next)
             next.spent?.let {
                 val times = durations(next, it, if (next.text != null) System.nanoTime() else 0L)
@@ -516,6 +601,9 @@ internal class MicCapture(
             } catch (e: LinkageError) {
                 HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Warn, "dictation_speculation_failed", e)
                 synchronized(specLock) { speculation.finish(null, null) }
+            } catch (_: OutOfMemoryError) {
+                HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Warn, "dictation_speculation_out_of_memory")
+                synchronized(specLock) { speculation.finish(null, null) }
             }
         }
         synchronized(specLock) { if (speculationActive === speculation) speculationActive = null }
@@ -566,7 +654,8 @@ internal class MicCapture(
         val margin = rate * SPEECH_TAIL_MS / 1000 + if (kind == SpeculationKind.Tail) rate / 25 else 0
         if (count - edges.last < margin) return
         if (!maySpeculate(ticket, kind, edges.last)) return
-        val audio = if (kind == SpeculationKind.Whole) trimmedSpeech(pcm, edges.first, edges.last, count, rate)
+        val audio = if (kind == SpeculationKind.Whole)
+            trimmedSpeechInput(pcm, edges.first, edges.last, count, rate, reuseWhole = false).pcm
             else live.trimmedPiece(live.sealedEnd, count) ?: return
         queueSpeculation(ticket, kind, audio, edges.last)
     }
@@ -583,7 +672,7 @@ internal class MicCapture(
 
     /** The recording is final. Before its real pass is queued, compare the speculative inputs by content and abort
      * whatever cannot match, so the real pass never waits for a decode already known to be useless. */
-    private fun retireMismatchedSpeculations(ticket: Ticket, whole: ShortArray) {
+    private fun retireMismatchedSpeculations(ticket: Ticket, whole: ShortArray, wholeCount: Int) {
         val live = ticket.live
         val tail = live?.takeIf { it.sealedEnd > 0 }?.let { it.trimmedPiece(it.sealedEnd, ticket.recorded) }
         val key = ticket.speculationKey
@@ -591,7 +680,7 @@ internal class MicCapture(
             for (speculation in ticket.speculations.toList()) {
                 when (speculation.kind) {
                     SpeculationKind.Cut -> if (!speculation.sealed) throwAwaySpeculationLocked(ticket, speculation, SpeculationState.Aborted)
-                    SpeculationKind.Whole -> if (key == null || !speculation.inputMatches(whole, whole.size, ticket.options, key))
+                    SpeculationKind.Whole -> if (key == null || !speculation.inputMatches(whole, wholeCount, ticket.options, key))
                         throwAwaySpeculationLocked(ticket, speculation, SpeculationState.Aborted)
                     SpeculationKind.Tail -> if (key == null || tail == null || !speculation.inputMatches(tail, tail.size, ticket.options, key))
                         throwAwaySpeculationLocked(ticket, speculation, SpeculationState.Aborted)
@@ -626,7 +715,9 @@ internal class MicCapture(
     private fun transcribe(ticket: Ticket, pcm: ShortArray, count: Int, note: String?) {
         // The input is final now, before the microphone's close. Anything speculative already known not to be these
         // samples is stopped here rather than making the real pass wait for it.
-        retireMismatchedSpeculations(ticket, pcm)
+        try { retireMismatchedSpeculations(ticket, pcm, count) } catch (_: OutOfMemoryError) {
+            // No memory to compare the guesses: they simply finish or free as the real pass goes.
+        }
         main.post {
             if (active === ticket) active = null
             if (ticket.cancelled) { publish(current()); return@post }
@@ -656,13 +747,23 @@ internal class MicCapture(
                             HexProblems.record(context, ProblemArea.Dictation, ProblemLevel.Warn, "dictation_empty_result")
                             complete(ticket, "No speech heard")
                         }
-                        else -> complete(ticket, dictationNote(note, heard.note), text, heard.text, options)
+                        else -> {
+                            // The whole dictation is judged at once, its pieces joined: offered, never half typed
+                            // and half offered. A caller without an offer handler keeps today's behaviour.
+                            val doubtful = offer != null && DoubtRule.doubtful(heard.logProb)
+                            complete(ticket, dictationNote(note, heard.note), text, heard.text, options, doubtful)
+                        }
                     }
-                } catch (e: UnsatisfiedLinkError) {
+                } catch (e: LinkageError) {
+                    // UnsatisfiedLinkError on a first touch, NoClassDefFoundError on every later one once a native
+                    // class failed to initialize: any linkage failure ends the ticket, or the queue stays blocked at it.
                     HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Error, "speech_model_unavailable", e)
                     complete(ticket, "Speech model unavailable", failed = true)
                 } catch (e: Exception) {
                     HexProblems.record(context, ProblemArea.Dictation, ProblemLevel.Error, "dictation_transcribe_failed", e)
+                    complete(ticket, "Couldn’t transcribe. Try again.", failed = true)
+                } catch (_: OutOfMemoryError) {
+                    HexProblems.record(context, ProblemArea.Dictation, ProblemLevel.Error, "dictation_transcribe_out_of_memory")
                     complete(ticket, "Couldn’t transcribe. Try again.", failed = true)
                 } finally {
                     freeSpeculationAudio(ticket)
@@ -673,7 +774,7 @@ internal class MicCapture(
     }
 
     /** [ticket]'s finished pieces are transcribed on the transcription thread while the recording goes on. */
-    private fun livePieces(ticket: Ticket, pcm: ShortArray) = LivePieces(pcm,
+    private fun livePieces(ticket: Ticket, pcm: () -> ShortArray) = LivePieces(pcm(),
         run = { piece ->
             runOnTranscriber {
                 decoding = ticket
@@ -683,6 +784,8 @@ internal class MicCapture(
                     HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Warn, "dictation_piece_failed", e)
                 } catch (e: LinkageError) {
                     HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Warn, "dictation_piece_failed", e)
+                } catch (_: OutOfMemoryError) {
+                    HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Warn, "dictation_piece_out_of_memory")
                 } finally {
                     decoding = null
                 }
@@ -690,7 +793,8 @@ internal class MicCapture(
         },
         model = { recognizer.pieceModel(ticket.options) },
         decode = { audio, n -> if (ticket.cancelled) null else recognizer.decodePiece(audio, n, ticket.options, ticket.job) },
-        predecoded = { audio, n, kind -> takeSpeculation(ticket, audio, n, kind) })
+        predecoded = { audio, n, kind -> takeSpeculation(ticket, audio, n, kind) },
+        source = pcm)
 
     /** The dictation put together from its pieces and its end, or null when the whole recording has to be transcribed:
      * a short one, or anything that didn't go well. */
@@ -704,6 +808,9 @@ internal class MicCapture(
                 finalAudio = ticket.finalPcm, speechEnd = ticket.finalSpeechEnd)
         } catch (e: Exception) {
             HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Warn, "dictation_pieces_failed", e)
+            null
+        } catch (_: OutOfMemoryError) {
+            // Keeping what was recorded matters more than a piece-by-piece decode: the whole pass below can use it.
             null
         }
         if (live.decoded > 0) ticket.pieces = PieceTimes(live.decoded, live.decodeMs, live.tailSamples * 1000L / 16_000, joined != null)
@@ -724,20 +831,17 @@ internal class MicCapture(
         val rate = 16_000
         val block = rate / 25
         val speech = SpeechPreferences(context)
-        val noiseReduction = speech.noiseReduction
+        val noiseReduction = ticket.noiseReduction
         val highPass = if (noiseReduction) HighPassFilter(rate) else null
         val minBuffer = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minBuffer > 0)
         var captureLimit = rate * captureLimitSeconds(speech.autoStop)
         val delay = if (noiseReduction) GTCRN_DELAY_SAMPLES else 0
-        // The ten-minute ceiling is bounded but not tiny on a memory-starved process. If it cannot be
-        // reserved, degrade to the old one-minute recording instead of crashing the keyboard.
-        val pcm = try {
-            ShortArray(captureLimit + delay)
-        } catch (_: OutOfMemoryError) {
-            captureLimit = rate * 60
-            ShortArray(captureLimit + delay)
-        }
+        // The ten-minute ceiling is bounded but not tiny on a memory-starved process, so the recording reserves only
+        // its first chunk and grows. If growth runs out of memory, the samples kept so far are still transcribed.
+        val chunk = PCM_CHUNK_SECONDS * rate
+        val buffer = PcmBuffer(captureLimit + delay, chunk + delay, chunk, allocatePcm)
+        var pcm = buffer.samples
         val denoiser = if (noiseReduction) runCatching { denoiserFactory() }
             .onFailure {
                 if (neuralDenoiserProblemLogged.compareAndSet(false, true)) HexProblems.record(context, ProblemArea.Mic,
@@ -773,10 +877,15 @@ internal class MicCapture(
         val silence = Silenced(rate)
         var silenced = false
         var spoke = false
-        val live = livePieces(ticket, pcm).also { ticket.live = it }
+        val live = livePieces(ticket) { buffer.samples }.also { ticket.live = it }
         var outcome: (() -> Unit)? = null
         var speculating = true
         var suppressor: NoiseSuppressor? = null
+        var micCounted = false
+        // An incoming call answered mid-dictation ends it as ✓ does. Registered once the microphone
+        // is recording, always removed when it closes.
+        var modeListener: AudioManager.OnModeChangedListener? = null
+        var deviceListener: AudioDeviceCallback? = null
         try {
             check(record.state == AudioRecord.STATE_INITIALIZED)
             val suppressorAvailable = runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)
@@ -801,17 +910,50 @@ internal class MicCapture(
                         it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
                     }
                 }.getOrNull()
+                // The devices this recording asked to capture from: one of them leaving ends the dictation.
+                val capturedDevices = mutableSetOf<Int>()
                 if (btComm != null) {
                     routedBt = runCatching { audioManager?.setCommunicationDevice(btComm) == true }.getOrDefault(false)
+                    if (routedBt) capturedDevices += btComm.id
                     runCatching {
                         audioManager?.getDevices(AudioManager.GET_DEVICES_INPUTS)?.firstOrNull {
                             it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                        }?.let(record::setPreferredDevice)
+                        }?.let {
+                            if (record.setPreferredDevice(it)) capturedDevices += it.id
+                        }
                     }
                 }
+                activeMicrophones.incrementAndGet()
+                micCounted = true
                 record.startRecording()
                 recordingStarted = SystemClock.uptimeMillis()
                 check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                // The mode changing into a call from outside one finishes the dictation as ✓ does. Ringing
+                // alone, or a dictation started already in a call, changes nothing.
+                var lastMode = audioManager?.mode ?: AudioManager.MODE_NORMAL
+                val listener = AudioManager.OnModeChangedListener { mode ->
+                    val wasCall = lastMode == AudioManager.MODE_IN_CALL || lastMode == AudioManager.MODE_IN_COMMUNICATION
+                    val isCall = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
+                    lastMode = mode
+                    if (isCall && !wasCall) main.post { if (active === ticket && !ticket.cancelled && !ticket.finish) finish() }
+                }
+                modeListener = listener
+                audioManager?.addOnModeChangedListener(Executor { command -> main.post(command) }, listener)
+                // The captured device leaving ends the dictation as ✓ does, with the microphone note.
+                // A device appearing changes nothing mid-sentence: the next dictation reads the devices again
+                // when its microphone opens.
+                if (capturedDevices.isNotEmpty()) {
+                    val devices = object : AudioDeviceCallback() {
+                        override fun onAudioDevicesRemoved(removed: Array<AudioDeviceInfo>) {
+                            if (removed.any { it.id in capturedDevices } && active === ticket && !ticket.cancelled && !ticket.finish) {
+                                ticket.deviceGone = true
+                                finish()
+                            }
+                        }
+                    }
+                    deviceListener = devices
+                    audioManager?.registerAudioDeviceCallback(devices, main)
+                }
                 main.post {
                     if (active === ticket && !ticket.finish) {
                         publish(SpeechPhase.Listening)
@@ -824,15 +966,24 @@ internal class MicCapture(
                 }
             }
             var emptyReads = 0
+            var micFailed = false
+            var endedBySpeech = false
             while (!ticket.finish && !ticket.cancelled && !silenced && count < captureLimit) {
+                // The enhancer's tail sits just past the last read, so its room is reserved with every read.
+                if (!buffer.ensure(count + minOf(block, captureLimit - count) + delay)) {
+                    // No memory for another chunk: read up to what is already kept, then transcribe it.
+                    captureLimit = maxOf(0, buffer.limit - delay)
+                    if (count >= captureLimit) break
+                }
+                pcm = buffer.samples
                 val n = record.read(pcm, count, minOf(block, captureLimit - count), AudioRecord.READ_BLOCKING)
                 if (n == 0) {
                     if (++emptyReads <= 10) continue
-                    if (count > 0) break
+                    if (count > 0) { micFailed = true; break }
                     error("AudioRecord returned 0")
                 }
                 if (n < 0) {
-                    if (count > 0) break
+                    if (count > 0) { micFailed = true; break }
                     error("AudioRecord read error: $n")
                 }
                 emptyReads = 0
@@ -843,7 +994,9 @@ internal class MicCapture(
                 if (count < muted) denoiser?.process(pcm, count, minOf(n, muted - count))
                 val heardFrom = maxOf(count, muted)
                 if (heardFrom < count + n) denoiser?.process(pcm, heardFrom, count + n - heardFrom)
-                if (heardFrom < count + n && silence.block(pcm, heardFrom, count + n)) silenced = true
+                if (heardFrom < count + n && silence.block(pcm, heardFrom, count + n)) {
+                    silenced = !silence.live || try { captureSilenced(record) } catch (_: Exception) { false }
+                }
                 var energy = 0.0
                 for (i in count until count + n) energy += pcm[i].toDouble() * pcm[i]
                 val rms = sqrt(energy / n) / 32768.0
@@ -857,9 +1010,14 @@ internal class MicCapture(
                 }
                 count += n
                 if (!silenced) {
-                    live.heard(count)
+                    val heard = try { live.heard(count); true } catch (_: OutOfMemoryError) {
+                        // No room for a piece: stop cutting this dictation and transcribe the recording whole at the end.
+                        ticket.live = null
+                        speculating = false
+                        false
+                    }
                     // A guess about the end may fail in any way but never cost the recording.
-                    if (speculating) try { updateSpeculation(ticket, live, pcm, edges, count, rate) } catch (t: Throwable) {
+                    if (heard && speculating) try { updateSpeculation(ticket, live, pcm, edges, count, rate) } catch (t: Throwable) {
                         speculating = false
                         HexProblems.record(context, ProblemArea.Dictation, ProblemLevel.Warn, "dictation_speculation_failed", t)
                     }
@@ -871,7 +1029,7 @@ internal class MicCapture(
                         main.post { if (active === ticket && !ticket.cancelled) speaking() }
                     }
                     // The speech ended: stopped as with ✓, which Diagnostics' last dictation counts it as.
-                    if (end.reached(edges, count)) { if (ticket.tickAt == 0L) ticket.tickAt = System.nanoTime(); break }
+                    if (end.reached(edges, count)) { if (ticket.tickAt == 0L) ticket.tickAt = System.nanoTime(); endedBySpeech = true; break }
                 }
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastUpdate >= 75) {
@@ -880,8 +1038,37 @@ internal class MicCapture(
                 }
             }
 
+            // Whether the loop itself stopped at the ceiling: the drain below must not turn a ✓ in its
+            // last 200 ms into the limit note.
+            val hitLimit = count >= captureLimit
+            // What the recorder still holds when the loop ended (✓, the auto-stop) is read before stop()
+            // discards it: non-blocking reads only, bounded to about 200 ms, so the stop never waits on the
+            // microphone and an empty buffer costs one read. A quiet stop ends where the quiet rule
+            // decided, so nothing more is read.
+            if (!ticket.cancelled && !silenced && !endedBySpeech && count < captureLimit && buffer.ensure(count + rate / 5 + delay)) {
+                pcm = buffer.samples
+                var drained = 0
+                while (drained < rate / 5) {
+                    val n = record.read(pcm, count + drained, minOf(block, rate / 5 - drained), AudioRecord.READ_NON_BLOCKING)
+                    if (n <= 0) break
+                    val at = count + drained
+                    highPass?.process(pcm, at, at + n)
+                    // The start sound's guard zeroes the drained blocks too, and the enhancer is fed the
+                    // zeroed samples, exactly as the read loop does.
+                    val muted = startMuteSamples(ticket.startPending, ticket.muteEndsAt, recordingStarted, rate)
+                    if (at < muted) pcm.fill(0, at, minOf(at + n, muted))
+                    if (at < muted) denoiser?.process(pcm, at, minOf(n, muted - at))
+                    val heardFrom = maxOf(at, muted)
+                    if (heardFrom < at + n) denoiser?.process(pcm, heardFrom, at + n - heardFrom)
+                    drained += n
+                }
+                count += drained
+            }
+
             // The causal enhancer keeps its windowed tail inside the stream. Append it before the recording is frozen.
-            if (denoiser != null) {
+            // A chunk may have ended just short of that tail, so its room is reserved rather than the tail dropped.
+            if (denoiser != null && count > 0 && buffer.ensure(count + denoiser.delaySamples)) pcm = buffer.samples
+            if (denoiser != null && pcm.size >= count + denoiser.delaySamples) {
                 val tail = runCatching { denoiser.flush(pcm, count) }.getOrElse {
                     if (neuralDenoiserProblemLogged.compareAndSet(false, true)) HexProblems.record(context, ProblemArea.Mic,
                         ProblemLevel.Warn, "neural_denoiser_flush_failed", it)
@@ -897,14 +1084,18 @@ internal class MicCapture(
             var heardPcm = pcm
             var heardEdges = edges
             var heardVoiced = voiced
-            var heardThresholdDb: Double? = null
-            if (count > 0) measureSpeech(pcm, count, rate).let {
-                heardEdges = it.edges
-                heardVoiced = it.voiced
-                heardThresholdDb = it.thresholdDb
+            var measuredAtStop: MeasuredSpeech? = null
+            if (count > 0) {
+                measuredAtStop = try { measureSpeech(pcm, count, rate) } catch (_: OutOfMemoryError) { null }
+                measuredAtStop?.let {
+                    heardEdges = it.edges
+                    heardVoiced = it.voiced
+                }
             }
             var noiseOnly = false
-            if (noiseReduction && !silenced && !ticket.cancelled && count > 0) {
+            // The VAD's noise check runs on every recording: with Noise reduction off it still answers
+            // "No speech heard" for noise-only audio. The switch only controls changing the sound below.
+            if ((!silenced || silence.live) && !ticket.cancelled && count > 0) {
                 val segments = runCatching { Whisper.vadSegments(context.assets, pcm, count) }.getOrNull()
                 if (segments == null) {
                     if (vadProblemLogged.compareAndSet(false, true)) HexProblems.record(context, ProblemArea.Dictation,
@@ -913,22 +1104,30 @@ internal class MicCapture(
                     // The VAD's last speech end bounds the piece tail even when the gate changes nothing: breath or
                     // room noise in a thinking pause is not speech and must not buy another decode.
                     ticket.finalSpeechEnd = if (segments.size >= 2) segments[segments.size - 1] else 0
-                    val gate = applyNoiseGate(pcm, count, segments, rate)
-                    if (!gate.speech) noiseOnly = true
-                    else if (gate.changed) {
-                        heardPcm = gate.pcm
-                        measureSpeech(heardPcm, count, rate, heardThresholdDb).let {
-                            heardEdges = it.edges
-                            heardVoiced = it.voiced
+                    // The gate copies the recording to mute noise. Without memory for that copy, keep the ungated audio.
+                    // With the switch off it gives its verdict only, never the copy.
+                    val gate = try { applyNoiseGate(pcm, count, segments, rate, mute = noiseReduction) } catch (_: OutOfMemoryError) { null }
+                    if (gate != null && !gate.speech) noiseOnly = true
+                    else {
+                        if (gate != null) {
+                            // The gate's own pass is skipped when it changed nothing: the first measurement still holds.
+                            val measured = try { measuredAtStop?.let { speechAfterGate(it, gate, count, rate) } }
+                                catch (_: OutOfMemoryError) { null }
+                            // Without a measurement of the gated audio, its edges would be wrong: keep the recording as it is.
+                            if (gate.changed && measured != null) {
+                                heardPcm = gate.pcm
+                                heardEdges = measured.edges
+                                heardVoiced = measured.voiced
+                                // Noise muted inside an already transcribed piece means that piece heard another input, so the
+                                // whole recording is safer. Noise confined to the unsealed tail cannot invalidate the pieces:
+                                // decode or skip only that tail on the gated timeline instead of starting the whole recording again.
+                                val pieces = ticket.live
+                                val firstMuted = gate.firstMuted ?: count
+                                if (pieces != null && firstMuted >= pieces.sealedEnd) ticket.finalPcm = gate.pcm
+                                else ticket.live = null
+                                if (Log.isLoggable(LOG_TAG, Log.DEBUG)) Log.d(LOG_TAG, "noise gate muted ${gate.mutedMs} ms in ${gate.segments} segments")
+                            }
                         }
-                        // Noise muted inside an already transcribed piece means that piece heard another input, so the
-                        // whole recording is safer. Noise confined to the unsealed tail cannot invalidate the pieces:
-                        // decode or skip only that tail on the gated timeline instead of starting the whole recording again.
-                        val pieces = ticket.live
-                        val firstMuted = gate.firstMuted ?: count
-                        if (pieces != null && firstMuted >= pieces.sealedEnd) ticket.finalPcm = gate.pcm
-                        else ticket.live = null
-                        if (Log.isLoggable(LOG_TAG, Log.DEBUG)) Log.d(LOG_TAG, "noise gate muted ${gate.mutedMs} ms in ${gate.segments} segments")
                     }
                 }
             }
@@ -940,9 +1139,17 @@ internal class MicCapture(
                     HexProblems.record(context, ProblemArea.Dictation, ProblemLevel.Info, "dictation_aborted_before_decode")
                     freeSpeculationAudio(ticket)
                 }
-                // A muted capture stops at once with its own note, rather than listening on and reading as a quiet room.
-                silenced -> outcome = {
-                    HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "mic_muted_or_zero_samples")
+                // Nothing could be reserved at all: fail cleanly instead of leaving the dictation stuck.
+                buffer.limit == 0 -> outcome = {
+                    HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "mic_buffer_out_of_memory")
+                    freeSpeculationAudio(ticket)
+                    complete(ticket, "Microphone unavailable. Try again.", failed = true)
+                }
+                // A capture muted before any other sample stops at once with its own note, rather than listening on
+                // and reading as a quiet room. When Android silences it after live audio, transcribe what was said
+                // before it, like ✓.
+                silenced && !silence.live -> outcome = {
+                    HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Warn, "mic_muted_or_zero_samples")
                     freeSpeculationAudio(ticket)
                     complete(ticket, MIC_MUTED_NOTE, failed = true)
                 }
@@ -961,18 +1168,41 @@ internal class MicCapture(
                 else -> {
                     // Whisper hears the speech and its margins, at least 1.1 s (zeros after it, as before).
                     ticket.kept = span.last + 1 - span.first
-                    val trimmed = trimmedSpeech(heardPcm, heardEdges.first, heardEdges.last, count, rate)
+                    // A trim that cannot be allocated may still decode the recording array it read from.
+                    val trimmed = try {
+                        trimmedSpeechInput(heardPcm, heardEdges.first, heardEdges.last, count, rate)
+                    } catch (_: OutOfMemoryError) {
+                        TrimmedSpeech(heardPcm, minOf(count, heardPcm.size))
+                    }
                     if (!ticket.speculationTried && ticket.speculationNotTried == null) ticket.speculationNotTried = "no quiet end before ✓"
-                    transcribe(ticket, trimmed, trimmed.size, if (count >= captureLimit) RECORDING_LIMIT_NOTE else null)
+                    transcribe(ticket, trimmed.pcm, trimmed.count, when {
+                        hitLimit -> RECORDING_LIMIT_NOTE
+                        // The microphone failed mid-dictation or its device left: the text said
+                        // so far goes in with a note saying the microphone stopped.
+                        micFailed || ticket.deviceGone -> "Microphone unavailable. Try again."
+                        else -> null
+                    })
                 }
             }
         } finally {
             // The microphone closes right after the decode was queued, always on this thread. A stop/release failure
             // is a microphone problem to report, never a reason to drop text already queued or to complete it twice.
             try {
+                modeListener?.let { audioManager?.removeOnModeChangedListener(it) }
+            } catch (e: Exception) {
+                HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Warn, "mic_mode_listener_remove_failed", e)
+            }
+            try {
+                deviceListener?.let { audioManager?.unregisterAudioDeviceCallback(it) }
+            } catch (e: Exception) {
+                HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Warn, "mic_device_listener_remove_failed", e)
+            }
+            try {
                 if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) record.stop()
             } catch (e: Exception) {
                 HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "mic_stop_failed", e)
+            } finally {
+                if (micCounted) activeMicrophones.decrementAndGet()
             }
             try {
                 denoiser?.close()

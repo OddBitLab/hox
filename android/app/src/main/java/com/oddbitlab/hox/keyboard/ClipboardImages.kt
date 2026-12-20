@@ -139,13 +139,15 @@ internal object ClipboardImages {
         io.execute { folder.deleteRecursively() }
     }
 
-    /** Files no item references (a screenshot insertion with history off, a crash leftover) live no longer than
-     * an unpinned clipboard image. */
+    /** Files no item references (a screenshot insertion with history off, a crash leftover) are not history: they live
+     * exactly [ClipboardRules.ORPHAN_IMAGE_LIFETIME_MS], whatever the chosen keep time. */
     fun purgeOrphans(context: Context, referenced: Set<String>, olderThan: Long) {
         val folder = dir(context)
         io.execute {
             folder.listFiles().orEmpty().forEach {
-                if (it.isFile && validName(it.name) && it.name !in referenced && it.lastModified() < olderThan) it.delete()
+                val staleImage = validName(it.name) && it.name !in referenced && it.lastModified() < olderThan
+                val stalePart = it.name.startsWith("copy") && it.name.endsWith(".part") && it.lastModified() < olderThan
+                if (it.isFile && (staleImage || stalePart)) it.delete()
             }
         }
     }

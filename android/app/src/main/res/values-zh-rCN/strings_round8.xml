@@ -7,17 +7,12 @@
     <string name="changelog_fixed">修复</string>
     <string name="changelog_changed">更改</string>
     <string name="changelog_worse">变差或移除</string>
-    <string name="settings_about">关于</string>
     <string name="about_version">Hox %1$s</string>
     <string name="about_changelog_title">版本记录</string>
     <string name="about_notice_title">无保证</string>
     <string name="about_privacy_title">隐私</string>
     <string name="about_credits_title">致谢</string>
-    <string name="settings_models">模型</string>
     <string name="models_total">语音模型占用 %1$d MB</string>
-    <string name="models_empty">还没有下载的语音模型</string>
-    <string name="models_active">正在使用</string>
-    <string name="models_inactive">未使用</string>
     <string name="models_size">%1$d MB</string>
     <string name="models_cleanup_title">释放空间？</string>
     <string name="models_cleanup_detail">你的新语音模型已经成功使用一次。Hox 可以删除它取代的未使用模型文件，释放 %1$d MB。</string>

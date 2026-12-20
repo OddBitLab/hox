@@ -49,6 +49,9 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
     var decoder = decoder
         private set
     private var model = decoder.model
+    // The model's letters folded to their base spellings, and the best spelling it has for a folded word.
+    private var foldedChars: Array<String>? = null
+    private val foldedWords = HashMap<String, Int>()
     /** Settings › Keyboard › Second typing language: whether the other language's word list spells a word (lowercase,
      * straight apostrophe). Space never turns such a word into another word, though it may still add the accent or
      * apostrophe this language writes it with ("ca" -> "ça"). Null with no second language. */
@@ -58,6 +61,7 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
     fun use(other: SpatialDecoder) {
         if (other === decoder || token.isNotEmpty()) return
         decoder = other; model = other.model; decision = null; physicalFix = null
+        foldedChars = null; foldedWords.clear()
         previous = model.context(previousText.orEmpty())
     }
     var token = ""
@@ -85,7 +89,8 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
     /** The word a space finished, as it reads and as typed, with its taps and its space tap, while the
      * next word may still revise or join it; [anchor] is the text before the cursor right after its space. */
     private class Finished(val text: String, val typed: String, val taps: List<SpatialDecoder.Tap>?,
-                           val space: SpatialDecoder.Tap?, val reach: Double, val anchor: String)
+                           val space: SpatialDecoder.Tap?, val reach: Double, val anchor: String,
+                           val kept: Boolean)
     private var pending: Finished? = null
     private var finished: Finished? = null
     var suggestSwearWords = false
@@ -191,35 +196,168 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
 
     // An Italian or French elision typed without its apostrophe, joined back up ("laltro" ->
     // "l'altro", "dellanno" -> "dell'anno", "lheure" -> "l'heure"), or null. The longest elision the
-    // language has whose remainder is a reasonably common word of its own of two letters or more
-    // ("dellanno" gives "dell'anno", never "d'ellanno"); a spelling only the books have as typed is
-    // read as an elision only when the word after it is much likelier than it. A word of the model's
-    // own word list, and your own words, are no elision ("lago", "della"). The straight apostrophe is
-    // the strip's spelling, as suggestOnly's contractions are: shown() and smartWord (KeyboardEngine)
-    // make it ’ when Labs › Keyboard › Smart quotes is on. A suggestion only, like those: space never
-    // applies it.
-    private fun elided(word: String): String? {
+    // language has whose remainder is a reasonably common word of its own ("dellanno" gives
+    // "dell'anno", never "d'ellanno"). Accents and ligatures come from the model's spelling of the
+    // remainder ("lechine" -> "l'échine", "loeil" -> "l'œil"); the joined spelling itself when the books
+    // list it ("neleve" -> "n'élève", "metre" -> "m'être"). A word of the model's own list stays when it
+    // is no rarer than the remainder ("lune", "dune"); a run-together spelling joins when it is ("lhomme",
+    // "lhistoire"). An accentless spelling of a common word keeps its spelling, and a name stays
+    // ("lamoureux"), unless the decoder only adds a capital ("lorient" -> "l'orient"). Your own words
+    // stay. The straight apostrophe is the strip's spelling, as suggestOnly's contractions are: shown()
+    // and smartWord (KeyboardEngine) make it ’ when Labs › Keyboard › Smart quotes is on.
+    private fun elided(word: String, fix: String? = null): String? {
         val elisions = ELISIONS[model.language] ?: return null
-        if (model.index(word) >= 0 || (decoder.personal?.index(word) ?: -1) >= 0) return null
-        // What the books charge for the spelling as typed, in nats, or null when they have no such word.
-        val typed = model.validCost(word)
-        for (cut in word.length - 2 downTo 1) {
+        // A spelling the keep list has (a brand, a name, slang) is typed exactly as intended: never joined.
+        if (model.kept(word)) return null
+        val personal = decoder.personal
+        if ((personal?.index(word) ?: -1) >= 0 || personal?.owns(word) == true) return null
+        val typedIndex = model.index(word)
+        val foldIndex = folded(word)
+        val typedValid = if (typedIndex < 0 && foldIndex < 0) model.validCost(word) else null
+        val literalCost = if (typedIndex >= 0) model.unigramCost(typedIndex) else Double.POSITIVE_INFINITY
+        val foldCost = if (foldIndex >= 0) model.unigramCost(foldIndex) else Double.POSITIVE_INFINITY
+        // A name's own capital, except a lowercase word the decoder itself capitalises ("lorient").
+        val named = model.capitals?.percent(word)?.let { it >= 95 } == true
+        val caseOnly = fix != null && fix != word && fix.equals(word, ignoreCase = true) &&
+            minOf(literalCost, foldCost) <= CASE_ONLY_JOIN
+        for (cut in word.length - 1 downTo 1) {
             val prefix = word.substring(0, cut)
             if (prefix !in elisions) continue
             val rest = word.substring(cut)
-            if (!elidesInto(model.language, rest)) continue
+            if (!elidesInto(model.language, prefix, rest)) continue
+            // "une" is an article: "t'une" and "m'une" are no French ("tune" stays the noun).
+            if (model.language == "fr" && prefix in "tmn" && rest == "une") continue
             if (truncated("$prefix'$rest")) continue
-            val index = model.index(rest)
-            if (index < 0 || model.frequencyCost(index) > ELISION_REST_COST) continue
-            // "laltro" and "lanno" are the books' run-together spellings too, so a known spelling alone
-            // can't rule the elision out: the word after it must be much likelier than it is
-            // ("allodio" -> "all'odio" and "noh" -> "n'oh" are not that much likelier).
-            if (typed != null && typed - model.unigramCost(index) < ELISION_MARGIN) continue
+            val full = folded("$prefix'$rest")
+            val fullCost = if (full >= 0) model.frequencyCost(full) else -1
+            val restIndex = folded(rest)
+            val restFrequency = if (restIndex >= 0) model.frequencyCost(restIndex) else Int.MAX_VALUE
+            val restCost: Double
+            val joined: String
+            if (restIndex < 0) {
+                val valid = model.validCost(rest) ?: continue
+                if (valid > VALID_REST_COST) continue
+                restCost = valid
+                joined = if (full >= 0) model.text(full) else "$prefix'$rest"
+            } else {
+                val common = restFrequency <= ELISION_REST_COST ||
+                    (model.language == "fr" && restFrequency < FRENCH_ELISION_REST_COST && rest.length >= 3) ||
+                    (full >= 0 && fullCost <= ELISION_REST_COST) ||
+                    (full >= 0 && model.language == "fr" && fullCost <= FRENCH_ELISION_REST_COST)
+                if (!common) continue
+                if (rest.length < 2 && (full < 0 || fullCost > ELISION_REST_COST)) continue
+                restCost = model.unigramCost(restIndex)
+                joined = if (full >= 0) model.text(full)
+                    else "$prefix'" + finite(prefix, rest, model.text(restIndex))
+            }
             // A listed slur or swear stays out of an elision too (your own words are yours to offer).
-            if (model.neverSuggest.blocks(rest, suggestSwearWords, -1) && decoder.personal?.owns(rest) != true) continue
-            return prefix + "'" + rest
+            if (model.neverSuggest.blocks(rest, suggestSwearWords, -1) && personal?.owns(rest) != true) continue
+            // An unknown spelling one slip from a much commoner word is that word ("noit" -> "noir", never
+            // "n'oit"); the books' own joined spellings stay elisions. A rare fold-mate does not make the
+            // spelling that word without its accent ("jaen" is a slip of "jean", not "jaén" unaccented).
+            if (model.language == "fr" && typedIndex < 0 &&
+                (foldIndex < 0 || model.frequencyCost(foldIndex) >= RARE_FOLD_MATE_COST) &&
+                full < 0 && fix != null && '\'' !in fix && ' ' !in fix) {
+                val fixIndex = model.index(fix.lowercase(Locale.ROOT))
+                if (fixIndex >= 0 && model.unigramCost(fixIndex) + SLIP_OVER_ELISION < restCost) continue
+            }
+            if (typedIndex >= 0) {
+                if (named) {
+                    // A lowercase name the books also spell run together is the elision when its
+                    // remainder is a common word and its own spelling is rare ("lorient", not "louvre").
+                    if (literalCost < NAME_JOIN || literalCost >= NAME_JOIN_LIMIT ||
+                        rest.length < NAME_REST_LENGTH || restFrequency > NAME_REST_COST) continue
+                } else if (!caseOnly) {
+                    // A common word typed without its accent ("tete" for "tête") is no elision, unless
+                    // the joined spelling itself is a word of the model ("metre" -> "m'être").
+                    if (full < 0 && foldCost + FOLDED_WORD_MARGIN < literalCost) continue
+                    val high = model.language == "fr" && literalCost >= FRENCH_ELISION_JOIN_HIGH
+                    val margin = if (high) FRENCH_ELISION_HIGH_MARGIN else ELISION_RUN_TOGETHER
+                    if (literalCost < elisionJoinCost() || literalCost - restCost < margin) continue
+                    // A pronoun elides before a verb, never a noun or a name: a spelling the model knows as
+                    // typed ("sami", "tamis") joins only when the books list the joined one too.
+                    if (model.language == "fr" && full < 0 && prefix in PRONOUN_ELISIONS) continue
+                }
+            } else if (foldIndex >= 0) {
+                // A spelling only the accentless form has ("dores" for "dorés") joins when the remainder
+                // is no rarer; an Italian accented form the decoder already knows stays.
+                if (!caseOnly) {
+                    val own = foldCost
+                    val margin = if (model.language == "fr") FRENCH_FOLDED_MARGIN else ELISION_RUN_TOGETHER
+                    val join = if (model.language == "fr") FRENCH_FOLDED_JOIN else elisionJoinCost()
+                    if (own < join || own - restCost < margin) continue
+                }
+            } else if (typedValid != null) {
+                val margin = when {
+                    rest.length >= 4 && prefix == "d" -> FRENCH_D_LONG_MARGIN
+                    rest.length >= 4 -> LONG_ELISION_MARGIN
+                    else -> ELISION_MARGIN
+                }
+                if (typedValid - restCost < margin) continue
+            }
+            return joined
         }
         return null
+    }
+    // Right after j', m', n', s' or t' stands a verb, never its participle: "jeleve" is "j'élève" and
+    // "mapprecie" "m'apprécie", though the books write "élevé" and "apprécié" more often.
+    private fun finite(prefix: String, typed: String, spelled: String): String {
+        if (model.language != "fr" || prefix !in PRONOUN_ELISIONS) return spelled
+        val ending = listOf("é" to "e", "és" to "es").firstOrNull { typed.endsWith(it.second) && spelled.endsWith(it.first) } ?: return spelled
+        val stem = spelled.dropLast(ending.first.length)
+        val grave = stem.indexOfLast { it == 'é' || it == 'e' }.takeIf { it >= 0 }?.let { stem.replaceRange(it, it + 1, "è") }
+        return listOfNotNull(stem, grave).map { it + ending.second }.firstOrNull { model.index(it) >= 0 || model.validCost(it) != null } ?: spelled
+    }
+    // A run-together spelling's own cost has to reach this for it to be an elision, in nats; an Italian
+    // ordinary word ("duna", 13.875) is common enough to stay, a French one ("dun", 13.375) is not.
+    private fun elisionJoinCost() = if (model.language == "it") ITALIAN_ELISION_JOIN else FRENCH_ELISION_JOIN
+    // The model word whose letters fold to [word]'s, or -1. Walks the lexicon's trie itself, branching
+    // over its accented spellings, so no second copy of the word list is held in memory.
+    private fun folded(word: String): Int {
+        val target = lookup(word.lowercase(Locale.ROOT))
+        foldedWords[target]?.let { return it }
+        val chars = baseChars()
+        var best = -1
+        var bestCost = Int.MAX_VALUE
+        fun take(lo: Int, hi: Int, depth: Int) {
+            for (i in lo until hi) if (model.length(i) == depth) {
+                val cost = model.frequencyCost(i)
+                if (cost < bestCost) { bestCost = cost; best = i }
+            }
+        }
+        fun walk(lo: Int, hi: Int, depth: Int, at: Int) {
+            if (at == target.length) { take(lo, hi, depth); return }
+            for (code in 1..model.alphabet) {
+                val piece = chars[code]
+                if (piece.isEmpty() || !target.startsWith(piece, at)) continue
+                val child = model.child(lo, hi, depth, code)
+                if (child == 0L) continue
+                val nextLo = (child ushr 32).toInt()
+                val nextHi = child.toInt()
+                val nextAt = at + piece.length
+                if (nextAt == target.length) take(nextLo, nextHi, depth + 1)
+                else walk(nextLo, nextHi, depth + 1, nextAt)
+            }
+        }
+        walk(0, model.size, 0, 0)
+        if (foldedWords.size >= 64) foldedWords.clear()
+        foldedWords[target] = best
+        return best
+    }
+    private fun baseChars(): Array<String> {
+        foldedChars?.takeIf { it.size == model.alphabet + 1 }?.let { return it }
+        val chars = Array(model.alphabet + 1) { code ->
+            when (val c = model.character(code)) {
+                '\'' -> "'"
+                'œ' -> "oe"
+                'æ' -> "ae"
+                'ß' -> "ss"
+                else -> java.text.Normalizer.normalize(c.toString(), java.text.Normalizer.Form.NFD)
+                    .filter { it.isLetter() }.toString()
+            }
+        }
+        foldedChars = chars
+        return chars
     }
     // Whether [word] is an Italian truncation written as an elision ("un'anno", "un'altro", "buon'anno"):
     // "un", "nessun" and "buon" take no apostrophe before a masculine word ("un anno"). An elided spelling
@@ -239,11 +377,16 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         return pair >= 0 && model.unigramCost(prefix) + pair + TRUNCATION_MARGIN < model.unigramCost(elided)
     }
     // Whether an elision runs into [rest]: a vowel, accents and ligatures included ("un'altra",
-    // "l'uomo", "l'heure"), and an h. Italian elides the h of the avere forms alone (l'ho, l'hai,
-    // l'ha, l'hanno), never another ("l'hotel" is no elision); French elides h generally ("l'homme").
-    private fun elidesInto(language: String, rest: String): Boolean {
+    // "l'uomo", "l'heure"), French y ("n'y"), and an h. Italian elides the h of the avere forms
+    // alone (l'ho, l'hai, l'ha, l'hanno), never another ("l'hotel" is no elision); French elides h
+    // generally ("l'homme"). "c" goes before an e ("c'est", "c'était", "c'è") and Italian's avere h
+    // ("c'ho"), never "c'usage".
+    private fun elidesInto(language: String, prefix: String, rest: String): Boolean {
         val c = rest[0].lowercaseChar()
+        if (prefix == "c" && c !in "eéèêë" &&
+            (language != "it" || c != 'h' || rest !in ITALIAN_AVERE)) return false
         if (c in "aeiouàèéìíîòóùúâêëïôûüÿœæ") return true
+        if (c == 'y') return language != "it"
         return c == 'h' && (language != "it" || rest in ITALIAN_AVERE)
     }
 
@@ -251,8 +394,8 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
      * ([Suggestion.Kind.Typed]), then what space will put in ([Suggestion.Kind.Fix]) or the likeliest
      * candidate, then the runner-up. An unfinished word that space leaves alone (no word yet, "th")
      * gets three candidates instead. Candidates: a suggest-only English contraction ("ill" ->
-     * "I'll") or an Italian or French elision typed without its apostrophe ("laltro" -> "l'altro"),
-     * the likeliest completions of a 1–3 letter word after the word before, then, for a
+     * "I'll"), the fix of an Italian or French elision typed without its apostrophe ("laltro" ->
+     * "l'altro"), the likeliest completions of a 1–3 letter word after the word before, then, for a
      * word of three letters or more, the decoder's other readings of the taps before completions by
      * frequency (after two letters the word is usually unfinished: completions first). Never what was
      * typed again. [autocorrect] off: no fix and no readings, completions only, unless [nearWords]: then what
@@ -283,12 +426,11 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         }
         if (nearWords && fix == null && !standIn && model.language == "en") suggestOnly[lower]?.let { add(matchCase(token, it)) }
         // An elision typed without its apostrophe ("laltro", "dellanno"): Italian and French write the
-        // article against the word, so the strip offers the two joined up, as English's contractions are.
-        // A whole-word decoder fix already reads the token ("diro" -> "dirò"), so the elision would only
-        // be a second guess at it. A fix that splits the token must be the elision's own two words
-        // ("l ho" for "l'ho", "lho"); another reading of the letters ("non c'è" for "nonce", "la e" for
-        // "lae") is no elision at all.
-        val elision = if (nearWords && !standIn && '\'' !in lower) elided(lower) else null
+        // article against the word. replacement() already puts it in, so with autocorrect on this adds
+        // nothing; with autocorrect off it is the plain word the strip offers. A fix that splits the
+        // token must be the elision's own two words ("l ho" for "l'ho"); another reading of the letters
+        // ("non c'è" for "nonce", "la e" for "lae") is no elision.
+        val elision = if (nearWords && !standIn && '\'' !in lower && canJoin()) elided(lower, fix) else null
         if (elision != null && (fix == null || fix.equals(elision.replace('\'', ' '), ignoreCase = true)))
             add(matchCase(token, elision))
         // Your own word, completed once two letters match, before the dictionary's: a word you added is
@@ -468,10 +610,47 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         else s
     /** What space puts in place of the word alone, or null. */
     fun replacement(): String? {
-        val fix = withCapitals() ?: return null
-        if (othersWord(fix)) return null
-        if (addsCapitals || token.any { it.isUpperCase() } || decoder.personal?.owns(fix) == true) return fix
-        return fix.lowercase(Locale.ROOT).takeIf { it != token }
+        val fix = withCapitals()
+        val lower = lookup(token.lowercase(Locale.ROOT))
+        val elision = if (canJoin()) elided(lower, fix) else null
+        val chosen = when {
+            elision != null -> cased(elision)
+            fix == null -> return null
+            othersWord(fix) -> sameLettersReading() ?: return null
+            else -> fix
+        }
+        if (addsCapitals || token.any { it.isUpperCase() } || decoder.personal?.owns(chosen) == true)
+            return chosen.takeIf { it != token }
+        return chosen.lowercase(Locale.ROOT).takeIf { it != token }
+    }
+    // Whether the word may become an elision at all: no capital of its own inside, no apostrophe yet, and
+    // not your word, a shortcut, a blocked word, or one the second typing language owns.
+    private fun canJoin(): Boolean {
+        if (standIn || token.isEmpty() || literalOnly || ELISIONS[model.language] == null) return false
+        if (blocked(token)) return false
+        if (token.length < 2 || token.drop(1).any { it.isUpperCase() }) return false
+        if (token.any { it.isDigit() }) return false
+        val lower = lookup(token.lowercase(Locale.ROOT))
+        if ('\'' in lower) return false
+        if (lower in shorthand) return false
+        val personal = decoder.personal
+        if (personal?.shortcut(lookup(token)) != null) return false
+        if (personal?.index(lower)?.let { it >= 0 } == true || personal?.owns(lower) == true) return false
+        val other = otherKnows ?: return true
+        val own = knows(token) && (model.language == "en" || lower !in shorthand)
+        return own || !other(lower)
+    }
+    // When the second typing language owns the word and the decoder's top fix changes letters,
+    // still allow the likeliest reading that only adds an accent or apostrophe ("wont" -> "won't").
+    private fun sameLettersReading(): String? {
+        if (!spatial || literalOnly || physical) return null
+        val typed = lookup(token.lowercase(Locale.ROOT))
+        val target = letters(token)
+        for (r in decision().readings) {
+            if (letters(r.text) != target || blocked(r.text)) continue
+            if (decoder.replaces(r.text, typed, taps, previous, suggestSwearWords) == true) return cased(r.text)
+        }
+        return null
     }
     // A word the second typing language spells, and this one doesn't, is never made another word: only an accent or
     // an apostrophe may go in. Your shortcuts still expand.
@@ -560,6 +739,9 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         if (lower.length < 2) return null
         model.spellings?.of(lower)?.let { return it.takeIf { s -> s != word } }
         if (word != word.lowercase(Locale.ROOT)) return null
+        // An ordinary word that shares its spelling with a name ("peter", "nice") never takes a
+        // capital from the name-share list alone; own spellings above still apply.
+        if (model.neverCapital(lower)) return null
         val share = model.capitals?.percent(lower) ?: return null
         if (share < 95 && !(allowDeterminer && model.language == "de" && share >= 50 && before in germanDeterminers)) return null
         val first = word.first().uppercase(Locale.ROOT)
@@ -586,7 +768,10 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         var result: Correction? = null
         // Joins read the taps on the drawn keys alone: Adaptive touch never joins two words its own way.
         if (word?.taps != null && word.space != null && spatial && !literalOnly && drawn.size == token.length &&
-            listOf(word.typed, token).none { it.lowercase(Locale.ROOT) in shorthand || decoder.personal?.owns(it) == true }) {
+            !word.kept && listOf(word.typed, token).none {
+                it.lowercase(Locale.ROOT) in shorthand || decoder.personal?.owns(it) == true ||
+                    model.kept(it.lowercase(Locale.ROOT))
+            }) {
             val prev = previousWord(before.dropLast(word.text.length + 1)).takeIf { it.isNotEmpty() }
             decoder.merge(word.typed.lowercase(Locale.ROOT), word.taps, word.space, word.reach, token.lowercase(Locale.ROOT), drawn,
                 model.context(prev.orEmpty()), knows(word.typed), knows(token), suggestSwearWords)?.let { merged ->
@@ -600,7 +785,7 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
             // A word typed or corrected with an apostrophe is left as it is, whether that apostrophe
             // is straight or the smart ’ (Labs › Keyboard › Smart quotes), and so is a Portuguese word
             // typed with an accent held for it.
-            val revised = if (word != null && '\'' !in lookup(word.typed) &&
+            val revised = if (word != null && !word.kept && '\'' !in lookup(word.typed) &&
                 !ContextWords.keepsTypedAccent(model.language, word.typed))
                 revision(word.text, now)?.takeUnless { blocked(word.text + " " + token, commit("$it $now")) }
             else null
@@ -617,6 +802,8 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
     // (`ContextWords`); a word typed with its own apostrophe never gets here.
     private fun revision(text: String, next: String): String? {
         if (!ContextWords.decides(model.language) || text.isEmpty() || (model.language == "en" && text.length < 2)) return null
+        if (decoder.personal?.owns(lookup(text)) == true) return null
+        if (model.kept(lookup(text).lowercase(Locale.ROOT))) return null
         // ContextWords knows the straight spellings, so a word inserted with a smart apostrophe
         // ("it’s") is looked up by the straight one ("it's").
         val key = lookup(text)
@@ -645,7 +832,8 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         val wordTaps = if (sameLetters && spatial && !literalOnly && drawn.size == token.length) ArrayList(drawn) else null
         val spaceTap = if (wordTaps != null && space != null && grid != null) decoder.score(grid, space.x, space.y) else null
         val reach = if (spaceTap != null) decoder.rowCost(grid!!, space!!.x, space.y) else Double.POSITIVE_INFINITY
-        pending = Finished(text, if (sameLetters) token else text, wordTaps, spaceTap, reach, after)
+        val kept = result == null && (literalOnly || decoder.personal?.owns(text) == true)
+        pending = Finished(text, if (sameLetters) token else text, wordTaps, spaceTap, reach, after, kept)
     }
     fun suggestions(): List<String> {
         if (standIn || token.length !in 1..MAX_LENGTH) return emptyList()
@@ -735,16 +923,57 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         // cost in eighths of a nat at most this. "uva" (93) and "insalata" (98) fit; the junk report's
         // "om" (99), "ae" (100), "ol" (104) and the rest (114 to 120) do not.
         private const val ELISION_REST_COST = 98
-        // A run-together spelling the books list ("laltro", "lanno") is read as an elision only when the
-        // word after it is much likelier: at least this many nats, about 1,450 times, since a books cost
-        // already includes a 0.92-nat backoff. It sits between the lowest wanted case ("lanno", 8.55
-        // nats) and the highest unwanted one ("noh", 8.05).
+        // A French remainder may be rarer still ("jaidais" -> "j'aidais" 124, "dilion" -> "d'ilion"), as
+        // long as it is a word of three letters or more; a joined spelling the books list
+        // ("sevanouir" -> "s'évanouir") carries its own.
+        private const val FRENCH_ELISION_REST_COST = 128
+        // A spelling outside the model, such as the verb "assoir", may be a remainder up to this cost.
+        private const val VALID_REST_COST = 17.5
+        // A valid spelling outside the model joins only when it is much likelier than the remainder.
+        private const val LONG_ELISION_MARGIN = 6.5
+        // A books spelling run together after "d" ("davoine") may sit closer to its remainder.
+        private const val FRENCH_D_LONG_MARGIN = 4.5
+        // A run-together spelling joins when its own cost reaches this ("dun" 13.375, "lhistoire" 15.375).
+        private const val FRENCH_ELISION_JOIN = 13.375
+        // A run-together French spelling this rare needs less of a lead over its remainder ("taie").
+        private const val FRENCH_ELISION_JOIN_HIGH = 14.0
+        private const val FRENCH_ELISION_HIGH_MARGIN = 3.0
+        // The French pronouns and the negation that elide, all before a verb.
+        private val PRONOUN_ELISIONS = setOf("c", "j", "m", "n", "s", "t")
+        private const val ITALIAN_ELISION_JOIN = 14.5
+        private const val ELISION_RUN_TOGETHER = 4.0
+        // How much commoner than the elision's remainder a one-slip fix must be to win over the
+        // elision ("selement" -> "seulement", never "s'élément").
+        private const val SLIP_OVER_ELISION = 1.0
+        // A fold-mate at this frequency cost or rarer is book noise, not a word the spelling is an
+        // accentless form of ("jaen" folds to "jaén", 121): the one-slip guard above still applies.
+        private const val RARE_FOLD_MATE_COST = 105
+        // An accentless spelling outside the model ("dores") joins when its own spelling is this rare,
+        // and the remainder is no rarer.
+        private const val FRENCH_FOLDED_JOIN = 12.25
+        private const val FRENCH_FOLDED_MARGIN = 0.0
+        // How much cheaper a common accented spelling must be than the spelling typed to keep it when
+        // the books have no joined spelling ("tete" for "tête").
+        private const val FOLDED_WORD_MARGIN = 2.0
+        // A lowercase spelling the decoder only adds a capital to is the elision's ("lorient", 12.875).
+        private const val CASE_ONLY_JOIN = 13.0
+        // A name the books also list as one word ("lorient") joins only when its remainder is a common
+        // word of five letters or more and its own spelling sits at this rare cost.
+        private const val NAME_JOIN = 12.85
+        private const val NAME_JOIN_LIMIT = 13.0
+        private const val NAME_REST_LENGTH = 5
+        private const val NAME_REST_COST = 79
+        // A spelling the books list as typed, outside the model ("dargent"), is read as an elision only
+        // when the word after it is much likelier: at least this many nats, about 1,450 times, since a
+        // books cost already includes a 0.92-nat backoff. It sits between the lowest wanted case
+        // ("lanno", 8.55 nats) and the highest unwanted one ("noh", 8.05).
         private const val ELISION_MARGIN = 8.2
         // The only Italian words whose h an elision takes.
         private val ITALIAN_AVERE = setOf("ho", "hai", "ha", "hanno")
         // The articles and pronouns French and Italian elide before a vowel; a word starts after them.
         private val ELISIONS = mapOf(
-            "fr" to setOf("c", "d", "j", "l", "m", "n", "s", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "presqu"),
+            "fr" to setOf("c", "d", "j", "l", "m", "n", "s", "t", "qu", "quelqu", "jusqu", "lorsqu", "puisqu",
+                "quoiqu", "presqu"),
             "it" to setOf("c", "d", "l", "m", "n", "s", "t", "v", "un", "all", "dall", "dell", "nell", "sull", "coll",
                 "quest", "quell", "bell", "sant", "tutt", "nessun", "buon"))
         // Elisions that are also a masculine truncation, which takes no apostrophe ("un amico").

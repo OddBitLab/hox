@@ -6,7 +6,6 @@
     <string name="setup_welcome_notice">Hox 免费且开源，按现状提供，没有任何保证。你自行承担使用风险。对于你的手机、数据或文本受到的损害或丢失，The OddBit Lab 不承担责任。发送重要文字前一定要检查。</string>
     <string name="setup_accept_notice">我明白了，继续</string>
     <string name="setup_continue">继续</string>
-    <string name="setup_finish">完成设置</string>
     <string name="setup_finish_short">完成</string>
     <string name="setup_not_now">暂不</string>
     <string name="setup_skip_action">跳过</string>
@@ -27,6 +26,7 @@
     <string name="setup_keyboard_enable_action">打开键盘设置</string>
     <string name="setup_keyboard_choose_action">选择键盘</string>
     <string name="setup_keyboard_ready">Hox 键盘已就绪</string>
+    <string name="setup_item_done">已完成：%1$s</string>
     <string name="setup_layout_title">键盘布局</string>
     <string name="setup_layout_detail">选择一种布局，或保持自动。</string>
     <string name="setup_layout_automatic_detail">跟随你的语言</string>
@@ -64,6 +64,7 @@
     <string name="setup_voice_title">试一试</string>
     <string name="setup_voice_detail">点按输入框，按住 Hox 键，说几句话，然后松开。</string>
     <string name="setup_try_hint_mic">点按这里，按住 Hox 键说话</string>
+    <string name="setup_try_needs_model">听写需要先有语音模型。</string>
     <string name="setup_try_success">成功了。你可以在任何应用中使用 Hox。</string>
     <string name="setup_try_choose_keyboard">选择 Hox 键盘</string>
 </resources>

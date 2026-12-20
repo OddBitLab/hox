@@ -53,6 +53,7 @@ class UpdateInstallStatusTest {
         prefs.edit().putBoolean("automatic", false).commit()
         offer(update)
         UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
         assertTrue(UpdateCenter.state.transfer is UpdateCenter.AppTransfer.Ready)
         shadowOf(context).clearNextStartedActivities()
         return update
@@ -149,6 +150,8 @@ class UpdateInstallStatusTest {
             .putExtra(Intent.EXTRA_INTENT, confirmation)
 
         UpdateInstallReceiver().onReceive(context, status)
+        // The receiver hands the status to the update worker (hashing stays off the main thread).
+        UpdateCenter.awaitOpenForTest()
 
         val started = shadowOf(context).nextStartedActivity
         assertNotNull(started)

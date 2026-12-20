@@ -1,12 +1,19 @@
 package com.oddbitlab.hox.speech
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Bundle
+import com.oddbitlab.hox.update.UpdateCenter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class ModelJobProblem {
-    ReadFailed, NotGguf, WrongArchitecture, Space, Connection, Server, PrivateFile, TooLarge, Checksum
+    ReadFailed, NotGguf, WrongArchitecture, Space, Connection, Server, PrivateFile, TooLarge, Checksum, OldProcessor
 }
 
 internal data class PinnedModel(val sha256: String, val sizeBytes: Long, val displayName: String) {
@@ -23,7 +30,9 @@ internal object ModelImportJob {
         data class WaitingForWifi(val id: Long, val source: Source, val name: String?, val totalBytes: Long?) : State
         data class Copying(val id: Long, val source: Source, val name: String?, val copiedBytes: Long, val totalBytes: Long?) : State
         data class Done(val id: Long, val source: Source, val model: ImportedModel, val alreadyHere: Boolean) : State
-        data class Failed(val id: Long, val source: Source, val problem: ModelJobProblem, val neededBytes: Long? = null) : State
+        data class Failed(val id: Long, val source: Source, val problem: ModelJobProblem, val neededBytes: Long? = null,
+                          /** The pinned download's display name, so a screen can tell Mox's job from a pasted link's. */
+                          val name: String? = null) : State
         data class Cancelled(val id: Long, val source: Source) : State
     }
 
@@ -31,17 +40,32 @@ internal object ModelImportJob {
     val state = progress.asStateFlow()
 
     private var nextId = 0L
-    private var currentId = -1L
+    /** Volatile so [isActive] can be read lock-free by the other channels' starters (no lock ordering). */
+    @Volatile private var currentId = -1L
     private var worker: Thread? = null
+    internal val isActive: Boolean
+        get() = currentId >= 0
     @Volatile private var cancelId = -1L
     private var waitingLink: ModelLink? = null
     private var waitingHttp: LinkHttp? = null
+    /** Hox screens in front and screens that stopped since, as ModelStore counts them: an unmetered network starts a
+     * waiting download only while a screen is in front (Android closes a backgrounded app's connections), and a screen
+     * coming to the front checks the network again. */
+    private var started = 0
+    private var stops = 0
+    private var network: ConnectivityManager.NetworkCallback? = null
+    private var networkManager: ConnectivityManager? = null
 
-    /** Starts a file copy after the person's explicit Add and use tap. Null means another transfer is still active. */
+    /** Starts a file copy after the person's explicit Add and use tap. Null means another transfer is still
+     * active, in this channel or any other. */
     @Synchronized fun startFile(context: Context, uri: Uri, details: ModelSourceDetails): Long? {
-        if (currentId >= 0) return null
-        val app = context.applicationContext
+        if (ModelStorage.transferActive()) return null
         val id = ++nextId
+        if (!parakeetSupported()) {
+            progress.value = State.Failed(id, Source.File, ModelJobProblem.OldProcessor)
+            return id
+        }
+        val app = context.applicationContext
         currentId = id
         cancelId = -1
         progress.value = State.Copying(id, Source.File, details.name, 0, details.size)
@@ -55,12 +79,17 @@ internal object ModelImportJob {
         return id
     }
 
-    /** Starts a link download. On a metered network it first waits in the job itself; Use mobile data resumes the same id. */
+    /** Starts a link download. On a metered network it first waits in the job itself; Use mobile data resumes the same id.
+     * The pinned download's display name travels with the state, so screens can tell Mox's job from a pasted link's. */
     @Synchronized fun startLink(context: Context, link: ModelLink, http: LinkHttp = HttpsLinkHttp,
                                 pinned: PinnedModel? = null): Long? {
-        if (currentId >= 0) return null
-        val app = context.applicationContext
+        if (ModelStorage.transferActive()) return null
         val id = ++nextId
+        if (!parakeetSupported()) {
+            progress.value = State.Failed(id, Source.Link, ModelJobProblem.OldProcessor, name = pinned?.displayName)
+            return id
+        }
+        val app = context.applicationContext
         currentId = id
         cancelId = -1
         val total = rememberedSize(app, link)
@@ -68,11 +97,12 @@ internal object ModelImportJob {
             waitingLink = link
             waitingHttp = http
             waitingPinned = pinned
-            progress.value = State.WaitingForWifi(id, Source.Link, null, total)
+            progress.value = State.WaitingForWifi(id, Source.Link, pinned?.displayName, total)
+            watchNetwork(app)
         } else {
             waitingPinned = null
-            progress.value = State.Copying(id, Source.Link, null, 0, total)
-            startLinkWorker(app, id, link, http, pinned)
+            progress.value = State.Copying(id, Source.Link, pinned?.displayName, 0, total)
+            startLinkWorker(app, id, link, http, pinned, pinned?.displayName, stops)
         }
         return id
     }
@@ -83,16 +113,91 @@ internal object ModelImportJob {
         val link = waitingLink ?: return
         val http = waitingHttp ?: HttpsLinkHttp
         val pinned = waitingPinned
+        val name = waiting.name
         waitingLink = null
         waitingHttp = null
         waitingPinned = null
-        progress.value = State.Copying(waiting.id, Source.Link, null, 0, waiting.totalBytes)
-        startLinkWorker(context.applicationContext, waiting.id, link, http, pinned)
+        unwatchNetwork()
+        progress.value = State.Copying(waiting.id, Source.Link, name, 0, waiting.totalBytes)
+        startLinkWorker(context.applicationContext, waiting.id, link, http, pinned, name, stops)
     }
 
     private var waitingPinned: PinnedModel? = null
 
-    private fun startLinkWorker(app: Context, id: Long, link: ModelLink, http: LinkHttp, pinned: PinnedModel?) {
+    /** A Hox screen came to the front: a wait on an unmetered network starts by itself now, as ModelStore's does. */
+    @Synchronized internal fun screenStarted(app: Context) {
+        started++
+        if (progress.value is State.WaitingForWifi && unmeteredNetwork(app) == true) startWaiting(app)
+    }
+
+    @Synchronized internal fun screenStopped() {
+        if (--started == 0) stops++
+    }
+
+    /** The network became unmetered: a wait starts by itself while a Hox screen is in front. */
+    @Synchronized internal fun networkBecameUnmetered(app: Context) {
+        if (progress.value is State.WaitingForWifi && started > 0) startWaiting(app)
+    }
+
+    private val foreground = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStarted(activity: Activity) {
+            if (activity is OfflineScreen) return
+            screenStarted(activity.applicationContext)
+        }
+        override fun onActivityStopped(activity: Activity) {
+            if (activity is OfflineScreen) return
+            screenStopped()
+        }
+        override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+
+    /** Counts the screens in front. HexApplication calls it at process start, before the first screen: registered from
+     * a tap in a screen, it would miss that screen and take a connection error there for a backgrounded app's. */
+    internal fun watchScreens(app: Application) = app.registerActivityLifecycleCallbacks(foreground)
+
+    /** While a link download waits for Wi-Fi, an unmetered network starts it if a Hox screen is in front. */
+    private fun watchNetwork(app: Context) {
+        if (network != null) return
+        val connectivity = app.getSystemService(ConnectivityManager::class.java) ?: return
+        network = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(changed: Network, capabilities: NetworkCapabilities) {
+                if (unmetered(capabilities)) networkBecameUnmetered(app.applicationContext)
+            }
+        }.also { connectivity.registerDefaultNetworkCallback(it) }
+        networkManager = connectivity
+    }
+
+    /** The Wi-Fi wait is over (the download started, ended or was cancelled): unregister so the process is not woken on
+     * every network change for the rest of its life. The next wait registers again. */
+    private fun unwatchNetwork() {
+        val callback = network ?: return
+        network = null
+        val manager = networkManager
+        networkManager = null
+        if (manager != null) runCatching { manager.unregisterNetworkCallback(callback) }
+    }
+
+    /** Starts the waiting link download on the unmetered network that ended the wait, under the same id. */
+    @Synchronized private fun startWaiting(context: Context) {
+        val app = context.applicationContext
+        val waiting = progress.value as? State.WaitingForWifi ?: return
+        val link = waitingLink ?: return
+        val http = waitingHttp ?: HttpsLinkHttp
+        val pinned = waitingPinned
+        waitingLink = null
+        waitingHttp = null
+        waitingPinned = null
+        unwatchNetwork()
+        progress.value = State.Copying(waiting.id, Source.Link, waiting.name, 0, waiting.totalBytes)
+        startLinkWorker(app, waiting.id, link, http, pinned, waiting.name, stops)
+    }
+
+    private fun startLinkWorker(app: Context, id: Long, link: ModelLink, http: LinkHttp, pinned: PinnedModel?,
+                                name: String?, since: Int) {
         worker = Thread({
             val downloader = ModelLinkDownload(http)
             var remembered = rememberedSize(app, link)
@@ -102,7 +207,7 @@ internal object ModelImportJob {
                         rememberSize(app, link, total)
                         remembered = total
                     }
-                    copying(id, Source.Link, null, copied, total)
+                    copying(id, Source.Link, name, copied, total)
                 },
                 cancelled = { cancelId == id })
             when (result) {
@@ -110,17 +215,50 @@ internal object ModelImportJob {
                     forgetSize(app, link)
                     if (pinned != null && !pinned.matches(result.size, result.sha256)) {
                         result.part.delete()
-                        finishState(id, State.Failed(id, Source.Link, ModelJobProblem.Checksum))
+                        finishState(id, State.Failed(id, Source.Link, ModelJobProblem.Checksum, name = name))
                     } else {
-                        finish(id, Source.Link, CustomModels.install(app, result.part, result.info,
-                            pinned?.displayName ?: result.displayName, result.size, result.sha256))
+                        val installed = CustomModels.install(app, result.part, result.info,
+                            pinned?.displayName ?: result.displayName, result.size, result.sha256)
+                        // The pinned Mox arrived through setup or the models page, not the update card: record
+                        // its version too, or the update check keeps misjudging what this phone has.
+                        if (installed is ImportResult.Imported && pinned != null &&
+                            pinned.sha256.equals(Mox.SHA256, ignoreCase = true)) {
+                            UpdateCenter.recordPinnedMoxInstalled(app)
+                        }
+                        finish(id, Source.Link, installed)
                     }
                 }
-                is LinkDownloadResult.Problem -> finish(id, Source.Link, null, result)
+                is LinkDownloadResult.Problem -> {
+                    if (result.why == LinkProblem.WrongArchitecture || result.why == LinkProblem.TooLarge ||
+                        result.why == LinkProblem.PrivateFile) forgetSize(app, link)
+                    if (result.why == LinkProblem.Connection && waitAgainInsteadOfFailing(app, since)) {
+                        // Android closed a backgrounded app's connections, or the network charges for data now:
+                        // wait for Wi-Fi (or a Hox screen) again rather than show a failure, as ModelStore does.
+                        backToWaiting(app, id, link, http, pinned, name)
+                    } else finish(id, Source.Link, null, result, name)
+                }
                 LinkDownloadResult.Cancelled -> finishCancelled(id, Source.Link)
             }
         }, "Hox model link download")
         worker?.start()
+    }
+
+    /** ModelStore's rule for a connection failure: no screen in front, a screen stopped during the transfer, or a
+     * network that charges for data now — wait again instead of showing a failure. */
+    @Synchronized private fun waitAgainInsteadOfFailing(app: Context, since: Int): Boolean =
+        started == 0 || stops != since || waitsForWifi(mobileDataChosen = false, unmetered = unmeteredNetwork(app))
+
+    /** Puts the same id back to waiting for Wi-Fi, keeping the link, and starts it at once when a screen is in front
+     * on an unmetered network. */
+    @Synchronized private fun backToWaiting(app: Context, id: Long, link: ModelLink, http: LinkHttp,
+                                            pinned: PinnedModel?, name: String?) {
+        if (currentId != id) return
+        waitingLink = link
+        waitingHttp = http
+        waitingPinned = pinned
+        progress.value = State.WaitingForWifi(id, Source.Link, name, rememberedSize(app, link))
+        watchNetwork(app)
+        if (started > 0 && unmeteredNetwork(app) == true) startWaiting(app)
     }
 
     @Synchronized private fun copying(id: Long, source: Source, name: String?, copied: Long, total: Long?) {
@@ -140,6 +278,7 @@ internal object ModelImportJob {
             waitingHttp = null
             currentId = -1
             worker = null
+            unwatchNetwork()
             progress.value = State.Cancelled(id, state.source)
             waitingPinned = null
         } else cancelId = id
@@ -154,12 +293,14 @@ internal object ModelImportJob {
                 ImportProblem.NotGguf -> ModelJobProblem.NotGguf
                 ImportProblem.NotCohereV2 -> ModelJobProblem.WrongArchitecture
                 ImportProblem.Space -> ModelJobProblem.Space
+                ImportProblem.TooLarge -> ModelJobProblem.TooLarge
             }, result.neededBytes))
             ImportResult.Cancelled -> finishCancelled(id, source)
         }
     }
 
-    private fun finish(id: Long, source: Source, imported: ImportResult.Imported?, linkProblem: LinkDownloadResult.Problem?) {
+    private fun finish(id: Long, source: Source, imported: ImportResult.Imported?, linkProblem: LinkDownloadResult.Problem?,
+                       name: String? = null) {
         val state = when {
             imported != null -> State.Done(id, source, imported.model, imported.alreadyHere)
             linkProblem != null -> State.Failed(id, source, when (linkProblem.why) {
@@ -169,8 +310,8 @@ internal object ModelImportJob {
                 LinkProblem.WrongArchitecture -> ModelJobProblem.WrongArchitecture
                 LinkProblem.TooLarge -> ModelJobProblem.TooLarge
                 LinkProblem.Space -> ModelJobProblem.Space
-            }, linkProblem.neededBytes)
-            else -> State.Failed(id, source, ModelJobProblem.Server)
+            }, linkProblem.neededBytes, name)
+            else -> State.Failed(id, source, ModelJobProblem.Server, name = name)
         }
         finishState(id, state)
     }
@@ -184,6 +325,7 @@ internal object ModelImportJob {
             waitingLink = null
             waitingHttp = null
             waitingPinned = null
+            unwatchNetwork()
         }
     }
 
@@ -196,11 +338,12 @@ internal object ModelImportJob {
             waitingLink = null
             waitingHttp = null
             waitingPinned = null
+            unwatchNetwork()
         }
     }
 
     private fun sizeFile(context: Context, link: ModelLink) =
-        java.io.File(java.io.File(context.noBackupFilesDir, "custom-models"), "link-${ModelLinks.partKey(link.url)}.len")
+        ModelLinkDownload.sizeFile(context.noBackupFilesDir, link.url)
 
     private fun rememberedSize(context: Context, link: ModelLink) =
         runCatching { sizeFile(context, link).readText().toLong().takeIf { it > 0 } }.getOrNull()
@@ -218,6 +361,9 @@ internal object ModelImportJob {
         waitingLink = null
         waitingHttp = null
         waitingPinned = null
+        unwatchNetwork()
+        started = 0
+        stops = 0
         if (worker == null) {
             currentId = -1
             progress.value = State.Idle

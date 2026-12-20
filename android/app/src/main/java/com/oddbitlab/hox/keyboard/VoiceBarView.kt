@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -18,7 +19,8 @@ import kotlin.math.roundToInt
 
 /** Labs › Keyboard › Voice-only mode: the whole keyboard while its voice subtype is current. The well,
  * waveform and round keys are the strip's, so dictating from another keyboard's voice key looks the same:
- * the status and level while it records, ✓ to finish (or to start again), ✕ to go back without it.
+ * the status and level while it records, ✓ to finish (or to insert a waiting dictation, or start again), ✕ to go
+ * back without it.
  * [collapsed]: Labs › Keyboard › Voice bar from the Hox menu's bar in the full keyboard's place instead. It waits
  * idle with the Hox mark to start, and its first key is Show keyboard, which brings the keys back in the same field. */
 internal class VoiceBarView(context: Context, private val tap: () -> Unit, private val cancel: () -> Unit,
@@ -30,7 +32,7 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
     private val pill = px(KeyboardMetrics.PILL)
     private val scope = DotScopeView(context)
     private val statusText = TextView(context)
-    private val check = ImageView(context)
+    private val check = ImageView(context).apply { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
     private val spinner = ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small)
     private val cancelKey = FrameLayout(context).apply {
         contentDescription = context.getString(if (collapsed) R.string.voice_bar_show_keyboard else R.string.voice_only_back)
@@ -85,10 +87,24 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
     }
 
     /** [message] in the well, with the level while [phase] records and a spinner while it transcribes.
-     * ✓ waits only while transcribing: idle it starts a dictation, so a blocked or failed start can retry. */
-    fun status(phase: SpeechPhase, message: String) {
+     * ✓ waits only while transcribing: idle it inserts a kept dictation, or starts one when none waits, so a blocked
+     * or failed start can retry. A dictation's [note] gets the strip's two lines, shrinking only as far as it must,
+     * so its instruction is not cut to one line; the bar's own hints stay one line. */
+    fun status(phase: SpeechPhase, message: String, note: Boolean = false) {
         statusText.text = message
         statusText.contentDescription = message
+        val noteLines = if (note) 2 else 1
+        if (statusText.maxLines != noteLines) {
+            statusText.maxLines = noteLines
+            if (noteLines == 1) {
+                statusText.setLineSpacing(0f, 1f)
+                statusText.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE)
+                statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            } else {
+                statusText.setLineSpacing(0f, 0.85f)
+                statusText.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, TypedValue.COMPLEX_UNIT_DIP)
+            }
+        }
         val recording = phase == SpeechPhase.Opening || phase == SpeechPhase.Listening
         scope.visibility = if (recording) VISIBLE else GONE
         if (!recording) scope.clear()
@@ -105,7 +121,10 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
 
     fun setLevel(value: Float) = scope.push(value)
 
-    private fun icon(res: Int) = ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ink) }
+    private fun icon(res: Int) = ImageView(context).apply {
+        setImageResource(res); imageTintList = ColorStateList.valueOf(ink)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private fun shape(fill: Int, radius: Float) = GradientDrawable().apply { setColor(context.getColor(fill)); cornerRadius = radius }
     private fun pressable(fill: Int) = android.graphics.drawable.StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(context.getColor(R.color.pressed)) })

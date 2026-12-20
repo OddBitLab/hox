@@ -1,18 +1,27 @@
 package com.oddbitlab.hox.speech
 
+import android.content.Context
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import kotlin.io.path.createTempDirectory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 /** Delete download while a transfer runs: a download asked for at once starts, and the stopped transfer, still unwinding,
  * never touches the new one's part file or state. No network: the transfers are their start, file access and end. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class ModelStoreTest {
     private val store = ModelStore.english
+    private val context: Context get() = RuntimeEnvironment.getApplication()
     private fun part(dir: File) = File(dir, store.fileName.substringBeforeLast('.') + ".part")
 
     @Test fun aDownloadAskedForRightAfterADeleteStartsAndTheStoppedOneLeavesItsFileAlone() {
@@ -49,5 +58,114 @@ class ModelStoreTest {
         assertFalse(part.exists())
         assertEquals(ModelStore.State.Available, store.state.value)
         assertFalse(store.downloading)
+    }
+
+    @Test fun aVerifiedMarkerSkipsHashingUntilTheFileChanges() {
+        val bytes = "model bytes".toByteArray()
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val model = ModelStore("test-model", bytes.size.toLong(), hash, "https://example.org/model.gguf", "bin")
+        val dir = createTempDirectory().toFile()
+        val file = File(dir, model.fileName)
+        file.writeBytes(bytes)
+        val at = file.lastModified()
+        assertEquals(file, model.verifiedIn(dir, context))
+        // Same path, length and lastModified: the marker is trusted without hashing the new bytes.
+        val changed = ByteArray(bytes.size) { (bytes[it].toInt() + 1).toByte() }
+        file.writeBytes(changed)
+        assertTrue(file.setLastModified(at))
+        assertEquals(file, model.verifiedIn(dir, context))
+        // Touching the file invalidates the marker; the changed bytes then fail the hash and are deleted.
+        assertTrue(file.setLastModified(at + 10_000))
+        assertEquals(null, model.verifiedIn(dir, context))
+        assertFalse(file.exists())
+    }
+
+    @Test fun deletingAModelForgetsItsVerificationMarkerOnDiskAndInMemory() {
+        val bytes = "model delete marker bytes".toByteArray()
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val model = ModelStore("test-delete-verify", bytes.size.toLong(), hash, "https://example.org/model.gguf", "bin")
+        val dir = createTempDirectory().toFile()
+        try {
+            val file = File(dir, model.fileName)
+            file.writeBytes(bytes)
+            val at = file.lastModified()
+            assertEquals(file, model.verifiedIn(dir, context))
+            val prefs = context.getSharedPreferences("modelVerification", Context.MODE_PRIVATE)
+            val path = file.absolutePath
+            assertEquals(1, prefs.all.keys.count { path in it })
+            model.deleteIn(dir)
+            assertFalse(file.exists())
+            assertEquals("deleteIn clears the persisted marker", 0, prefs.all.keys.count { path in it })
+            val changed = ByteArray(bytes.size) { (bytes[it].toInt() + 1).toByte() }
+            file.writeBytes(changed)
+            assertTrue(file.setLastModified(at))
+            assertEquals("same size and time is hashed again after delete", null, model.verifiedIn(dir, context))
+            assertFalse(file.exists())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun deletingAModelForgetsItsInMemoryVerificationWithoutContext() {
+        val bytes = "model in memory bytes".toByteArray()
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val model = ModelStore("test-delete-memory", bytes.size.toLong(), hash, "https://example.org/model.gguf", "bin")
+        val dir = createTempDirectory().toFile()
+        try {
+            val file = File(dir, model.fileName)
+            file.writeBytes(bytes)
+            val at = file.lastModified()
+            assertEquals(file, model.verifiedIn(dir, null))
+            model.deleteIn(dir)
+            val changed = ByteArray(bytes.size) { (bytes[it].toInt() + 1).toByte() }
+            file.writeBytes(changed)
+            assertTrue(file.setLastModified(at))
+            assertEquals(null, model.verifiedIn(dir, null))
+            assertFalse(file.exists())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun aFailedFileIsForgottenSoARecreatedFileWithTheSameIdentityIsHashedAgain() {
+        val bytes = "model recovered bytes".toByteArray()
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val model = ModelStore("test-failed-clear", bytes.size.toLong(), hash, "https://example.org/model.gguf", "bin")
+        val dir = createTempDirectory().toFile()
+        try {
+            val file = File(dir, model.fileName)
+            file.writeBytes(ByteArray(bytes.size))
+            val at = file.lastModified()
+            assertEquals("wrong bytes fail and are deleted", null, model.verifiedIn(dir, context))
+            assertFalse(file.exists())
+            file.writeBytes(bytes)
+            assertTrue(file.setLastModified(at))
+            assertEquals("the failed check is forgotten, so the recreated file is verified",
+                file, model.verifiedIn(dir, context))
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun theWifiWatchCallbackIsUnregisteredWhenTheWaitEnds() {
+        // The network callback must not live until process death; it goes when the download starts, ends
+        // or is deleted, and the next wait registers again.
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val shadow = org.robolectric.Shadows.shadowOf(cm)
+        val model = ModelStore("test-wifi-watch", 100L, "hash", "https://example.org/model.gguf", "bin", wifiFirst = true)
+        val watch = ModelStore::class.java.getDeclaredMethod("watchNetwork", Context::class.java).apply { isAccessible = true }
+        val dir = createTempDirectory().toFile()
+        try {
+            assertEquals(0, shadow.networkCallbacks.size)
+            watch.invoke(model, context)
+            assertEquals("the wait registers one callback", 1, shadow.networkCallbacks.size)
+            val mine = model.begin()
+            assertEquals("the download's start unregisters it", 0, shadow.networkCallbacks.size)
+            watch.invoke(model, context)
+            assertEquals(1, shadow.networkCallbacks.size)
+            model.endedStopped(mine, dir)
+            assertEquals("the transfer's end unregisters it", 0, shadow.networkCallbacks.size)
+            watch.invoke(model, context)
+            assertEquals(1, shadow.networkCallbacks.size)
+            model.deleteIn(dir)
+            assertEquals("a delete unregisters it", 0, shadow.networkCallbacks.size)
+        } finally {
+            model.deleteIn(dir)
+            dir.deleteRecursively()
+        }
     }
 }

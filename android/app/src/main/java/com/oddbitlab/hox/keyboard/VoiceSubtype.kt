@@ -34,6 +34,12 @@ internal object VoiceOnly {
     /** Whether showing the bar records: a restart after a leave was asked for keeps it idle instead. */
     fun startsOnShow(restarting: Boolean, left: Boolean) = !restarting || !left
 
+    /** After a dictation, the bar leaves only when its text went in: a kept one stays if it can be offered there. */
+    fun leavesAfterDictation(inserted: Boolean, keptOfferable: Boolean) = inserted || !keptOfferable
+
+    /** The voice subtype's bar ✓ inserts the kept dictation waiting in it; the collapsed bar's ✓ starts a new one. */
+    fun insertsKeptOnTap(collapsed: Boolean, waiting: Boolean) = !collapsed && waiting
+
     /** The Labs toggle: registers or clears the subtype and, where Android needs a hand, enables it. */
     fun setEnabledFromSettings(context: Context, enabled: Boolean) {
         setEnabled(context, enabled)

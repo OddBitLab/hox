@@ -20,11 +20,15 @@ internal class LivePieces(
      * [SpeculationKind.Tail] the end [finish] decodes. */
     private val predecoded: (ShortArray, Int, SpeculationKind) -> Predecoded? = { _, _, _ -> null },
     private val rate: Int = 16_000,
+    /** The recording's array now; it grows in chunks while the person speaks. Defaults to [pcm] for a fixed one. */
+    private val source: () -> ShortArray = { pcm },
 ) {
-    /** A dictation put together from its pieces. [spoken] is the longest piece's language, [pieces] how many were
-     * transcribed while the person spoke, [tail] whether its end still had to be. */
+    /** A dictation put together from its pieces. [spoken] is the whole text's own language evidence, the
+     * longest piece's language when the text decides nothing; [pieces] how many were transcribed while the
+     * person spoke, [tail] whether its end still had to be. */
     class Joined(val heard: Heard, val pieces: Int, val tail: Boolean, val tailPredecoded: Predecoded? = null)
-    private class Piece(val text: String, val spoken: DictationLanguage?, val samples: Int, val predecoded: Predecoded? = null)
+    private class Piece(val text: String, val spoken: DictationLanguage?, val samples: Int, val predecoded: Predecoded? = null,
+                        val logProb: Double? = null)
     /** A cut piece and the session noise-floor threshold at the moment it was handed over. */
     private class PendingPiece(val audio: ShortArray, val thresholdDb: Double)
 
@@ -58,6 +62,7 @@ internal class LivePieces(
 
     /** Adds every complete 40 ms block now heard to this dictation's noise-floor estimate. */
     private fun feedVoiceFloor(count: Int, includePartial: Boolean = false) {
+        val pcm = source()
         val block = rate * VoiceGate.BLOCK_MS / 1000
         while (floorAt < count && (includePartial || floorAt + block <= count)) {
             val end = minOf(count, floorAt + block)
@@ -70,13 +75,19 @@ internal class LivePieces(
     fun heard(count: Int) {
         if (whole || count <= read) return
         feedVoiceFloor(count)
+        val pcm = source()
         val cut = segmenter.push(pcm, read, count)
         read = count
         if (cut < 0) return
         lastCut = cut
         // Transcribing is behind: this pause is let go, and the next one or ✓ takes the longer piece.
         if (waiting.get() >= MAX_WAITING) { segmenter.setPieceStart(sealedEnd); return }
-        val piece = PendingPiece(pcm.copyOfRange(sealedEnd, cut), voiceFloor.thresholdDb())
+        val piece = try {
+            PendingPiece(pcm.copyOfRange(sealedEnd, cut), voiceFloor.thresholdDb())
+        } catch (_: OutOfMemoryError) {
+            whole = true
+            return
+        }
         waiting.incrementAndGet()
         try {
             run { try { transcribe(piece) } finally { waiting.decrementAndGet() } }
@@ -114,7 +125,7 @@ internal class LivePieces(
     }
 
     /** This recording's [from] until [to] exactly as a piece or tail handed to the model is trimmed. */
-    fun trimmedPiece(from: Int, to: Int): ShortArray? = trim(pcm, from, to, voiceFloor.thresholdDb())
+    fun trimmedPiece(from: Int, to: Int): ShortArray? = trim(source(), from, to, voiceFloor.thresholdDb())
 
     /** The piece the current pause will hand over if it stays quiet, before [PauseSegmenter] has decided it. */
     fun predictedPiece(): PredictedPiece? {
@@ -131,7 +142,7 @@ internal class LivePieces(
         val ready = predecoded(trimmed, trimmed.size, kind)
         val heard = (ready?.heard ?: decode(trimmed, trimmed.size)) ?: return null
         val text = heard.text?.trim()
-        return if (text.isNullOrEmpty()) null else Piece(text, heard.spoken, kept, ready)
+        return if (text.isNullOrEmpty()) null else Piece(text, heard.spoken, kept, ready, heard.logProb)
     }
 
     /** The whole dictation of [count] samples, once recording stopped, or null when it has to be transcribed whole: it was
@@ -143,20 +154,36 @@ internal class LivePieces(
         val thresholdDb = voiceFloor.thresholdDb()
         tailSamples = count - sealedEnd
         if (whole || sealed == 0 || done.size != sealed || count < sealedEnd || model() != key) return null
-        val source = finalAudio ?: pcm
+        val pcm = finalAudio ?: source()
         // A VAD end is absolute in the recording and already carries Silero's padding. Limiting the tail with it
         // keeps breath or room noise in a thinking pause from becoming a decode; energy trimming still applies inside it.
         val tailEnd = if (speechEnd == null) count else minOf(count, speechEnd + rate * SPEECH_TAIL_MS / 1000)
         val hasTailSpeech = speechEnd?.let { it > sealedEnd } != false &&
-            speechIn(source, sealedEnd, tailEnd, rate, thresholdDb) != null
+            speechIn(pcm, sealedEnd, tailEnd, rate, thresholdDb) != null
         val tail = if (!hasTailSpeech) null else {
             if (SeamJoin.asks(done.last().text)) return null
-            part(source, sealedEnd, tailEnd, SpeculationKind.Tail, thresholdDb) ?: return null
+            part(pcm, sealedEnd, tailEnd, SpeculationKind.Tail, thresholdDb) ?: return null
         }
         val all = if (tail == null) done.toList() else done + tail
-        val spoken = all.filter { it.spoken != null }.maxByOrNull { it.samples }?.spoken
+        val spoken = joinedLanguage(all)
         val text = SeamJoin.join(all.map { it.text }, terms, spoken ?: language)
-        return Joined(Heard(text, null, spoken), done.size, tail != null, tail?.predecoded)
+        // The joined dictation is judged as a whole: it keeps the lowest piece's value, so one part that is
+        // clearly speech protects the whole, and is missing when any piece's is (a value over only part of
+        // the text would judge the wrong thing).
+        val logs = all.mapNotNull { it.logProb }
+        val logProb = if (all.isNotEmpty() && logs.size == all.size) logs.minOrNull() else null
+        return Joined(Heard(text, null, spoken, logProb), done.size, tail != null, tail?.predecoded)
+    }
+
+    /** The joined dictation's language: the evidence of all the pieces' text together, so a mixed
+     * dictation is formatted in the language its words actually are; the longest piece's language only
+     * when the joined text decides nothing (a piece's own short text may have had none). */
+    private fun joinedLanguage(pieces: List<Piece>): DictationLanguage? {
+        val withLanguage = pieces.filter { it.spoken != null }
+        if (withLanguage.isEmpty()) return null
+        val candidates = withLanguage.map { it.spoken!! }.distinct()
+        return writtenLanguageWinner(pieces.joinToString(" ") { it.text }, candidates)
+            ?: withLanguage.maxByOrNull { it.samples }?.spoken
     }
 
     companion object { const val MAX_WAITING = 2 }

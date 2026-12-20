@@ -1,5 +1,6 @@
 package com.oddbitlab.hox.speech
 
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.max
@@ -50,6 +51,20 @@ internal class HighPassFilter(rate: Int = 16_000, cutoffHz: Double = 110.0) {
 /** One speech interval the VAD found, in samples of the recording. */
 internal data class VadSegment(val start: Int, val end: Int)
 
+/** Runs the Silero VAD warm-up at most once per process and swallows any failure so no VAD problem can reach the
+ * recording path; [log] receives only a short debug message. */
+internal class VadWarmup(private val log: (String) -> Unit = {}) {
+    private val started = AtomicBoolean()
+    fun warm(vad: () -> Unit) {
+        if (!started.compareAndSet(false, true)) return
+        try {
+            vad()
+        } catch (t: Throwable) {
+            try { log("VAD warm-up failed: ${t.javaClass.simpleName}") } catch (_: Throwable) {}
+        }
+    }
+}
+
 /** What the noise gate did with a recording. [pcm] is the input array itself when [changed] is false. */
 internal class NoiseGateResult(val pcm: ShortArray, val speech: Boolean, val changed: Boolean,
                                val mutedMs: Int, val keptMs: Int, val segments: Int, val firstMuted: Int? = null)
@@ -76,13 +91,21 @@ internal fun measureSpeech(pcm: ShortArray, count: Int, rate: Int = 16_000, thre
     return MeasuredSpeech(edges, voiced, threshold)
 }
 
+/** The speech measurement after the gate: the first one when the gate changed nothing, else a fresh measurement of
+ * the gated samples with the same threshold. [measure] is a seam for tests. */
+internal fun speechAfterGate(first: MeasuredSpeech, gate: NoiseGateResult, count: Int, rate: Int = 16_000,
+                             measure: (ShortArray, Int, Int, Double?) -> MeasuredSpeech =
+                                 { pcm, n, r, db -> measureSpeech(pcm, n, r, db) }): MeasuredSpeech =
+    if (!gate.changed) first else measure(gate.pcm, count, rate, first.thresholdDb)
+
 private class BlockFeatures(val rms: DoubleArray, val flatness: DoubleArray, val highRatio: DoubleArray, val size: Int)
 
-/** Normalized RMS and spectral flatness of 40 ms blocks. Flatness is only a fallback for a recording the VAD rejects
- * outright: never a reason to cut anything the VAD calls speech. */
-private fun blockFeatures(pcm: ShortArray, count: Int, rate: Int, withFlatness: Boolean): BlockFeatures {
+/** Normalized RMS and spectral flatness of 40 ms blocks from [from] until [to]. Flatness is only a fallback for a
+ * recording the VAD rejects outright: never a reason to cut anything the VAD calls speech. */
+private fun blockFeatures(pcm: ShortArray, from: Int, to: Int, rate: Int, withFlatness: Boolean): BlockFeatures {
     val block = rate / 25
-    val nBlocks = (count + block - 1) / block
+    val length = to - from
+    val nBlocks = (length + block - 1) / block
     val rms = DoubleArray(nBlocks)
     val flatness = DoubleArray(nBlocks)
     val highRatio = DoubleArray(nBlocks)
@@ -98,13 +121,13 @@ private fun blockFeatures(pcm: ShortArray, count: Int, rate: Int, withFlatness: 
         bit[i] = j
     }
     for (b in 0 until nBlocks) {
-        val from = b * block
-        val to = minOf(count, from + block)
-        val n = to - from
+        val blockStart = from + b * block
+        val blockEnd = minOf(to, blockStart + block)
+        val n = blockEnd - blockStart
         var energy = 0.0
         re.fill(0.0); im.fill(0.0)
         for (i in 0 until n) {
-            val v = pcm[from + i] / 32768.0
+            val v = pcm[blockStart + i] / 32768.0
             energy += v * v
             re[i] = v
         }
@@ -157,6 +180,27 @@ private fun blockFeatures(pcm: ShortArray, count: Int, rate: Int, withFlatness: 
     return BlockFeatures(rms, flatness, highRatio, block)
 }
 
+/** Whether these block features look like speech the VAD missed: loud, tonal and carrying harmonics above 500 Hz.
+ * Wind and ordinary noise are broad and flat, so they stay rejected. */
+private fun possibleSpeech(features: BlockFeatures): Boolean {
+    var loudest = 0.0
+    var tonalAtLevel = 1.0
+    var speechBand = 0.0
+    var speechBandWeight = 0.0
+    val thresholdDb = VoiceGate.thresholdForBlocks(features.rms)
+    for (b in 0 until features.rms.size) {
+        loudest = max(loudest, features.rms[b])
+        if (VoiceGate.voice(features.rms[b], thresholdDb)) {
+            tonalAtLevel = min(tonalAtLevel, features.flatness[b])
+            speechBand += features.highRatio[b] * features.rms[b]
+            speechBandWeight += features.rms[b]
+        }
+    }
+    // The ratio is energy-weighted so one noisy gust or click cannot masquerade as sustained speech.
+    val bandRatio = if (speechBandWeight > 0) speechBand / speechBandWeight else 0.0
+    return VoiceGate.voice(loudest, thresholdDb) && tonalAtLevel < .28 && bandRatio > .20
+}
+
 private fun merged(input: List<VadSegment>, count: Int): List<VadSegment> {
     val out = mutableListOf<VadSegment>()
     for (segment in input.sortedBy { it.start }) {
@@ -172,34 +216,18 @@ private fun merged(input: List<VadSegment>, count: Int): List<VadSegment> {
 
 /** Conservative use of Silero's segments: noise outside them is muted only in long, loud stretches, while every
  * speech-like interval and every short pause passes through unchanged. The result stays on the original timeline,
- * never concatenated, so real pauses and word timing stay intact. */
-internal fun applyNoiseGate(pcm: ShortArray, count: Int, vad: IntArray?, rate: Int = 16_000): NoiseGateResult {
+ * never concatenated, so real pauses and word timing stay intact. With [mute] false (Noise reduction off)
+ * only the speech verdict is computed: no copy is made and nothing is changed. */
+internal fun applyNoiseGate(pcm: ShortArray, count: Int, vad: IntArray?, rate: Int = 16_000,
+                            mute: Boolean = true): NoiseGateResult {
     val found = mutableListOf<VadSegment>()
     if (vad != null) for (i in 0 until vad.size / 2) found += VadSegment(vad[2 * i], vad[2 * i + 1])
     val segments = merged(found, count)
     // Flatness is only the VAD-missed-it fallback, so ordinary speech does not pay for an FFT after every dictation.
-    val features = blockFeatures(pcm, count, rate, segments.isEmpty())
+    val features = blockFeatures(pcm, 0, count, rate, segments.isEmpty())
     if (segments.isEmpty()) {
         // A loud, tonal recording the VAD somehow missed is safer left alone; wind and ordinary noise are broad and flat.
-        var loudest = 0.0
-        var tonalAtLevel = 1.0
-        var speechBand = 0.0
-        var speechBandWeight = 0.0
-        val thresholdDb = VoiceGate.thresholdForBlocks(features.rms)
-        for (b in 0 until features.rms.size) {
-            loudest = max(loudest, features.rms[b])
-            if (VoiceGate.voice(features.rms[b], thresholdDb)) {
-                tonalAtLevel = min(tonalAtLevel, features.flatness[b])
-                speechBand += features.highRatio[b] * features.rms[b]
-                speechBandWeight += features.rms[b]
-            }
-        }
-        // Wind is narrow and low even after the high-pass; speech carries harmonics above 500 Hz. This fallback only
-        // saves speech the VAD plainly missed: it is not what rejects noise. The ratio is energy-weighted so one noisy
-        // gust or click cannot masquerade as sustained speech.
-        val bandRatio = if (speechBandWeight > 0) speechBand / speechBandWeight else 0.0
-        val possibleSpeech = VoiceGate.voice(loudest, thresholdDb) && tonalAtLevel < .28 && bandRatio > .20
-        return NoiseGateResult(pcm, possibleSpeech, false, 0, 0, 0)
+        return NoiseGateResult(pcm, possibleSpeech(features), false, 0, 0, 0)
     }
 
     // Deliberately no relative-level cut here: in real dictations a whispered or trailing phrase can be more than
@@ -225,29 +253,32 @@ internal fun applyNoiseGate(pcm: ShortArray, count: Int, vad: IntArray?, rate: I
         return loudest >= .004 && active * 4 >= last - first + 1
     }
 
-    val out = pcm.copyOf(count)
+    val ranges = mutableListOf<IntRange>()
     var muted = 0
     var firstMute: Int? = null
-    fun mute(start: Int, end: Int) {
+    fun plan(start: Int, end: Int) {
         val a = start.coerceIn(0, count)
         val b = end.coerceIn(0, count)
         if (b <= a) return
-        out.fill(0, a, b)
+        ranges += a until b
         if (firstMute == null) firstMute = a
         muted += b - a
     }
     val first = kept.first()
-    if (noisy(0, first.start, 300)) mute(0, first.start)
+    if (noisy(0, first.start, 300)) plan(0, first.start)
     for (i in 0 until kept.size - 1) {
         val gapStart = kept[i].end
         val gapEnd = kept[i + 1].start
-        if (noisy(gapStart, gapEnd, 700)) mute(gapStart, gapEnd)
+        if (noisy(gapStart, gapEnd, 700)) plan(gapStart, gapEnd)
     }
     val last = kept.last()
-    if (noisy(last.end, count, 300)) mute(last.end, count)
+    if (noisy(last.end, count, 300)) plan(last.end, count)
 
     // Ordinary recordings already have quiet edges; muting those would only invalidate pieces transcribed while the
-    // person spoke. Real noise is what is worth a fresh whole-recording pass.
-    if (muted < rate / 4) return NoiseGateResult(pcm, true, false, 0, keptSamples * 1000 / rate, kept.size)
+    // person spoke. Real noise is what is worth a fresh whole-recording pass. Without [mute] the verdict is all that
+    // is wanted: the same answer, without the copy the muting would need.
+    if (muted < rate / 4 || !mute) return NoiseGateResult(pcm, true, false, 0, keptSamples * 1000 / rate, kept.size)
+    val out = pcm.copyOf(count)
+    for (range in ranges) out.fill(0, range.first, range.last + 1)
     return NoiseGateResult(out, true, true, muted * 1000 / rate, keptSamples * 1000 / rate, kept.size, firstMute)
 }

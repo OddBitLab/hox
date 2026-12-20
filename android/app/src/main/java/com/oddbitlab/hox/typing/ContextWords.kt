@@ -45,9 +45,14 @@ internal object ContextWords {
         "you're" to listOf(listOf("you", "are")), "they're" to listOf(listOf("they", "are")),
     )
     // Nats the better word must win by, with the word before only and once the next word is known
-    // too; changing only an apostrophe needs less than changing letters.
-    private const val PREVIOUS_MARGIN = 3.0
+    // too; changing only an apostrophe or accent needs less than changing letters, and a real
+    // word needs strong evidence before the next word is known.
+    private const val PREVIOUS_MARGIN = 5.0
     private const val NEXT_MARGIN = 1.5
+    // French accent-pair revisions (ou -> où and the other same-letter groups) need more than the
+    // next word's pair evidence: "on part ou on reste" (delta 2.5, books pair "part où") stays,
+    // while "je sais ou il est" (5.7), "il va a paris" -> "à" (3.8) and "ça va" (4.5) still fire.
+    private const val FR_NEXT_MARGIN = 2.7
     private const val LETTER_PREVIOUS_MARGIN = 6.0
     private const val LETTER_NEXT_MARGIN = 3.0
     private const val UNKNOWN = 15.0
@@ -57,6 +62,17 @@ internal object ContextWords {
     // that never follows one is evidence against the contraction ("till hell freezes").
     private const val MISSING_FOLLOWER = 5.0
     private val richFollowers = setOf("will", "would", "had", "us")
+    private val englishSubjects = setOf("i", "you", "he", "she", "it", "we", "they")
+    private val englishSubjectContractions = setOf("i'd", "i'll", "he'll", "she'll", "we'd", "we'll", "you're", "they're")
+    private val englishModalContractions = setOf("i'd", "i'll", "he'll", "she'll", "we'd", "we'll")
+    private val englishLetsBlockers = setOf("and", "or", "but", "by", "in", "on", "at", "of", "to", "for", "with", "from")
+    private fun englishContractionBlocked(candidate: String, previous: String?, next: String?): Boolean {
+        val lower = candidate.lowercase()
+        if (lower in englishSubjectContractions && previous in englishSubjects) return true
+        if (lower in englishModalContractions && next in englishSubjects) return true
+        if (lower == "let's" && (previous == "to" || next in englishLetsBlockers)) return true
+        return false
+    }
     private fun fold(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).filter { it !in '\u0300'..'\u036f' }
 
     /** Whether [language] has words its context decides. */
@@ -105,6 +121,7 @@ internal object ContextWords {
     /** The word of `word`'s group the words around it make clearly likelier, cased as `word`, or
      * null to keep it. `previous` and `next` are lowercase, null when unknown. */
     fun choice(model: TypingModel, word: String, previous: String?, next: String?, startsSentence: Boolean): String? {
+        if (next == null && model.language == "en") return null
         val lower = word.lowercase()
         val group = groupOf[model.language]?.get(lower) ?: return null
         if (keepsVerb(model.language, lower, previous)) return null
@@ -113,14 +130,30 @@ internal object ContextWords {
         var bestCost = Double.POSITIVE_INFINITY
         for (other in group) {
             if (other.lowercase() == lower) continue
+            if (model.language == "en" && englishContractionBlocked(other, previous, next)) continue
             val c = cost(model, other, previous, next, startsSentence)
             if (c < bestCost) { best = other; bestCost = c }
         }
         best ?: return null
         val sameLetters = fold(best.replace("'", "").lowercase()) == fold(lower.replace("'", ""))
+        // An accent-only change (ou -> où) is a choice between two real words: the next word alone
+        // must not flip a correctly typed one. On French the word before has to favour the change
+        // too — "je sais ou il est" becomes "où" (sais où is the pair), but "tu viens ou il vient"
+        // stays — and the next-word margin is wider (FR_NEXT_MARGIN), which also stops "on part ou
+        // on reste", where the books pair "part où".
+        val accentOnly = fold(best.lowercase()) == fold(lower) && best.lowercase() != lower
+        if (accentOnly && next != null && model.language == "fr") {
+            val ownPrev = cost(model, word, previous, null, startsSentence)
+            val bestPrev = cost(model, best, previous, null, startsSentence)
+            if (ownPrev - bestPrev <= 0) return null
+        }
+        // When `next` has no stored pair with either candidate, its backoff cancels out and we
+        // only have word-before evidence — require the stricter previous-only margin.
+        val nextHasEvidence = next != null && (model.language == "en" ||
+            model.hasPair(lower, next) || model.hasPair(best.lowercase(), next))
         val margin = when {
-            sameLetters -> if (next == null) PREVIOUS_MARGIN else NEXT_MARGIN
-            else -> if (next == null) LETTER_PREVIOUS_MARGIN else LETTER_NEXT_MARGIN
+            sameLetters -> if (nextHasEvidence) (if (model.language == "fr") FR_NEXT_MARGIN else NEXT_MARGIN) else PREVIOUS_MARGIN
+            else -> if (nextHasEvidence) LETTER_NEXT_MARGIN else LETTER_PREVIOUS_MARGIN
         }
         if (own - bestCost < margin) return null
         // A capital first letter carries over (a sentence's start), except the mid-sentence I of "I'd", which comes off.

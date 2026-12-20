@@ -16,7 +16,7 @@
     <string name="model_use_it">L’utiliser</string>
     <string name="model_already_title">Déjà sur ce téléphone</string>
     <string name="model_already_detail">Cela ressemble au modèle déjà présent sur ce téléphone.</string>
-    <string name="model_already_note">%1$s est déjà copié ici. Utilisez-le sans le copier encore.</string>
+    <string name="model_already_note">%1$s est déjà copié ici. Utilisez-le sans le copier à nouveau.</string>
     <string name="model_copying_title">Copie du modèle</string>
     <string name="model_copying_detail">La copie continue si vous quittez cette page.</string>
     <string name="model_copying_keep_open">Vous pouvez quitter cette page. La copie continue sur ce téléphone.</string>
@@ -28,7 +28,7 @@
     <string name="model_problem_not_model_title">Modèle illisible</string>
     <string name="model_problem_not_model_detail">Hox peut ouvrir un modèle vocal (.gguf) ou un fichier de mots (.hexwords).</string>
     <string name="model_problem_wrong_title">Pas un modèle vocal Hox</string>
-    <string name="model_problem_wrong_detail">C’est un fichier GGUF, mais pas un modèle vocal cohere_v2 que Hox peut utiliser.</string>
+    <string name="model_problem_wrong_detail">C’est un fichier GGUF, mais pas un modèle vocal que Hox peut utiliser.</string>
     <string name="model_problem_space_title">Stockage insuffisant</string>
     <string name="model_problem_space_detail">Ce modèle a besoin de %1$.0f Mo libres.</string>
     <string name="model_problem_read_title">Le fichier n’a pas pu être lu</string>
@@ -36,7 +36,7 @@
     <string name="model_problem_busy_title">Un autre modèle est en copie</string>
     <string name="model_problem_busy_detail">Attendez cette copie ou annulez-la, puis réessayez ce fichier.</string>
     <string name="link_page_title">Coller un lien</string>
-    <string name="link_page_detail">Collez une adresse https vers un modèle vocal GGUF. Les liens Google Drive et Hugging Face sont compris.</string>
+    <string name="link_page_detail">Collez une adresse https vers un modèle vocal GGUF&#160;; Hox comprend les liens de partage Google Drive et Hugging Face.</string>
     <string name="link_field_hint">https://…</string>
     <string name="link_paste">Coller</string>
     <string name="link_download">Télécharger</string>
@@ -69,7 +69,7 @@
     <string name="words_unsupported_title">Impossible d’ouvrir ce fichier</string>
     <string name="words_open_label">Ouvrir avec Hox</string>
     <string name="speech_models_yours">Vos modèles</string>
-    <string name="speech_models_builtin">Intégrés</string>
+    <string name="speech_models_builtin">Autres modèles</string>
     <string name="speech_models_add">Ajouter un modèle</string>
     <string name="speech_model_custom_detail">%1$d Mo · %2$s</string>
     <string name="speech_model_active">Modèle actif</string>
@@ -80,6 +80,6 @@
     <string name="speech_model_rename_title">Renommer le modèle</string>
     <string name="speech_model_delete_title">Supprimer le modèle ?</string>
     <string name="speech_model_delete_detail">Supprimer %1$s et libérer %2$d Mo sur ce téléphone.</string>
-    <string name="speech_model_delete_active">C’est le modèle actif. La dictée utilisera le modèle intégré.</string>
+    <string name="speech_model_delete_active">C’est le modèle actif. Hox utilisera un autre modèle de votre téléphone, ou vous proposera d’en télécharger un.</string>
     <string name="clipboard_permission_partial_detail">Seules les photos sélectionnées sont partagées. Choisissez Tout autoriser pour que Hox voie les captures.</string>
 </resources>

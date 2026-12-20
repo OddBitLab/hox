@@ -87,7 +87,7 @@ import androidx.compose.ui.unit.sp
             }
         }
         Card {
-            Entry(stringResource(R.string.privacy_what_kept), stringResource(R.string.privacy_what_kept_detail),
+            Entry(stringResource(R.string.what_hox_keeps), stringResource(R.string.privacy_what_kept_detail),
                 action = openPrivacyKeeps)
             Rule(); Entry(stringResource(R.string.settings_privacy_policy), action = openPolicy)
             Rule(); Entry(stringResource(R.string.settings_licences), action = openLicences)

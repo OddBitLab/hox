@@ -38,8 +38,12 @@ internal class ShiftState {
         lastTapDown = -1
     }
 
-    /** Auto-capitalisation after an edit or a field change; leaves caps lock and a held shift alone. */
-    fun auto(capitalize: Boolean) { if (mode != Mode.Locked && !held) mode = if (capitalize) Mode.On else Mode.Off }
+    /** Auto-capitalisation after an edit or a field change; leaves caps lock and a held shift alone.
+     * The editor's echo of an earlier letter runs this too, at any moment, so it never touches the tap memory:
+     * a late echo between two quick taps still locks. The edits themselves forget the tap. */
+    fun auto(capitalize: Boolean) {
+        if (mode != Mode.Locked && !held) mode = if (capitalize) Mode.On else Mode.Off
+    }
 
     fun reset() { mode = Mode.Off; held = false; typedWhileHeld = false; lastTapDown = -1 }
     fun forgetTap() { lastTapDown = -1 }

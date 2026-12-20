@@ -46,7 +46,7 @@ class ClipboardSettingsScreenshotTest {
                     Setup(mic = true, enabled = true, chosen = true),
                     SpeechPreferences(context), TypingPreferences(context), ModelStore.State.Ready,
                     download = {}, phase = SpeechPhase.Idle, transcript = "", notice = null,
-                    dictate = {}, cancel = {}, clear = {}, setupPage = {}, systemSettings = {},
+                    dictate = {}, cancel = {}, clear = {}, setupPage = {},
                     startPage = MainActivity.PAGE_CLIPBOARD,
                 )
             }

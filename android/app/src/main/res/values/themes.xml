@@ -1,5 +1,8 @@
 <resources>
+    <!-- forceDarkAllowed=false on each root theme: a phone that force-darkens apps (HyperOS, One UI) must not
+         invert Hox's own colours on top of values-night. HoxSheet and HoxEmoji inherit from these. -->
     <style name="HoxApp" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:forceDarkAllowed">false</item>
         <item name="android:fontFamily">@font/inter_variable</item>
         <item name="android:windowBackground">@color/page</item>
         <item name="android:colorAccent">@color/ink</item>
@@ -10,6 +13,7 @@
     </style>
     <!-- Labs › Dictate from Quick Settings' sheet: Hox's page colours on a card over the app in front. -->
     <style name="HoxSheet" parent="HoxApp">
+        <item name="android:forceDarkAllowed">false</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
@@ -17,6 +21,7 @@
         <item name="android:windowAnimationStyle">@android:style/Animation.Translucent</item>
     </style>
     <style name="HoxIme" parent="android:style/Theme.InputMethod">
+        <item name="android:forceDarkAllowed">false</item>
         <item name="android:fontFamily">@font/inter_variable</item>
         <item name="android:windowLightNavigationBar">@bool/light_bars</item>
         <item name="android:navigationBarColor">@color/keyboard</item>

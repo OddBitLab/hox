@@ -38,9 +38,9 @@ class SpeechAndTypingAuditFixesTest {
     }
 
     @Test fun cleanUpNamesTheLanguagesItRepairs() {
-        for (code in listOf("en", "en-US", "es", "es-419", "de", "de-AT", "no", "nb", "nn", "NO"))
+        for (code in listOf("en", "en-US", "es", "es-419", "de", "de-AT", "no", "nb", "nn", "NO", "fr"))
             assertTrue(code, SpokenCleanup.supports(code))
-        for (code in listOf("fr", "it", "pt", "pt-BR", "nl", "pl", "ru", "", "eng"))
+        for (code in listOf("it", "pt", "pt-BR", "nl", "pl", "ru", "", "eng"))
             assertFalse(code, SpokenCleanup.supports(code))
     }
 

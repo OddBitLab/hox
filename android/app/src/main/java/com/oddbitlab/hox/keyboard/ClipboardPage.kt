@@ -38,6 +38,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
                              private val historyOn: () -> Boolean, private val setHistory: (Boolean) -> Unit,
                              private val panelHeight: () -> Int = { 0 },
                              private val haptics: () -> Boolean = { false },
+                             private val hapticsOwn: () -> Boolean = { false },
                              private val screenshotMissing: () -> Boolean = { false },
                              private val screenshotAccess: () -> ScreenshotRules.Access = { ScreenshotRules.Access.Full },
                              private val grantScreenshots: () -> Unit = {},
@@ -122,14 +123,6 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
         }
     }
 
-    private fun refreshList() {
-        val content = listContent ?: return
-        val on = historyOn()
-        val items = if (on) ClipboardHistory.items(context) else emptyList()
-        content.removeAllViews()
-        populate(content, items, on, contentAvailable)
-    }
-
     private fun fixedPanelHeight(): Int {
         val given = panelHeight()
         if (given > 0) return given
@@ -210,7 +203,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
             setOnClickListener { clearing = false; holding = null; paste(item) }
             setOnLongClickListener {
                 clearing = false; holding = item.id
-                tap(context, haptics(), Tap.Press)
+                tap(context, haptics(), Tap.Press, own = hapticsOwn())
                 redraw(); true
             }
             ViewCompat.addAccessibilityAction(this, s(if (item.pinned) R.string.keyboard_clipboard_unpin else R.string.keyboard_clipboard_pin)) { _, _ ->
@@ -285,11 +278,12 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
         row.addView(ImageView(context).apply {
             setImageResource(if (item.isImage) R.drawable.ic_image else R.drawable.ic_text)
             imageTintList = ColorStateList.valueOf(color(R.color.quiet))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(dp(13f), dp(13f)))
         val age = ageText(item) ?: s(if (item.isImage) R.string.keyboard_clipboard_type_image else R.string.keyboard_clipboard_type_text)
         row.addView(text(age, 11f, 550, R.color.quiet).apply {
@@ -472,18 +466,6 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
         }
         setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-
-    private fun iconButton(icon: Int, description: String, act: () -> Unit) = FrameLayout(context).apply {
-        isFocusable = true; isClickable = true
-        contentDescription = description
-        background = ripple(null, dp(20f).toFloat(), oval = true)
-        addView(ImageView(context).apply {
-            setImageResource(icon)
-            imageTintList = ColorStateList.valueOf(color(R.color.ink))
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, FrameLayout.LayoutParams(dp(22f), dp(22f), Gravity.CENTER))
-        setOnClickListener { act() }
     }
 
     private fun textAction(label: String, colorId: Int, act: () -> Unit) = text(label, 13.5f, 650, colorId).apply {

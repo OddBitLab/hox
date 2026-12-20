@@ -170,6 +170,15 @@ class LivePiecesTest {
         assertEquals(DictationLanguage.English, bench.finish()!!.heard.spoken)
     }
 
+    @Test fun theJoinedLanguageComesFromAllTheText() {
+        // The longest piece read as French on its own short text, but the whole text reads English.
+        val bench = Bench(threeParts,
+            texts = listOf("see you tomorrow", "call me tomorrow", "thanks"),
+            spoken = listOf(DictationLanguage.English, DictationLanguage.French, DictationLanguage.English))
+        bench.record()
+        assertEquals(DictationLanguage.English, bench.finish()!!.heard.spoken)
+    }
+
     @Test fun speechIsFoundAsARecordingsIs() {
         val pcm = ShortArray(32_000) + Utterance().say(2_000, 0).pcm() + ShortArray(16_000)
         assertEquals(32_000 - 16 * SPEECH_LEAD_MS..64_000 + 8_000 - 1, speechIn(pcm, 0, pcm.size)!!.let { it.first..it.last })

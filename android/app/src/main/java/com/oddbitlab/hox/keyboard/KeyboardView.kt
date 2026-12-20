@@ -64,6 +64,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
     fun notice(notice: StripNotice?) = strip.notice(notice)
     /** The strip's notice showing now, if any. */
     val shownNotice get() = strip.shownNotice
+    /** Whether the strip holds Undo dictation now, even while a note or notice has the line. */
+    val showingUndo get() = strip.showingUndo
+    /** The dictation's note the strip's line holds, or null when it holds the idle hint. */
+    val shownNote get() = strip.shownNote
     /** Android's inline autofill suggestions (the service's own views) in the strip's word slots. */
     fun inlineSuggestions(unpinned: List<View>, pinned: List<View>) =
         strip.inlineSuggestions(unpinned, pinned)
@@ -143,7 +147,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
             recording(from) && !recording(to) -> Tap.End
             else -> return
         }
-        tap(context, ime.feedback.haptics, cue)
+        tap(context, ime.feedback.haptics, cue, own = ime.feedback.hapticsOwn)
     }
     /** Labs › Keyboard › Hox key on the left changed: the strip moves its Hox key to that end. */
     fun hexKeySideChanged() = strip.placeHexKey()

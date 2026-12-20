@@ -1,0 +1,49 @@
+--- a/src/transcribe.cpp
++++ b/src/transcribe.cpp
+@@ -17,8 +17,6 @@
+ 
+ #include "transcribe.h"
+ 
+-#include "arch/silero_vad/silero_vad.h"
+-#include "arch/whisper/bin_load.h"
+ #include "ggml-backend.h"
+ #include "ggml.h"  // ggml_log_set: route ggml diagnostics into our sink
+ #include "transcribe-abi.h"
+@@ -1120,7 +1118,6 @@
+         return TRANSCRIBE_ERR_FILE_NOT_FOUND;
+     }
+     uint32_t magic      = 0;
+-    bool     silero_bin = false;
+     {
+         std::ifstream fin(transcribe::path_from_utf8(path), std::ios::binary);
+         if (!fin) {
+@@ -1134,27 +1131,11 @@
+             return TRANSCRIBE_ERR_GGUF;
+         }
+         magic = uint32_t(bytes[0]) | uint32_t(bytes[1]) << 8 | uint32_t(bytes[2]) << 16 | uint32_t(bytes[3]) << 24;
+-        if (magic == 0x67676d6cu) {
+-            // A bounded tag sniff, never an extension check. Whisper's first
+-            // hparam can equal 10, so require the complete Silero tag as well.
+-            char tag[sizeof("silero-16k") - 1];
+-            if (fin.read(reinterpret_cast<char *>(bytes), sizeof(bytes)) && bytes[0] == sizeof(tag) && bytes[1] == 0 &&
+-                bytes[2] == 0 && bytes[3] == 0 && fin.read(tag, sizeof(tag))) {
+-                silero_bin = std::memcmp(tag, "silero-16k", sizeof(tag)) == 0;
+-            }
+-        }
+     }
+ 
+     if (magic == 0x67676d6cu) {
+-        auto header = [&](transcribe_model ** out) {
+-            return silero_bin ? transcribe::silero_vad::load_from_bin_header(path, out) :
+-                                transcribe::whisper::load_from_bin_header(path, out);
+-        };
+-        auto weights = [&](transcribe_model * model) {
+-            return silero_bin ? transcribe::silero_vad::load_from_bin_weights(params, model) :
+-                                transcribe::whisper::load_from_bin_weights(params, model);
+-        };
+-        return load_phases(params, header, weights, out_model);
++        // Hex for Android loads Whisper and Silero .bin models through libhexspeech.so only.
++        return TRANSCRIBE_ERR_UNSUPPORTED_ARCH;
+     }
+ 
+     // Header-only GGUF inspection. The Loader is stack-allocated; if

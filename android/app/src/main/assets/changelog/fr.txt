@@ -1,3 +1,30 @@
+# 0.3.23
+[New]
+- Une page Vibration et son : Hox peut vibrer et cliquer par lui-même, avec des choix de force et de volume, et la page dit quand Ne pas déranger ou une sonnerie à volume zéro rend les touches muettes.
+- Une page Mes mots rassemble noms et termes, remplacements, ce que Hox a appris de vos corrections, et le dictionnaire personnel d'Android.
+- Corriger à la voix : dites seulement « efface le dernier mot », « efface la dernière phrase », « efface ça », « annule ça » ou « tout sélectionner ». Vous pouvez désactiver cette option dans Dictée.
+- Choisissez combien de temps Hox garde ce que vous copiez : de 10 minutes à 30 jours, ou jusqu'à ce que vous le supprimiez. C'est 1 heure tant que vous n'y touchez pas.
+- La recherche et les suggestions d'emoji marchent en français quand vous écrivez en français.
+- Quand Hox n'est pas sûr d'avoir entendu quelqu'un, il propose les mots au-dessus des touches au lieu de les écrire.
+[Better]
+- Les réglages s'appliquent dès que vous les changez : disposition du clavier, correction automatique, symboles sur les touches de lettres, suggestions du gestionnaire de mots de passe.
+[Fixed]
+- Une dictée proposée survit à la fermeture du clavier, à la rotation de l'écran et au retour en arrière.
+- La frappe remplace beaucoup moins souvent un mot juste par un autre, et les adresses, domaines et noms de fichiers gardent leurs points et leurs majuscules.
+- Dire une heure puis la reprendre fonctionne, et « euh » reste quand Nettoyer ce que je dis est désactivé.
+- Un appel décroché, un casque déconnecté ou un micro perdu pendant une dictée la termine et garde les mots déjà dits.
+- Un doigt qui tremble sur une lettre écrit cette lettre et non un mot glissé, et glisser hors de la touche Effacer l'arrête.
+- Ce que vous copiez dans un onglet privé du navigateur n'est plus gardé dans l'historique du presse-papiers.
+- Un téléchargement de mise à jour qui échoue ne fait plus planter l'appli, et une mise à jour de modèle peut être annulée pendant son téléchargement.
+- Une mise à jour de modèle attend le Wi-Fi, sauf si vous choisissez les données mobiles, et un seul modèle se télécharge à la fois.
+- Une longue dictée ne perd plus son modèle vocal en cours de route, et un téléchargement de modèle bloqué repart de zéro quand vous réessayez.
+[Changed]
+- Les réglages sont réorganisés en Dictée, Clavier, Mes mots, À propos et aide, et Plus d'options.
+- Le petit modèle Whisper n'est plus appelé intégré, et sans modèle vocal installé Hox vous demande d'en télécharger un.
+- Le français vous vouvoie partout maintenant, installation comprise.
+[Worse or removed]
+- La page Labs a disparu : ses interrupteurs ont rejoint Plus d'options ou gardent le réglage qu'ils avaient, et la disposition arabe n'est plus proposée.
+
 # 0.3.22
 [Better]
 - La voix chuchotée ou faible est mieux reconnue.
@@ -15,11 +42,11 @@
 [Fixed]
 - Après avoir autorisé l’installation d’apps inconnues, la mise à jour continue toute seule.
 [Changed]
-- Toucher Mise à jour disponible dans les réglages remonte maintenant jusqu’à la carte de mise à jour et son bouton Télécharger.
+- Toucher « Mise à jour disponible » dans les réglages fait maintenant défiler l’écran jusqu’à la carte de mise à jour et son bouton Télécharger.
 
 # 0.3.19
 [Fixed]
-- Installer la mise à jour ouvre maintenant l’installateur sur plus de téléphones, et la carte de mise à jour a un bouton pour prendre l’app sur le site.
+- Installer la mise à jour ouvre maintenant l’installateur sur plus de téléphones, et la carte de mise à jour a un bouton pour télécharger l’app depuis le site.
 
 # 0.3.18
 [Changed]
@@ -28,16 +55,16 @@
 
 # 0.3.17
 [New]
-- Une installation guidée repensée passe par l’information, le micro, la liste du clavier, la disposition du clavier, les photos et le presse-papiers, Mox et un premier essai avec ta voix.
-- Des cartes de disposition te permettent de choisir QWERTY, AZERTY, QWERTZ ou une autre disposition avec un aperçu de la première rangée de touches, dans l’installation et dans les réglages.
-- L’installation propose une étape en option pour autoriser l’accès aux photos pour tes captures d’écran et images récentes.
+- Une installation guidée repensée passe par l’information, le micro, la liste du clavier, la disposition du clavier, les photos et le presse-papiers, Mox et un premier essai avec votre voix.
+- Des cartes de disposition vous permettent de choisir QWERTY, AZERTY, QWERTZ ou une autre disposition avec un aperçu de la première rangée de touches, dans l’installation et dans les réglages.
+- L’installation propose une étape en option pour autoriser l’accès aux photos pour vos captures d’écran et images récentes.
 - Un nouveau réglage permet d’afficher le presse-papiers et les propositions de collage dans les champs de mot de passe (désactivé par défaut ; les mots de passe et éléments sensibles ne sont toujours jamais enregistrés).
 - Mox est le modèle vocal conseillé et peut être téléchargé pendant l’installation avec barre de progression, pause, reprise et nouvel essai.
 - Une carte Nouveautés apparaît une fois après une mise à jour.
 - Les réglages ont une page À propos avec le journal des versions, les crédits et l’information sur la garantie.
 - Les réglages ont une page Modèles qui montre l’espace utilisé par les modèles vocaux.
 - Les modèles vocaux téléchargés qui ne sont pas actifs peuvent être supprimés après confirmation.
-- Hox vérifie les mises à jour signées de l’app et de Mox au plus une fois par jour, jamais sur les données mobiles. Tu peux essayer les nouvelles versions en avance ou revenir au Mox précédent.
+- Hox vérifie les mises à jour signées de l’app et de Mox au plus une fois par jour, jamais sur les données mobiles. Vous pouvez essayer les nouvelles versions en avant-première ou revenir au Mox précédent.
 [Better]
 - L’installation et tous les écrans de réglages adoptent un style Material 3 plus clair avec des cartes regroupées, des icônes, des interrupteurs et des boutons bien centrés.
 - L’installation reprend à la première étape inachevée, gère le retour en arrière sans rien perdre et avance toute seule dès que le micro ou le clavier est prêt.
@@ -45,9 +72,9 @@
 - Les fichiers Mox téléchargés sont vérifiés avant que Hox les utilise.
 - Quand un nouveau modèle a marché une fois, Hox peut proposer de supprimer les anciens fichiers qu’il remplace.
 [Fixed]
-- L’espace vide sous le clavier à la première ouverture avec la navigation à 3 boutons, l’ordre des accents sur appui long (accent le plus courant en premier, chiffre à la fin), ainsi que la compacité de l’étape disposition et l’icône de la touche Hox sur l’écran d’essai.
-- La barre de progression de l’installation, les textes parasites et le message de réussite affiché trop tôt sur l’écran d’essai.
-- La transcription s’arrête plus correctement.
+- Correction de l’espace vide sous le clavier à la première ouverture avec la navigation à 3 boutons, de l’ordre des accents sur appui long (accent le plus courant en premier, chiffre à la fin), ainsi que de la compacité de l’étape disposition et de l’icône de la touche Hox sur l’écran d’essai.
+- Correction de la barre de progression de l’installation, des textes parasites et du message de réussite affiché trop tôt sur l’écran d’essai.
+- La dictée s’arrête de façon plus fiable.
 - Les couleurs du clavier suivent le thème pendant que le clavier est ouvert.
 - Une proposition de texte copié reste présente quand le clavier est recréé.
 - Les suggestions du gestionnaire de mots de passe ont maintenant la même hauteur que les autres puces.

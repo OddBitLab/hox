@@ -1,6 +1,7 @@
 package com.oddbitlab.hox
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -26,7 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 class SettingsAboutPageTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun settingsHomeShowsAboutWithoutPrivacyAndAboutRowAndAllPrivacySubpagesRemainReachable() {
+    @Test fun homeShowsAboutAndHelpAndAllItsSubpagesRemainReachable() {
         val context = compose.activity
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         WhatsNewStore(context).noteCurrent(info.longVersionCode)
@@ -48,52 +49,58 @@ class SettingsAboutPageTest {
                     cancel = {},
                     clear = {},
                     setupPage = {},
-                    systemSettings = {},
                 )
             }
         }
 
-        // Settings home keeps only About, not the duplicate "Privacy & about" row.
+        // Settings home keeps only About and help, not the old duplicate "Privacy & about" row.
         compose.onAllNodesWithText("Privacy & about").assertCountEquals(0)
-        compose.onNodeWithText("About").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("About and help").performScrollTo().assertIsDisplayed().performClick()
         compose.waitForIdle()
 
-        // About page shows the Privacy section with its statement and all links.
-        compose.onNodeWithText("Privacy").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Your voice and words stay on this phone").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("What Hox keeps on this phone").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Privacy policy").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Open-source licenses").performScrollTo().assertIsDisplayed()
+        // About and help shows its rows and the version line.
+        compose.onNodeWithText("Updates").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("What’s new").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Run setup again").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Report a problem").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("What Hox keeps").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Licences").performScrollTo().assertIsDisplayed()
 
-        // What Hox keeps on this phone opens and Back returns to About.
-        compose.onNodeWithText("What Hox keeps on this phone").performScrollTo().performClick()
+        // What Hox keeps opens with the kept options and the policy link, and Back returns to About and help.
+        compose.onNodeWithText("What Hox keeps").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("What Hox keeps on this phone").assertIsDisplayed()
+        compose.onNodeWithText("What Hox keeps").assertIsDisplayed()
+        compose.onNodeWithText("Learn from my fixes").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Clipboard history").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Privacy").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Report a problem").performScrollTo().assertIsDisplayed()
 
-        // Privacy policy opens and Back returns to About.
+        // What Hox keeps › Privacy policy opens and Back returns to What Hox keeps.
+        compose.onNodeWithText("What Hox keeps").performScrollTo().performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Privacy policy").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Privacy policy").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Privacy").performScrollTo().assertIsDisplayed()
-
-        // Open-source licenses and an individual licence file open, and Back steps back to About.
-        compose.onNodeWithText("Open-source licenses").performScrollTo().performClick()
+        compose.onNodeWithText("What Hox keeps").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Open-source licenses").assertIsDisplayed()
+
+        // Licences and an individual licence file open, and Back steps back to About and help.
+        compose.onNodeWithText("Licences").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Licences").assertIsDisplayed()
         val firstLicence = context.assets.list("licenses").orEmpty().filter { it != "credits.txt" }.sorted().first()
         compose.onNodeWithText(firstLicence).performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithText(firstLicence).assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Open-source licenses").assertIsDisplayed()
+        compose.onNodeWithText("Licences").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Privacy").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Report a problem").performScrollTo().assertIsDisplayed()
     }
 }

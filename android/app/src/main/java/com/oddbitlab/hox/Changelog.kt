@@ -12,6 +12,10 @@ internal enum class ChangeSection(val wire: String) {
 
 internal data class ChangelogEntry(val version: String, val sections: Map<ChangeSection, List<String>>) {
     val empty get() = sections.values.all { it.isEmpty() }
+
+    /** Whether this entry is the running version's: a suffix after the first "-" (test, preview) is ignored,
+     * so "0.3.23-test" finds the "0.3.23" entry. */
+    fun matchesVersion(versionName: String) = version.substringBefore('-') == versionName.substringBefore('-')
 }
 
 internal fun parseChangelog(text: String): List<ChangelogEntry> {
@@ -49,8 +53,12 @@ internal object Changelog {
         return runCatching { parseChangelog(context.assets.open(asset).bufferedReader().use { it.readText() }) }
             .getOrDefault(emptyList())
     }
-    fun current(context: Context, versionName: String) = load(context).firstOrNull { it.version == versionName }
+    fun current(context: Context, versionName: String) = load(context).firstOrNull { it.matchesVersion(versionName) }
 }
+
+/** The privacy policy asset for the phone's language, picked the way [Changelog.load] picks the changelog. */
+internal fun privacyPolicyAsset() =
+    if (Locale.getDefault().language == Locale.FRENCH.language) "privacy-policy-fr.txt" else "privacy-policy.txt"
 
 internal class WhatsNewStore(context: Context) {
     private val prefs = context.getSharedPreferences("whatsNew", Context.MODE_PRIVATE)
@@ -62,6 +70,11 @@ internal class WhatsNewStore(context: Context) {
         prefs.edit().putLong("seenVersionCode", versionCode).putLong("shownVersionCode", versionCode).apply()
         return !shown
     }
-    fun dismiss() = prefs.edit().putBoolean("dismissed.${prefs.getLong("seenVersionCode", -1L)}", true).apply()
-    fun dismissed(versionCode: Long) = prefs.getBoolean("dismissed.$versionCode", false)
+    /** The card's Got it action; a dismissal is not read anywhere, so it stores nothing. */
+    fun dismiss() = Unit
 }
+
+/** The What's New card's decision, in the order that matters: the entry check comes first, so a version
+ * whose entry is missing is not marked shown and can still show its card once an entry exists. */
+internal fun whatsNewShown(store: WhatsNewStore, versionCode: Long, hasEntry: Boolean): Boolean =
+    hasEntry && store.shouldShow(versionCode)

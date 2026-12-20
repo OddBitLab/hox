@@ -3,17 +3,23 @@ package com.oddbitlab.hox.typing
 import android.content.res.AssetManager
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
+import java.io.InputStream
 import java.io.Reader
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
+import java.security.MessageDigest
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.GZIPInputStream
 
 /** HXTM v3: sorted letter-code spellings, quantized unigram costs and CSR bigram rows.
  * All large tables stay in the read-only file mapping, including when mapped inside the APK. */
 internal class TypingModel private constructor(private val data: ByteBuffer, val language: String,
                                               private val validWords: ByteBuffer?, list: Reader,
-                                              val capitals: Capitals? = null, val spellings: Spellings? = null) : Lexicon {
+                                              val capitals: Capitals? = null, val spellings: Spellings? = null,
+                                              val keep: KeepList? = null) : Lexicon {
     private fun u8(pos: Int) = data.get(pos).toInt() and 255
     private fun int(pos: Int) = data.getInt(pos)
     val words = int(8)
@@ -248,6 +254,12 @@ internal class TypingModel private constructor(private val data: ByteBuffer, val
      * (SCOWL for English, the books' attested spellings for the others), or a name the capitals
      * list has. */
     fun known(word: String) = validLiteral(word) || (capitals?.percent(word) ?: -1) >= 0
+    /** Whether space never rewrites `word` (lowercase) into another word: a brand, name, tech term or
+     * slang spelling the keep list has, typed exactly as intended. */
+    fun kept(word: String) = keep?.kept(word) == true
+    /** Whether `word` (lowercase) never takes a capital from the name-share list alone: an ordinary
+     * word that shares its spelling with a name. Own spellings still apply. */
+    fun neverCapital(word: String) = keep?.neverCapital(word) == true
     fun index(word: String): Int {
         val r = range(word); val a = (r ushr 32).toInt()
         return if (r != 0L && length(a) == word.length) a else -1
@@ -279,43 +291,249 @@ internal class TypingModel private constructor(private val data: ByteBuffer, val
     }
     companion object {
         private const val UNCOUNTED = 256
-        private val sharedAssets = HashMap<String, TypingModel>()
-        /** Process-shared read-only asset model, so the keyboard and SpeechModel share one mapping of en.hextm. */
-        @Synchronized fun sharedAsset(assets: AssetManager, language: String): TypingModel {
-            // A build that ships only some typing models (Hox slim: English and French) types another layout with English's.
-            val shipped = language + ".hextm" in assets.list("typing").orEmpty()
-            val name = if (shipped) language else "en"
-            return sharedAssets.getOrPut(name) { asset(assets, name) }
+        private const val EXTRACT_DIR = "typing"
+        private const val STAMP_FILE = ".stamp"
+        private val PACK_EXTENSIONS = listOf("hextm", "valid", "capitals", "spellings", "keep")
+        private val LANG_DIR_PATTERN = Regex("[a-z]{2,3}")
+        private val SHA256_RE = Regex("^[0-9a-f]{64}$")
+        private data class AssetIndex(
+            val names: Set<String>,
+            val digests: Map<String, String>,
+            val hasPack: ConcurrentHashMap<String, Boolean> = ConcurrentHashMap(),
+        )
+        private val assetIndexes = WeakHashMap<AssetManager, AssetIndex>()
+        private val packLocks = ConcurrentHashMap<String, Any>()
+        private val sharedAssets = ConcurrentHashMap<String, TypingModel>()
+        private val failedExtractions = ConcurrentHashMap.newKeySet<String>()
+
+        @Synchronized private fun assetIndex(assets: AssetManager): AssetIndex =
+            assetIndexes.getOrPut(assets) {
+                val names = assets.list("typing").orEmpty().toSet()
+                val digests = if ("SHA256SUMS" in names) {
+                    runCatching {
+                        assets.open("typing/SHA256SUMS").bufferedReader().use { parseSha256Sums(it.readText()) }
+                    }.getOrDefault(emptyMap())
+                } else emptyMap()
+                AssetIndex(names, digests)
+            }
+
+        /** Parses a SHA256SUMS manifest, accepting GNU binary-mode `*name` entries and ignoring malformed lines. */
+        internal fun parseSha256Sums(text: String): Map<String, String> =
+            text.lineSequence()
+                .map { it.trim().split(Regex("\\s+"), limit = 2) }
+                .filter { it.size == 2 }
+                .mapNotNull { (rawHash, rawName) ->
+                    val hash = rawHash.lowercase()
+                    val name = rawName.trim().removePrefix("*")
+                    if (SHA256_RE.matches(hash) && name.isNotEmpty()) name to hash else null
+                }
+                .toMap()
+
+        internal fun parseSha256Sums(text: String, language: String): Map<String, String> =
+            languageDigests(parseSha256Sums(text), language)
+
+        private fun languageDigests(all: Map<String, String>, language: String): Map<String, String> =
+            all.filterKeys { it.startsWith("$language.") }
+
+        private fun packFileNames(names: Set<String>, language: String): List<String> =
+            PACK_EXTENSIONS.mapNotNull { ext ->
+                val base = "$language.$ext"
+                if ("$base.hgz" in names || base in names) base else null
+            }
+
+        private fun packStamp(fileNames: Collection<String>, expectedDigests: Map<String, String>): String =
+            fileNames.sorted().joinToString("\n") { name -> "$name:${expectedDigests[name] ?: "unstamped"}" }
+
+        private fun isStampReady(packDir: File, fileNames: Collection<String>, expectedDigests: Map<String, String>): Boolean {
+            val stampFile = File(packDir, STAMP_FILE)
+            return stampFile.isFile &&
+                runCatching { stampFile.readText() }.getOrNull() == packStamp(fileNames, expectedDigests) &&
+                fileNames.all { File(packDir, it).let { f -> f.isFile && f.length() > 0 } }
         }
+
+        /** True when [language] ships either raw (`<lang>.hextm`) or compressed (`<lang>.hextm.hgz`) in assets/typing. */
+        fun hasPack(assets: AssetManager, language: String): Boolean {
+            val index = assetIndex(assets)
+            return index.hasPack.getOrPut(language) {
+                "$language.hextm" in index.names || "$language.hextm.hgz" in index.names
+            }
+        }
+
+        /** True after extracting [language] failed once in this process, so the keyboard stops retrying. */
+        fun hasFailedExtraction(language: String): Boolean = language in failedExtractions
+
+        internal fun resetExtractionFailuresForTest() {
+            failedExtractions.clear()
+        }
+
+        /** True when [language] can load immediately without decompressing a `.hgz` pack on the calling thread. */
+        fun isPackReady(assets: AssetManager, language: String, extractRoot: File): Boolean {
+            val index = assetIndex(assets)
+            if ("$language.hextm" in index.names) return true
+            if (sharedAssets.containsKey(language)) return true
+            if (language in failedExtractions) return false
+            if ("$language.hextm.hgz" !in index.names) return false
+            val fileNames = packFileNames(index.names, language)
+            val expectedDigests = languageDigests(index.digests, language)
+            return isStampReady(File(File(extractRoot, EXTRACT_DIR), language), fileNames, expectedDigests)
+        }
+
+        internal fun extractOrRememberFailure(language: String, extract: () -> File): File {
+            val lock = packLocks.getOrPut(language) { Any() }
+            synchronized(lock) {
+                if (language in failedExtractions) throw IOException("Typing pack extraction previously failed: $language")
+                return try {
+                    extract()
+                } catch (e: Exception) {
+                    failedExtractions += language
+                    throw e
+                }
+            }
+        }
+
+        /** Process-shared read-only asset model, so the keyboard and SpeechModel share one mapping of en.hextm.
+         * Languages shipped compressed (`<lang>.hextm.hgz`) are unpacked once into [extractRoot]/typing/<lang>/. */
+        fun sharedAsset(assets: AssetManager, language: String, extractRoot: File): TypingModel {
+            val index = assetIndex(assets)
+            val names = index.names
+            val raw = "$language.hextm" in names
+            val compressed = !raw && "$language.hextm.hgz" in names
+            val name = if (raw || compressed) language else "en"
+            sharedAssets[name]?.let { return it }
+            val lock = packLocks.getOrPut(name) { Any() }
+            synchronized(lock) {
+                sharedAssets[name]?.let { return it }
+                val model = if ("$name.hextm" in names) {
+                    asset(assets, name)
+                } else {
+                    val file = extractOrRememberFailure(name) { extractPack(assets, index, name, extractRoot) }
+                    assets.open("typing/never-suggest.tsv").bufferedReader().use { list ->
+                        openFile(file, name, list)
+                    }
+                }
+                sharedAssets[name] = model
+                return model
+            }
+        }
+
+        private fun extractPack(assets: AssetManager, index: AssetIndex, language: String, extractRoot: File): File {
+            val names = index.names
+            val sources = LinkedHashMap<String, () -> InputStream>()
+            for (ext in PACK_EXTENSIONS) {
+                val base = "$language.$ext"
+                when {
+                    "$base.hgz" in names -> sources[base] = { GZIPInputStream(assets.open("typing/$base.hgz")) }
+                    base in names -> sources[base] = { assets.open("typing/$base") }
+                }
+            }
+            if ("$language.hextm" !in sources) throw IOException("Missing typing pack: $language")
+            val digests = languageDigests(index.digests, language)
+            return unpackPack(File(File(extractRoot, EXTRACT_DIR), language), language, sources, digests)
+        }
+
+        internal fun unpackPack(packDir: File, language: String, sources: Map<String, () -> InputStream>,
+                                expectedDigests: Map<String, String>): File {
+            require("$language.hextm" in sources) { "Missing $language.hextm in pack" }
+            val stamp = packStamp(sources.keys, expectedDigests)
+            val stampFile = File(packDir, STAMP_FILE)
+            if (isStampReady(packDir, sources.keys, expectedDigests)) return File(packDir, "$language.hextm")
+            packDir.mkdirs()
+            val tmpFiles = ArrayList<File>()
+            try {
+                for ((name, open) in sources) {
+                    val temp = File(packDir, "$name.tmp")
+                    tmpFiles += temp
+                    val digest = expectedDigests[name]?.let { MessageDigest.getInstance("SHA-256") }
+                    open().use { input ->
+                        temp.outputStream().use { out ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                digest?.update(buffer, 0, read)
+                                out.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                    if (digest != null) {
+                        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                        if (actual != expectedDigests[name]) throw IOException("Typing pack checksum mismatch: $name")
+                    }
+                    val target = File(packDir, name)
+                    if (target.exists()) target.delete()
+                    if (!temp.renameTo(target)) throw IOException("Failed to install typing file: $name")
+                    tmpFiles.remove(temp)
+                }
+                val stampTmp = File(packDir, "$STAMP_FILE.tmp")
+                tmpFiles += stampTmp
+                stampTmp.writeText(stamp)
+                if (stampFile.exists()) stampFile.delete()
+                if (!stampTmp.renameTo(stampFile)) throw IOException("Failed to write typing pack stamp: $language")
+                tmpFiles.remove(stampTmp)
+                val keepNames = sources.keys + STAMP_FILE
+                packDir.listFiles().orEmpty().forEach { if (it.isFile && it.name !in keepNames) it.delete() }
+            } catch (e: Exception) {
+                tmpFiles.forEach { it.delete() }
+                throw e
+            }
+            return File(packDir, "$language.hextm")
+        }
+
+        /** Removes unpacked typing packs under [extractRoot]/typing/ that are not in [keepLanguages]. */
+        fun keepExtracted(extractRoot: File, keepLanguages: Set<String>) =
+            keepExtracted(extractRoot) { keepLanguages }
+
+        /** Removes unpacked typing packs under [extractRoot]/typing/, re-checking [keepLanguages] under the pack lock. */
+        fun keepExtracted(extractRoot: File, keepLanguages: () -> Set<String>) {
+            val root = File(extractRoot, EXTRACT_DIR)
+            root.listFiles().orEmpty().forEach { entry ->
+                if (entry.isDirectory && LANG_DIR_PATTERN.matches(entry.name) && entry.name !in keepLanguages()) {
+                    val lock = packLocks.getOrPut(entry.name) { Any() }
+                    synchronized(lock) {
+                        if (entry.name !in keepLanguages()) {
+                            entry.deleteRecursively()
+                            sharedAssets.remove(entry.name)
+                        }
+                    }
+                }
+            }
+        }
+
         private fun mapped(channel: FileChannel, offset: Long, size: Long): ByteBuffer {
             require(size in 1L..32_000_000L)
             return channel.map(FileChannel.MapMode.READ_ONLY, offset, size).order(ByteOrder.LITTLE_ENDIAN)
         }
         private fun open(model: ByteBuffer, language: String, valid: ByteBuffer?, list: Reader, capitals: ByteBuffer?,
-                         spellings: ByteBuffer?): TypingModel {
+                         spellings: ByteBuffer?, keep: ByteBuffer?): TypingModel {
             require(model.limit() >= 36 && model.getInt(20) in 1..250)
-            for (sidecar in listOfNotNull(valid, capitals, spellings)) require(sidecar.get(sidecar.limit() - 1) == 10.toByte())
-            return TypingModel(model, language, valid, list, capitals?.let(::Capitals), spellings?.let(::Spellings))
+            for (sidecar in listOfNotNull(valid, capitals, spellings, keep)) require(sidecar.get(sidecar.limit() - 1) == 10.toByte())
+            return TypingModel(model, language, valid, list, capitals?.let(::Capitals), spellings?.let(::Spellings),
+                keep?.let(::KeepList))
+        }
+        private fun openFile(file: File, language: String, list: Reader): TypingModel {
+            fun read(f: File) = FileInputStream(f).use { mapped(it.channel, 0, f.length()) }
+            val valid = File(file.parentFile, language + ".valid").takeIf { it.isFile }?.let(::read)
+            val capitals = File(file.parentFile, language + ".capitals").takeIf { it.isFile }?.let(::read)
+            val spellings = File(file.parentFile, language + ".spellings").takeIf { it.isFile }?.let(::read)
+            val keep = File(file.parentFile, language + ".keep").takeIf { it.isFile }?.let(::read)
+            return open(read(file), language, valid, list, capitals, spellings, keep)
         }
         fun asset(assets: AssetManager, language: String): TypingModel {
             fun read(name: String) = assets.openFd("typing/" + name).use { fd ->
                 FileInputStream(fd.fileDescriptor).use { mapped(it.channel, fd.startOffset, fd.declaredLength) }
             }
-            val names = assets.list("typing").orEmpty()
+            val names = assetIndex(assets).names
             val capitals = if (language + ".capitals" in names) read(language + ".capitals") else null
             val valid = if (language + ".valid" in names) read(language + ".valid") else null
             val spellings = if (language + ".spellings" in names) read(language + ".spellings") else null
+            val keep = if (language + ".keep" in names) read(language + ".keep") else null
             return assets.open("typing/never-suggest.tsv").bufferedReader().use { list ->
-                open(read(language + ".hextm"), language, valid, list, capitals, spellings)
+                open(read(language + ".hextm"), language, valid, list, capitals, spellings, keep)
             }
         }
         fun file(file: File, language: String): TypingModel {
-            fun read(f: File) = FileInputStream(f).use { mapped(it.channel, 0, f.length()) }
-            val valid = File(file.parentFile, language + ".valid").takeIf { it.isFile }?.let(::read)
-            val capitals = File(file.parentFile, language + ".capitals").takeIf { it.isFile }?.let(::read)
-            val spellings = File(file.parentFile, language + ".spellings").takeIf { it.isFile }?.let(::read)
             return File(file.parentFile, "never-suggest.tsv").bufferedReader().use { list ->
-                open(read(file), language, valid, list, capitals, spellings)
+                openFile(file, language, list)
             }
         }
     }

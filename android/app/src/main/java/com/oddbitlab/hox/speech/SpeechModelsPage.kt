@@ -64,19 +64,26 @@ internal fun readableVariant(variant: String) = variant.split('-', '_').filter {
 }
 internal fun validModelName(name: String) = name.trim().length in 1..60
 
+internal fun modelJobProblemRes(problem: ModelJobProblem) = when (problem) {
+    ModelJobProblem.ReadFailed -> R.string.custom_model_read_failed
+    ModelJobProblem.NotGguf -> R.string.custom_model_bad_file
+    ModelJobProblem.WrongArchitecture -> R.string.custom_model_wrong_architecture
+    ModelJobProblem.Space -> R.string.custom_model_no_space
+    ModelJobProblem.TooLarge -> R.string.link_too_large_title
+    ModelJobProblem.OldProcessor -> R.string.custom_model_old_processor
+    else -> R.string.link_problem_title
+}
+
 /** Settings › Dictation › Speech models. Production supplies the state so tests can draw every row and dialog. */
 @Composable
 internal fun SpeechModelsPage(
     importedModels: List<ImportedModel>,
     activeModel: ActiveSpeechModel,
-    english: ModelStore.State,
-    englishSize: Int,
     whisper: ModelStore.State,
     tinyBundled: Boolean,
     importJob: ModelImportJob.State,
     moxAction: () -> Unit,
     chooseModel: (SpeechModelKind, String?) -> Unit,
-    englishAction: () -> Unit,
     whisperAction: () -> Unit,
     chooseFile: () -> Unit,
     openLink: () -> Unit,
@@ -86,6 +93,8 @@ internal fun SpeechModelsPage(
     modelUpdate: UpdateCenter.ModelOffer? = null,
     modelUpdateJob: ModelUpdateJob.State = ModelUpdateJob.State.Idle,
     modelUpdateAction: () -> Unit = {},
+    modelUpdateMobileData: () -> Unit = {},
+    modelUpdateCancel: () -> Unit = {},
     modelUpdateKeep: () -> Unit = {},
     modelUpdateDiscard: () -> Unit = {},
     rollbackLabel: String? = null,
@@ -94,7 +103,10 @@ internal fun SpeechModelsPage(
     storageTotalMb: Int? = null,
     downloadedBuiltins: Map<SpeechModelKind, Int> = emptyMap(),
     deleteBuiltin: (SpeechModelKind) -> Unit = {},
+    parakeetSupported: Boolean = true,
     header: @Composable () -> Unit = {},
+    importMobileData: () -> Unit = {},
+    importBusy: Boolean = false,
 ) {
     var menuFor by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<ImportedModel?>(null) }
@@ -108,16 +120,38 @@ internal fun SpeechModelsPage(
     Section(stringResource(R.string.speech_models_yours))
     Card(mod = Modifier.testTag("speech-models-yours")) {
         if (sortedImported.none { Mox.isMox(it) }) {
-            BuiltinRow("Mox", stringResource(R.string.speech_model_mox_detail, Mox.megabytes), false,
-                stringResource(R.string.setup_mox_download), moxAction)
+            // A Mox download started here or in setup: the row says how it goes and keeps its one action.
+            val moxJob = if (parakeetSupported) importJob.asMoxJob() else null
+            BuiltinRow("Mox",
+                when (moxJob) {
+                    is ModelImportJob.State.Copying -> stringResource(R.string.setup_mox_downloading, Mox.percent(moxJob.copiedBytes))
+                    is ModelImportJob.State.WaitingForWifi -> stringResource(R.string.setup_mox_waiting_wifi)
+                    is ModelImportJob.State.Failed -> stringResource(moxFailureRes(moxJob.problem))
+                    else -> if (parakeetSupported) stringResource(R.string.speech_model_mox_detail, Mox.megabytes)
+                        else stringResource(R.string.custom_model_old_processor)
+                },
+                false,
+                when (moxJob) {
+                    is ModelImportJob.State.Copying -> stringResource(R.string.words_cancel)
+                    is ModelImportJob.State.WaitingForWifi -> stringResource(R.string.model_use_mobile_data)
+                    is ModelImportJob.State.Failed -> stringResource(R.string.model_try_again)
+                    else -> if (parakeetSupported) stringResource(R.string.setup_mox_download) else null
+                },
+                when (moxJob) {
+                    is ModelImportJob.State.Copying -> cancelImport
+                    is ModelImportJob.State.WaitingForWifi -> importMobileData
+                    is ModelImportJob.State.Failed -> moxAction
+                    else -> if (parakeetSupported) moxAction else ({})
+                })
             if (sortedImported.isNotEmpty()) Rule()
         }
         sortedImported.forEachIndexed { index, model ->
             if (index != 0) Rule()
-            ImportedModelRow(model, activeModel.kind == SpeechModelKind.Custom && activeModel.customId == model.id,
+            ImportedModelRow(model, activeModel.kind == SpeechModelKind.Custom && activeModel.customId == model.id && parakeetSupported,
+                unsupported = !parakeetSupported,
                 menuOpen = menuFor == model.id,
                 openMenu = { menuFor = model.id }, closeMenu = { menuFor = null },
-                choose = { chooseModel(SpeechModelKind.Custom, model.id) },
+                choose = if (parakeetSupported) ({ chooseModel(SpeechModelKind.Custom, model.id) }) else ({}),
                 rename = { menuFor = null; renaming = model },
                 delete = { menuFor = null; deleting = model })
         }
@@ -143,12 +177,20 @@ internal fun SpeechModelsPage(
                 }
             }
             when (val job = modelUpdateJob) {
+                ModelUpdateJob.State.WaitingForWifi -> {
+                    if (!firstRow) Rule()
+                    firstRow = false
+                    ActionRow(stringResource(R.string.model_update_download),
+                        stringResource(R.string.home_model_waiting_wifi),
+                        modelUpdateMobileData, action = stringResource(R.string.model_use_mobile_data))
+                }
                 is ModelUpdateJob.State.Downloading -> {
                     if (!firstRow) Rule()
                 firstRow = false
                     ActionRow(stringResource(R.string.model_update_download),
                         stringResource(R.string.model_update_downloading,
-                            ((job.done + 500_000) / 1_000_000).toString(), ((job.total + 500_000) / 1_000_000).toString()), {})
+                            ((job.done + 500_000) / 1_000_000).toString(), ((job.total + 500_000) / 1_000_000).toString()),
+                        modelUpdateCancel, action = stringResource(R.string.words_cancel))
                 }
                 ModelUpdateJob.State.Validating -> {
                     if (!firstRow) Rule()
@@ -190,68 +232,69 @@ internal fun SpeechModelsPage(
 
     Section(stringResource(R.string.speech_models_builtin))
     Card(mod = Modifier.testTag("speech-models-builtin")) {
-        val englishNote = when (english) {
-            ModelStore.State.Available -> stringResource(R.string.fast_english_download, englishSize)
-            ModelStore.State.WaitingForWifi -> stringResource(R.string.fast_english_waiting_wifi, englishSize)
-            is ModelStore.State.Loading -> stringResource(R.string.fast_english_loading, englishSize, english.percent)
-            is ModelStore.State.Retry -> stringResource(when (english.problem) {
-                ModelStore.Problem.Connection -> R.string.fast_english_no_connection
-                ModelStore.Problem.Space -> R.string.fast_english_no_space
-                ModelStore.Problem.Server -> R.string.fast_english_stopped
-            })
-            ModelStore.State.Ready -> stringResource(R.string.fast_english_ready, englishSize)
-        } + "\n" + stringResource(R.string.speech_model_parakeet_note)
-        val parakeetName = stringResource(R.string.speech_model_parakeet)
-        BuiltinRow(parakeetName, englishNote,
-            activeModel.kind == SpeechModelKind.Parakeet,
-            if (activeModel.kind != SpeechModelKind.Parakeet) modelAction(english)?.let { stringResource(it) } else null,
-            { chooseModel(SpeechModelKind.Parakeet, null); englishAction() },
-            if (activeModel.kind != SpeechModelKind.Parakeet && SpeechModelKind.Parakeet in downloadedBuiltins &&
-                english == ModelStore.State.Ready) ({ deletingBuiltin = SpeechModelKind.Parakeet to parakeetName }) else null,
-            parakeetName)
-        Rule()
+        // Faster English dictation is fixed off, so Parakeet cannot be chosen; Whisper small and tiny stay.
         val whisperSmallName = stringResource(R.string.speech_model_whisper_small)
-        BuiltinRow(whisperSmallName, modelStatus(whisper),
-            activeModel.kind == SpeechModelKind.WhisperSmall,
-            if (activeModel.kind != SpeechModelKind.WhisperSmall) modelAction(whisper)?.let { stringResource(it) } else null,
-            { chooseModel(SpeechModelKind.WhisperSmall, null); whisperAction() },
+        // In use only once its file is here: before that the row offers the download, never a tick.
+        val smallInUse = activeModel.kind == SpeechModelKind.WhisperSmall && whisper == ModelStore.State.Ready
+        BuiltinRow(whisperSmallName,
+            if (whisper == ModelStore.State.Available) stringResource(R.string.model_small_detail, ModelStore.small.megabytes)
+            else modelStatus(whisper),
+            smallInUse,
+            if (!smallInUse) modelAction(whisper)?.let { stringResource(it) } else null,
+            // Until its file is here, the model in use stays in use: a tap only starts the download.
+            { if (whisper == ModelStore.State.Ready) chooseModel(SpeechModelKind.WhisperSmall, null) else whisperAction() },
             if (activeModel.kind != SpeechModelKind.WhisperSmall && SpeechModelKind.WhisperSmall in downloadedBuiltins &&
                 whisper == ModelStore.State.Ready) ({ deletingBuiltin = SpeechModelKind.WhisperSmall to whisperSmallName }) else null,
             whisperSmallName)
         if (tinyBundled) {
             Rule()
-            BuiltinRow(stringResource(R.string.speech_model_whisper_tiny), stringResource(R.string.model_available),
-                activeModel.kind == SpeechModelKind.WhisperTiny, null,
-                { chooseModel(SpeechModelKind.WhisperTiny, null) })
+            // The bundled tiny model is the fallback Whisper small replaces, never a choice of its own: a row that
+            // looked tappable but wrote nothing (or deselected a custom model) was a trap, so it stays static text.
+            BuiltinRow(stringResource(R.string.speech_model_whisper_tiny), stringResource(R.string.speech_model_tiny_note),
+                activeModel.kind == SpeechModelKind.WhisperTiny, null, null)
+        }
+        // An older Hox's English model: no use any more, shown only while its file takes space, to delete it.
+        downloadedBuiltins[SpeechModelKind.Parakeet]?.takeIf { activeModel.kind != SpeechModelKind.Parakeet }?.let { size ->
+            val name = stringResource(R.string.speech_model_parakeet)
+            val ask = { deletingBuiltin = SpeechModelKind.Parakeet to name }
+            Rule()
+            BuiltinRow(name, stringResource(R.string.models_size, size), false, null, ask, ask)
         }
     }
 
     Section(stringResource(R.string.speech_models_add))
     Card(mod = Modifier.testTag("speech-models-actions")) {
-        ActionRow(stringResource(R.string.custom_model_import), stringResource(R.string.custom_model_import_detail), chooseFile)
-        Rule()
-        ActionRow(stringResource(R.string.link_page_title), stringResource(R.string.link_page_detail), openLink)
-        when (val job = importJob) {
-            is ModelImportJob.State.Copying -> if (job.source == ModelImportJob.Source.File) {
-                Rule()
-                ActionRow(stringResource(R.string.custom_model_importing),
-                    job.totalBytes?.let { stringResource(R.string.model_progress_known, job.copiedBytes / 1_000_000f, it / 1_000_000f) }
-                        ?: stringResource(R.string.model_progress_unknown, job.copiedBytes / 1_000_000f),
-                    cancelImport, action = stringResource(R.string.words_cancel))
+        if (!parakeetSupported) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Label(stringResource(R.string.custom_model_old_processor), size = 14, muted = true)
             }
-            is ModelImportJob.State.Failed -> if (job.source == ModelImportJob.Source.File) {
+        } else {
+            ActionRow(stringResource(R.string.custom_model_import), stringResource(R.string.custom_model_import_detail), chooseFile)
+            Rule()
+            ActionRow(stringResource(R.string.link_page_title), stringResource(R.string.link_page_detail), openLink)
+            if (importBusy) {
                 Rule()
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Label(stringResource(when (job.problem) {
-                        ModelJobProblem.ReadFailed -> R.string.custom_model_read_failed
-                        ModelJobProblem.NotGguf -> R.string.custom_model_bad_file
-                        ModelJobProblem.WrongArchitecture -> R.string.custom_model_wrong_architecture
-                        ModelJobProblem.Space -> R.string.custom_model_no_space
-                        else -> R.string.link_problem_title
-                    }), size = 14, muted = true)
+                    Label(stringResource(R.string.model_problem_busy_title), weight = FontWeight.Medium)
+                    Label(stringResource(R.string.model_problem_busy_detail), size = 14, muted = true)
                 }
             }
-            else -> Unit
+            when (val job = importJob) {
+                is ModelImportJob.State.Copying -> if (job.source == ModelImportJob.Source.File) {
+                    Rule()
+                    ActionRow(stringResource(R.string.custom_model_importing),
+                        job.totalBytes?.let { stringResource(R.string.model_progress_known, job.copiedBytes / 1_000_000f, it / 1_000_000f) }
+                            ?: stringResource(R.string.model_progress_unknown, job.copiedBytes / 1_000_000f),
+                        cancelImport, action = stringResource(R.string.words_cancel))
+                }
+                is ModelImportJob.State.Failed -> if (job.source == ModelImportJob.Source.File) {
+                    Rule()
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Label(stringResource(modelJobProblemRes(job.problem)), size = 14, muted = true)
+                    }
+                }
+                else -> Unit
+            }
         }
     }
 
@@ -273,7 +316,8 @@ internal fun SpeechModelsPage(
 }
 
 @Composable
-private fun ImportedModelRow(model: ImportedModel, active: Boolean, menuOpen: Boolean, openMenu: () -> Unit,
+private fun ImportedModelRow(model: ImportedModel, active: Boolean, unsupported: Boolean = false,
+                             menuOpen: Boolean, openMenu: () -> Unit,
                              closeMenu: () -> Unit, choose: () -> Unit, rename: () -> Unit, delete: () -> Unit) {
     val title = modelTitle(model.shownName)
     Column(Modifier.fillMaxWidth()) {
@@ -284,8 +328,9 @@ private fun ImportedModelRow(model: ImportedModel, active: Boolean, menuOpen: Bo
                 Label(breakable(title), weight = FontWeight.Medium)
                 val detail = stringResource(R.string.speech_model_custom_detail,
                     (model.size + 500_000) / 1_000_000, readableVariant(model.variant))
-                Label(if (Mox.isMox(model)) stringResource(R.string.speech_model_recommended) + ", " +
-                    stringResource(R.string.models_size, ((model.size + 500_000) / 1_000_000).toInt()) else detail,
+                Label(if (unsupported) stringResource(R.string.custom_model_old_processor)
+                    else if (Mox.isMox(model)) stringResource(R.string.speech_model_recommended) + ", " +
+                        stringResource(R.string.models_size, ((model.size + 500_000) / 1_000_000).toInt()) else detail,
                     size = 13, muted = true)
             }
             if (active) Image(painterResource(R.drawable.ic_check), stringResource(R.string.speech_model_active),
@@ -318,9 +363,10 @@ private fun MenuItem(text: String, click: () -> Unit) {
 }
 
 @Composable
-private fun BuiltinRow(title: String, note: String, active: Boolean, actionText: String?, choose: () -> Unit,
+private fun BuiltinRow(title: String, note: String, active: Boolean, actionText: String?, choose: (() -> Unit)?,
                        delete: (() -> Unit)? = null, deleteName: String = title) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = choose).heightIn(min = 62.dp)
+    Row(Modifier.fillMaxWidth().then(if (choose != null) Modifier.clickable(role = Role.Button, onClick = choose) else Modifier)
+        .heightIn(min = 62.dp)
         .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {

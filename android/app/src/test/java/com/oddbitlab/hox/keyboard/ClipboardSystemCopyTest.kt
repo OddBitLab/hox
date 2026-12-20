@@ -34,7 +34,7 @@ class ClipboardSystemCopyTest {
             clip!!.description.extras?.getBoolean(ClipboardRules.OWN) == true)
         assertEquals(image.mimeType, clip.description.getMimeType(0))
 
-        ClipboardHistory.copied(context, clip.description, { clip }, secureField = false, announced = true)
+        ClipboardHistory.copied(context, clip.description, { clip }, privateField = false, announced = true)
         assertTrue("Hox's own fallback copy must not enter history again",
             ClipboardHistory.items(context).none { it.image?.file == image.file })
     }

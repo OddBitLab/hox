@@ -141,10 +141,6 @@ private fun Review(review: WordsModel.State.Review, vocabulary: Boolean, replace
     if (madeBy.isNotEmpty()) Label(stringResource(R.string.words_made_by, WordsText.shown(madeBy.joinToString(" "))),
         muted = true, size = 14)
     if (read.newerVersion) Label(stringResource(R.string.words_newer), muted = true, size = 14)
-    if (!review.customVocabulary) Card {
-        Toggle(stringResource(R.string.words_turn_on), stringResource(R.string.words_turn_on_detail), turnOn,
-            change = actions.turnOn)
-    }
     if (read.vocabulary.isNotEmpty()) Card {
         Toggle(stringResource(R.string.words_part_vocabulary), counts(s.addedTerms, s.alreadyHaveTerms, 0, 0), vocabulary,
             change = actions.vocabulary)

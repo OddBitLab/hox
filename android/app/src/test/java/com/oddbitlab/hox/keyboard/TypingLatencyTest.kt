@@ -27,17 +27,25 @@ import org.junit.Test
  * Nothing here needs a device: the field is a fake that counts its calls, and the model is the shipped English one. The
  * taps go through what the keys call, KeyPlaneView.likelier then KeyboardEngine.letter. */
 class TypingLatencyTest {
-    /** Android's SharedPreferences, in memory: TypingPreferences reads it, nothing here writes it. */
+    /** Android's SharedPreferences, in memory: TypingPreferences reads it, nothing here writes it. Every read is
+     * counted, as a preference read on the hot path is the measurement these tests print. */
     private class Prefs : SharedPreferences {
         private val map = HashMap<String, Any?>()
+        val readsByKey = LinkedHashMap<String, Int>()
+        val reads get() = readsByKey.values.sum()
+        private fun <T> read(key: String, value: () -> T): T {
+            readsByKey[key] = (readsByKey[key] ?: 0) + 1
+            return value()
+        }
+        fun resetReads() = readsByKey.clear()
         override fun getAll(): MutableMap<String, *> = map
-        override fun getString(key: String, def: String?): String? = map[key] as String? ?: def
-        override fun getStringSet(key: String, def: MutableSet<String>?): MutableSet<String>? = def
-        override fun getInt(key: String, def: Int): Int = map[key] as Int? ?: def
-        override fun getLong(key: String, def: Long): Long = map[key] as Long? ?: def
-        override fun getFloat(key: String, def: Float): Float = map[key] as Float? ?: def
-        override fun getBoolean(key: String, def: Boolean): Boolean = map[key] as Boolean? ?: def
-        override fun contains(key: String): Boolean = map.containsKey(key)
+        override fun getString(key: String, def: String?): String? = read(key) { map[key] as String? ?: def }
+        override fun getStringSet(key: String, def: MutableSet<String>?): MutableSet<String>? = read(key) { def }
+        override fun getInt(key: String, def: Int): Int = read(key) { map[key] as Int? ?: def }
+        override fun getLong(key: String, def: Long): Long = read(key) { map[key] as Long? ?: def }
+        override fun getFloat(key: String, def: Float): Float = read(key) { map[key] as Float? ?: def }
+        override fun getBoolean(key: String, def: Boolean): Boolean = read(key) { map[key] as Boolean? ?: def }
+        override fun contains(key: String): Boolean = read(key) { map.containsKey(key) }
         override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
             override fun putString(key: String, value: String?) = apply { map[key] = value }
             override fun putStringSet(key: String, values: MutableSet<String>?) = apply { map[key] = values }
@@ -91,7 +99,6 @@ class TypingLatencyTest {
             override fun endBatch() {}
             override fun setSelection(start: Int, end: Int): Boolean { written++; caret = end; return true }
             override fun performEditorAction(id: Int) = true
-            override fun defaultEditorAction() = true
             override fun sendKey(code: Int) {}
         }
         /** Calls that only read the field, each waiting on the app's main thread: the count these tests bound. */
@@ -119,8 +126,9 @@ class TypingLatencyTest {
 
     private inner class Typing {
         val field = Field()
+        val prefs = Prefs()
         private var now = 0L
-        val engine = KeyboardEngine(field.target, TypingPreferences(Prefs()), { Spoken.English }, { "en" }, { decoder },
+        val engine = KeyboardEngine(field.target, TypingPreferences(prefs), { Spoken.English }, { "en" }, { decoder },
             clock = { now.also { now += 200 } })
         init {
             engine.surface = Surface()
@@ -143,6 +151,11 @@ class TypingLatencyTest {
             engine.space()
             engine.updateSelection(field.caret - 1, field.caret - 1, field.caret, field.caret)
         }
+        /** One repeated Delete, as a held key makes it; the app then reports the cursor it left. */
+        fun backspace() {
+            engine.delete()
+            engine.updateSelection(field.caret, field.caret, field.caret, field.caret)
+        }
         fun whole(text: String) { for (c in text) if (c == ' ') space() else tap(c) }
     }
 
@@ -155,6 +168,18 @@ class TypingLatencyTest {
             out.add(c to typing.field.reads)
         }
         return out
+    }
+
+    /** Bytes this test thread allocated, or -1 where the JVM does not expose them. The Android runtime has the same
+     * per-object costs these numbers compare, though their absolute size differs. */
+    private fun allocatedBytes() = AllocationProbe.bytes()
+    private fun List<Long>.percentile(percent: Int) = this[size * percent / 100]
+    private fun printCost(label: String, times: List<Long>, allocations: List<Long>) {
+        val sortedTimes = times.sorted()
+        val sortedAllocations = allocations.sorted()
+        println(label + ": median=%.3f ms p95=%.3f ms max=%.3f ms; allocated median=%d B p95=%d B max=%d B".format(
+            sortedTimes[sortedTimes.size / 2] / 1e6, sortedTimes.percentile(95) / 1e6, sortedTimes.last() / 1e6,
+            sortedAllocations[sortedAllocations.size / 2], sortedAllocations.percentile(95), sortedAllocations.last()))
     }
 
     @Test fun typingTheSentenceGivesWhatWasTyped() {
@@ -248,5 +273,91 @@ class TypingLatencyTest {
         val text = typing.field.text
         assertTrue(text, text.endsWith("the quick "))
         assertEquals("reads ${typing.field.reads}", 4, typing.field.reads)
+    }
+
+    /** What a letter costs beyond its field reads: settings reads and heap allocations. These numbers are printed rather
+     * than given tight device-independent budgets; they are for a before/after comparison. */
+    @Test fun aLetterKeyPrintsItsSettingsReadsAndAllocations() {
+        val warm = Typing()
+        repeat(3) { warm.whole(sentence + " ") }
+        val typing = Typing()
+        typing.prefs.resetReads()
+        val times = ArrayList<Long>()
+        val allocations = ArrayList<Long>()
+        for (c in sentence.filter { it != ' ' }) {
+            val bytes = allocatedBytes()
+            val start = System.nanoTime()
+            typing.tap(c)
+            times.add(System.nanoTime() - start)
+            allocations.add(allocatedBytes() - bytes)
+        }
+        printCost("latency letter key cost", times, allocations)
+        println("latency letter settings reads: total=${typing.prefs.reads} keys=${typing.prefs.readsByKey}")
+        assertTrue("allocations measured", allocations.all { it >= 0 })
+    }
+
+    /** The geometry read every letter tap makes, isolated from the word search. The sink keeps each Tap escaping as it
+     * does in the word being typed, so the host JIT cannot erase its arrays. */
+    @Test fun tapScoringPrintsItsAllocations() {
+        val sink = arrayOfNulls<SpatialDecoder.Tap>(8)
+        val p = grid.centres['e']!!
+        repeat(200) { sink[it % sink.size] = decoder.score(grid, p.x, p.y) }
+        val times = ArrayList<Long>()
+        val allocations = ArrayList<Long>()
+        repeat(100) {
+            val bytes = allocatedBytes()
+            val start = System.nanoTime()
+            sink[it % sink.size] = decoder.score(grid, p.x, p.y)
+            times.add(System.nanoTime() - start)
+            allocations.add(allocatedBytes() - bytes)
+        }
+        printCost("latency tap scoring cost", times, allocations)
+        assertTrue("scoring measured", allocations.all { it >= 0 })
+    }
+
+    /** The grapheme measurement Delete makes once per untracked repeat, isolated with the ASCII text the held-backspace
+     * harness deletes and with a family emoji. */
+    @Test fun deleteGraphemePrintsItsAllocations() {
+        repeat(200) { DeleteSlide.lastCharacter(sentence.takeLast(32)) }
+        for ((label, text) in listOf("ascii" to sentence.takeLast(32), "emoji" to "a family 👨‍👩‍👧")) {
+            val times = ArrayList<Long>()
+            val allocations = ArrayList<Long>()
+            repeat(100) {
+                val bytes = allocatedBytes()
+                val start = System.nanoTime()
+                val length = DeleteSlide.lastCharacter(text)
+                times.add(System.nanoTime() - start)
+                allocations.add(allocatedBytes() - bytes)
+                assertTrue(length > 0)
+            }
+            printCost("latency delete grapheme $label cost", times, allocations)
+        }
+    }
+
+    /** Delete held is the same call repeated. Measure the repeats after the model and the delete path are warm; the
+     * sentence gives ordinary ASCII text, then whitespace and the word before it as the held key eats backwards. */
+    @Test fun heldBackspacePrintsItsSettingsReadsAndAllocations() {
+        val warm = Typing()
+        warm.whole("warm up ")
+        repeat(10) { warm.backspace() }
+        val typing = Typing()
+        typing.whole(sentence)
+        typing.prefs.resetReads()
+        val times = ArrayList<Long>()
+        val allocations = ArrayList<Long>()
+        val fieldReads = ArrayList<Int>()
+        repeat(30) {
+            typing.field.reset()
+            val bytes = allocatedBytes()
+            val start = System.nanoTime()
+            typing.backspace()
+            times.add(System.nanoTime() - start)
+            allocations.add(allocatedBytes() - bytes)
+            fieldReads.add(typing.field.reads)
+        }
+        printCost("latency held backspace cost", times, allocations)
+        println("latency held backspace field reads: median=${fieldReads.sorted()[fieldReads.size / 2]} max=${fieldReads.max()} all=$fieldReads")
+        println("latency held backspace settings reads: total=${typing.prefs.reads} keys=${typing.prefs.readsByKey}")
+        assertTrue("delete kept deleting", typing.field.text.length < sentence.length)
     }
 }

@@ -5,6 +5,10 @@ import java.util.Locale
 /** iOS's DictationPipeline and TranscriptFormatter: string rules and Labs › Learn from my fixes' local word
  * pairs, no remote rewriting. */
 internal object SpokenText {
+    /** Spoken numbers as digits (SpokenDigits): one internal constant, OFF by default, no setting.
+     * Verbatim never reaches it (format returns above), whatever the constant. */
+    private const val SPOKEN_DIGITS = false
+
     /** Custom vocabulary's Word replacements, Labs › Learn from my fixes' fixes (a Word replacement wins over a fix
      * for the same heard words), custom vocabulary, spoken symbols and counts, cleanup, the style,
      * the vocabulary's spellings again (a style can capitalize "iPhone"), then Lowercase, the same wherever Hox
@@ -13,20 +17,32 @@ internal object SpokenText {
     fun format(raw: String, options: SpeechOptions): String {
         val language = if (options.translate) "en" else options.spoken.code
         // A translated dictation is the model's English: none of this phone's Word replacements or learned fixes touch it.
+        val frequency = if (options.translate) null else DictationOrdinary.frequencyFor(language)
         val fixed = if (options.translate) raw else DictationFixes.apply(
-            WordReplacements.without(options.fixes, options.replacements), WordReplacements.apply(options.replacements, raw))
-        val spelled = VocabularySpelling.apply(options.vocabulary, fixed)
-        if (options.style == Style.Verbatim || raw.isBlank()) return finished(style(spelled, options.style, language), options, language)
+            WordReplacements.without(options.fixes, options.replacements), WordReplacements.apply(options.replacements, raw),
+            frequency)
+        val exact = VocabularySpelling.apply(options.vocabulary, fixed, language, frequency)
+        val spelled = if (options.translate) exact else VocabularySoundMatch.apply(options.vocabulary, exact, language)
+        if (options.style == Style.Verbatim || raw.isBlank()) return finished(style(spelled, options.style, language), options, language, frequency)
         val spoken = SpokenCleanup.counts(SpokenCleanup.symbols(spelled.trim(), language), language)
         val cleaned = if (options.clean) SpokenCleanup.clean(spoken, language) else spoken
-        val styled = style(cleaned, options.style, language, options.endWithPeriod, options.formatLists, options.spokenPunctuation)
+        val digitized = if (SPOKEN_DIGITS) SpokenDigits.apply(cleaned, language) else cleaned
+        val styled = style(digitized, options.style, language, options.endWithPeriod, options.formatLists, options.spokenPunctuation,
+            stripFillers = options.clean, cleanAfterPunctuation = options.clean)
         // French spacing goes last, since every style takes the spaces before marks out; Verbatim keeps the model's.
-        return FrenchSpacing.apply(finished(styled, options, language), language)
+        return FrenchSpacing.apply(finished(styled, options, language, frequency), language)
     }
 
+    private val HORIZONTAL_SPACES = Regex("[ \\t]+")
+    private val SPACE_BEFORE_MARK = Regex("\\s+(?:([,.!?])|([:;])(?!-?(?:[()]|[DPp](?![\\p{L}\\p{N}]))))")
+    private val LEADING_MARKS = Regex("^[,;:]+\\s*")
+    private val NEW_PARAGRAPH = Regex("(?i)\\bnew paragraph\\b[,.]?\\s*")
+    private val NEW_LINE = Regex("(?i)\\bnew line\\b[,.]?\\s*")
+    private val BULLET_POINT = Regex("(?i)(?:^|\\s+)(?:bullet point|next bullet|bullet)\\b[:,-]?\\s*")
+
     /** Lowercase follows the language's own case: Turkish İ is i and I is ı. */
-    private fun finished(styled: String, options: SpeechOptions, language: String): String {
-        val text = VocabularySpelling.apply(options.vocabulary, styled)
+    private fun finished(styled: String, options: SpeechOptions, language: String, frequency: WordFrequency?): String {
+        val text = VocabularySpelling.apply(options.vocabulary, styled, language, frequency)
         return if (options.lowercase) text.lowercase(LetterCase.locale(language)) else text
     }
 
@@ -34,91 +50,144 @@ internal object SpokenText {
      * after the fillers, in every style but Verbatim. With [endsWithPeriod] off no line ends with a
      * full stop, though "?" and "!" stay; Verbatim keeps the model's. */
     fun style(raw: String, style: Style, language: String? = null, endsWithPeriod: Boolean = true,
-              lists: Boolean = false, punctuation: Boolean = false): String {
-        val styled = styled(raw, style, language, lists, punctuation)
+              lists: Boolean = false, punctuation: Boolean = false,
+              stripFillers: Boolean = true, cleanAfterPunctuation: Boolean = false): String {
+        val styled = styled(raw, style, language, lists, punctuation, stripFillers, cleanAfterPunctuation)
         if (endsWithPeriod || style == Style.Verbatim) return styled
         return styled.split('\n').joinToString("\n", transform = ::droppingFinalFullStop)
     }
 
-    private fun styled(raw: String, style: Style, language: String?, lists: Boolean, punctuation: Boolean): String {
+    private fun styled(raw: String, style: Style, language: String?, lists: Boolean, punctuation: Boolean,
+                       stripFillers: Boolean, cleanAfterPunctuation: Boolean): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
         val english = code(language) == "en"
         if (style == Style.Verbatim) return collapse(trimmed)
         // Lists first, so "dash … dash …" stays a list and "comma, new line" keeps its comma.
-        val stripped = stripFillers(trimmed, fillers(language))
+        val stripped = if (stripFillers) stripFillers(trimmed, fillers(language)) else collapse(trimmed)
         val listed = if (lists) SpokenLists.format(stripped, language) else stripped
-        val cleaned = if (punctuation) SpokenPunctuation.format(listed, language) else listed
+        val punctuated = if (punctuation) SpokenPunctuation.format(listed, language) else listed
+        // Spoken marks ("virgule", "comma") can unlock pause-gated self-corrections; re-run cleanup per line only when punctuation changed the text.
+        val cleaned = if (cleanAfterPunctuation && punctuation && punctuated != listed)
+            cleanLines(punctuated, code(language))
+        else punctuated
         return when (style) {
-            Style.Polished -> polish(cleaned, english, language)
+            Style.Polished -> polish(cleaned, english, language, greetingCommas = lists)
             Style.Casual -> casual(cleaned, english, language)
             else -> notes(cleaned, english, language)
         }
     }
 
+    private fun cleanLines(text: String, language: String): String =
+        text.split('\n').joinToString("\n") { line -> if (line.isBlank()) line else SpokenCleanup.clean(line, language) }
+
     private fun code(language: String?) = language?.substringBefore('-')?.substringBefore('_')?.lowercase(Locale.ROOT) ?: "en"
 
     /** Each language trims only its own hesitation sounds: English "er" is Norwegian "is". */
     fun fillers(language: String?) = when (code(language)) {
-        "en" -> "um+|uh+|er+m*|ah+"
+        // "err" is a word (the verb), not an "er" stutter; longer stutters ("errr") still go.
+        "en" -> "um+|uh+(?=[\\s,.!?]|$)(?!\\s+oh\\b)|(?!err\\b)er+m*|ah+"
         "nb", "nn", "no", "da", "sv" -> "e+h+m*|ø+h+m*|ö+h+m*|hm+"
         "es" -> "e+h+m*|e+m+|m{2,}|hm+"
         "de" -> "ä+h+m*|ö+h+m*|hm+"
         // Turkish "ııı", "eee", "ımm", "hımm" and "hmm", but never "e", "ee" or the numeral II: case-sensitive, since
         // ignoring case would read I as ı and i alike. A sentence's capital may lead.
         "tr" -> "(?-i:[ıI]ı+|[eE]ee+|[ıI]mm+|[hH]ımm+|[hH]mm*)"
-        // French "euh", "heu", "hum", "hmm", and lowercase "ben" and "bah" ("ben oui"); a capital "Ben" is a name.
-        "fr" -> "e+u+h+|h+e+u+h*|hu+m+|hm+|(?-i:ben|bah)"
+        // French "euh", "heu", "hum", "hmm", and lowercase "ben" and "bah" ("ben oui"); a capital "Ben" is a
+        // name, and so is a lowercase one after a preposition that takes a person ("chez ben", "le chien de ben").
+        "fr" -> "e+u+h+|h+e+u+h*|hu+m+|hm+|(?<!\\bchez )(?<!\\bde )(?<!\\bdu )(?<!\\bdes )(?<!\\bavec )(?<!\\bà )" +
+            "(?<!\\ba )(?<!\\bau )(?<!\\baux )(?<!\\bpour )(?<!\\bpar )(?<!\\bsans )(?<!\\bvers )(?<!\\bcontre )" +
+            "(?<!\\bentre )(?<!\\bselon )(?-i:ben|bah)"
         else -> null
     }
 
     private fun stripFillers(text: String, fillers: String?): String {
         if (fillers == null) return collapse(text)
-        return collapse(text.replace(Regex("(?iu)(?:^|(?<=[\\s,]))(?:$fillers)(?=[\\s,.!?]|$),?\\s*"), " "))
+        return collapse(text.replace(fillerPattern(fillers), " "))
     }
 
     private fun collapse(text: String) =
-        text.split('\n').joinToString("\n") { it.replace(Regex("[ \\t]+"), " ").trim(' ', '\t') }.trim()
+        text.split('\n').joinToString("\n") { it.replace(HORIZONTAL_SPACES, " ").trim(' ', '\t') }.trim()
 
     private fun fixSpacing(text: String) = text
-        .replace(Regex("\\s+([,.;:!?])(?!-?[()])"), "$1")
-        .replace(Regex("^[,;:]+\\s*"), "").trim()
+        .replace(SPACE_BEFORE_MARK, "$1$2")
+        .replace(LEADING_MARKS, "").trim()
+
+    private val fillerPatterns = HashMap<String, Regex>()
+    @Synchronized private fun fillerPattern(fillers: String): Regex = fillerPatterns.getOrPut(fillers) {
+        Regex("(?iu)(?:^|(?<=[\\s,]))(?:$fillers)(?=[\\s,.!?]|$),?\\s*")
+    }
+    private val pronounPatterns = HashMap<String, Regex>()
+    @Synchronized private fun pronounPattern(from: String): Regex = pronounPatterns.getOrPut(from) {
+        Regex("(?<![\\p{L}\\p{N}@.'’])$from(?=(?:['’](?:m|ll|ve|d))?(?![\\p{L}\\p{N}@'’]|\\.\\p{L}))")
+    }
 
     // Polished
 
-    private fun polish(text: String, english: Boolean, language: String?): String {
+    private fun polish(text: String, english: Boolean, language: String?, greetingCommas: Boolean = false): String {
         if (text.isEmpty()) return ""
+        val trailingBreaks = text.length - text.trimEnd('\n').length
         var normalized = fixSpacing(collapse(text))
         if (english) normalized = expandingContractions(normalized)
         normalized = capitalizeSentenceStarts(normalized, language)
         if (english) normalized = recasingI(normalized, "i", "I")
-        return normalized.split('\n').joinToString("\n", transform = ::endingSentence)
+        val lines = normalized.split('\n')
+        val ended = lines.mapIndexed { index, line ->
+            endingSentence(line, if (greetingCommas && index < lines.lastIndex) language else null)
+        }.joinToString("\n")
+        return ended + "\n".repeat(trailingBreaks)
     }
 
     private const val sentenceClosers = ".!?…\"”)]:,;。！？」』）"
+    private const val closingMarks = "\"”’')]»」』）"
 
-    private fun endingSentence(line: String): String {
+    private fun endingSentence(line: String, greetingLanguage: String? = null): String {
         val last = line.lastOrNull() ?: return line
         if (last in sentenceClosers) return line
+        if (last in closingMarks && sentenceMarkBeforeClosingMarks(line)) return line
         if ('@' in line && line.none(Char::isWhitespace)) return line
+        if (greetingLanguage != null && SpokenLists.isGreetingOrSignOff(line, greetingLanguage)) return "$line,"
         return line + if (ideographic(last)) "。" else "."
     }
 
+    /** Whether [line]'s closing quote, bracket or guillemet contains its own sentence mark, so a
+     * full stop after it would double the mark. */
+    private fun sentenceMarkBeforeClosingMarks(line: String): Boolean {
+        var i = line.lastIndex
+        while (i >= 0) {
+            val c = line[i]
+            if (c in closingMarks) { i--; continue }
+            if (c.isWhitespace() || c == '\u00A0' || c == '\u202F' || c == '\u2009') { i--; continue }
+            return c in ".!?…"
+        }
+        return false
+    }
+
     private val abbreviations = setOf("mr", "mrs", "ms", "dr", "st", "jr", "sr", "prof", "vs", "etc", "inc", "ltd", "approx", "e.g", "i.e")
+    private val frenchAbbreviations = setOf("m", "mme", "mlle", "pr", "ex", "ste", "tel", "pp", "ref", "ed", "cf", "av", "bd",
+        "min", "max", "chap", "art", "vol", "env")
+
+    /** Whether the word ending at [stop] (a full stop's index) is an abbreviation, an initialism or a
+     * single capital initial in French, so its dot does not end a sentence. Shared with the voice editing
+     * commands' sentence rule ([com.oddbitlab.hox.keyboard.VoiceEdit]). */
+    internal fun isAbbreviationAt(text: CharSequence, stop: Int, language: String?): Boolean {
+        var start = stop
+        while (start > 0 && !text[start - 1].isWhitespace()) start--
+        val raw = text.substring(start, stop).trimStart { it in "\"“«(¿¡" }
+        val word = raw.lowercase(Locale.ROOT)
+        val initials = word.split('.')
+        // Any all-letter dotted word is an initialism ("Ph.D.", "B.Sc."), not only one-letter parts ("U.S.").
+        val initialism = initials.size >= 2 && initials.all { it.isNotEmpty() && it.all(Char::isLetter) }
+        if (word.endsWith('.') || initialism || word in abbreviations) return true
+        return code(language) == "fr" && (word in frenchAbbreviations || (raw.length == 1 && raw[0].isUpperCase()))
+    }
 
     /** [line] without the full stop that ends it; an ellipsis, "etc." or "U.S." keeps it. */
     fun droppingFinalFullStop(line: String): String {
         var stop = line.length - 1
         while (stop >= 0 && line[stop] in "\"”’')]」』）") stop--
         if (stop < 0 || line[stop] !in ".。．｡") return line
-        if (line[stop] == '.') {
-            var start = stop
-            while (start > 0 && !line[start - 1].isWhitespace()) start--
-            val word = line.substring(start, stop).lowercase(Locale.ROOT)
-            val initials = word.split('.')
-            val initialism = initials.size >= 2 && initials.all { it.length == 1 && it[0].isLetter() }
-            if (word.endsWith('.') || initialism || word in abbreviations) return line
-        }
+        if (line[stop] == '.' && isAbbreviationAt(line, stop, null)) return line
         return line.removeRange(stop, stop + 1)
     }
 
@@ -174,7 +243,7 @@ internal object SpokenText {
     /** The English pronoun "I" (alone or in "I'm", "I'll", "I've", "I'd"); never "i.e." or an address. */
     private fun recasingI(text: String, from: String, to: String): String {
         if (from !in text) return text
-        return text.replace(Regex("(?<![\\p{L}\\p{N}@.'’])$from(?=(?:['’](?:m|ll|ve|d))?(?![\\p{L}\\p{N}@'’]|\\.\\p{L}))"), to)
+        return text.replace(pronounPattern(from), to)
     }
 
     private fun capitalizeSentenceStarts(text: String, language: String?): String {
@@ -189,9 +258,19 @@ internal object SpokenText {
                     next = false
                 }
                 c == '\n' -> { next = true; ended = false }
-                c in ".!?" -> { ended = true; next = false }
-                c.isWhitespace() -> if (ended) { next = true; ended = false }
-                c in "\"”’')]" && ended -> {}
+                c in ".!?" -> {
+                    ended = !(c == '.' && isAbbreviationAt(text, i, language))
+                    next = false
+                }
+                c.isWhitespace() -> if (ended) {
+                    // A closing quote after !/?/. may be mid-sentence dialogue ("Stop!" from across the room).
+                    var peek = i + 1
+                    while (peek < chars.size && (chars[peek] == ' ' || chars[peek] == '\t')) peek++
+                    if (peek < chars.size && chars[peek] in "\"”»") { ended = false; next = false }
+                    else { next = true; ended = false }
+                }
+                c in "\"”»" && ended -> { ended = false; next = false }
+                c in "’')]" && ended -> {}
                 c !in "\"“(¿¡" -> { next = false; ended = false }
             }
         }
@@ -282,13 +361,13 @@ internal object SpokenText {
 
     private fun notes(text: String, english: Boolean, language: String?): String {
         if (text.isEmpty()) return ""
-        val working = text.replace(Regex("(?i)\\bnew paragraph\\b[,.]?\\s*"), "\n\n")
-            .replace(Regex("(?i)\\bnew line\\b[,.]?\\s*"), "\n")
-            .replace(Regex("(?i)(?:^|\\s+)(?:bullet point|next bullet|bullet)\\b[:,-]?\\s*"), "\n- ")
+        val working = text.replace(NEW_PARAGRAPH, "\n\n")
+            .replace(NEW_LINE, "\n")
+            .replace(BULLET_POINT, "\n- ")
         var lines = working.split('\n')
         if (lines.size == 1) {
             val line = fixSpacing(collapse(lines[0]))
-            val sentences = noteSentences(line)
+            val sentences = noteSentences(line, language)
             val list = colonList(line, english)
             if (sentences.size >= 2) lines = sentences.map { "- $it" }
             else if (list != null) lines = listOf(list.first + ":") + list.second.map { "- $it" }
@@ -338,16 +417,18 @@ internal object SpokenText {
         return note
     }
 
-    private fun noteSentences(line: String): List<String> {
+    private fun noteSentences(line: String, language: String?): List<String> {
         val sentences = mutableListOf<String>()
         var start = 0
         for (i in line.indices) {
             if (!endsSentence(line, i)) continue
             if (line[i] == '.') {
+                // "Ph.D.", "Mme." and the like end no sentence; a single letter ("J. R. R.") never did.
+                if (isAbbreviationAt(line, i, language)) continue
                 var wordStart = i
                 while (wordStart > start && !line[wordStart - 1].isWhitespace()) wordStart--
                 val word = line.substring(wordStart, i).lowercase(Locale.ROOT)
-                if (word in abbreviations || (word.length == 1 && word[0].isLetter())) continue
+                if (word.length == 1 && word[0].isLetter()) continue
             }
             val sentence = line.substring(start, i + 1).trim(' ', '\t')
             if (sentence.isNotEmpty()) sentences += sentence

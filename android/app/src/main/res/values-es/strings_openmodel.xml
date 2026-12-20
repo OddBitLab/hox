@@ -28,7 +28,7 @@
     <string name="model_problem_not_model_title">No es un modelo legible</string>
     <string name="model_problem_not_model_detail">Hox puede abrir un modelo de voz (.gguf) o un archivo de palabras (.hexwords).</string>
     <string name="model_problem_wrong_title">No es un modelo de voz de Hox</string>
-    <string name="model_problem_wrong_detail">Es un archivo GGUF, pero no un modelo de voz cohere_v2 que Hox pueda usar.</string>
+    <string name="model_problem_wrong_detail">Es un archivo GGUF, pero no un modelo de voz que Hox pueda usar.</string>
     <string name="model_problem_space_title">No hay suficiente almacenamiento</string>
     <string name="model_problem_space_detail">Este modelo necesita %1$.0f MB libres.</string>
     <string name="model_problem_read_title">No se pudo leer el archivo</string>
@@ -36,7 +36,7 @@
     <string name="model_problem_busy_title">Se está copiando otro modelo</string>
     <string name="model_problem_busy_detail">Espera a esa copia o cancélala, y prueba este archivo otra vez.</string>
     <string name="link_page_title">Pegar un enlace</string>
-    <string name="link_page_detail">Pega una dirección https de un modelo de voz GGUF. Se entienden enlaces de Google Drive y Hugging Face.</string>
+    <string name="link_page_detail">Pega una dirección https de un modelo de voz GGUF. Hox entiende enlaces de Google Drive y Hugging Face.</string>
     <string name="link_field_hint">https://…</string>
     <string name="link_paste">Pegar</string>
     <string name="link_download">Descargar</string>

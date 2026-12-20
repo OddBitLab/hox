@@ -71,16 +71,25 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
                                  private val targetAllowed: (URI) -> Boolean = { ModelLinks.safe(it) }) {
     companion object {
         const val LIMIT = 4_000_000_000L
+        internal const val PART_PREFIX = "link-"
+        internal const val PART_SUFFIX = ".part"
+        internal const val SIZE_SUFFIX = ".len"
         private const val HEADER_LIMIT = 1024 * 1024
         private const val SPACE_MARGIN = 8_000_000L
         private const val REDIRECTS = 6
+
+        internal fun partFileName(url: String) = "$PART_PREFIX${ModelLinks.partKey(url)}$PART_SUFFIX"
+        internal fun sizeFileName(url: String) = "$PART_PREFIX${ModelLinks.partKey(url)}$SIZE_SUFFIX"
+        internal fun partFile(noBackupFilesDir: File, url: String) =
+            File(ModelStorage.customDirectory(noBackupFilesDir), partFileName(url))
+        internal fun sizeFile(noBackupFilesDir: File, url: String) =
+            File(ModelStorage.customDirectory(noBackupFilesDir), sizeFileName(url))
     }
 
     private class RestartDownload : Exception()
     private data class Response(val target: String, val http: LinkHttpResponse)
 
-    fun partFile(context: Context, link: ModelLink): File =
-        File(File(context.noBackupFilesDir, "custom-models"), "link-${ModelLinks.partKey(link.url)}.part")
+    fun partFile(context: Context, link: ModelLink): File = partFile(context.noBackupFilesDir, link.url)
 
     fun download(context: Context, link: ModelLink, progress: (copied: Long, total: Long?) -> Unit = { _, _ -> },
                  cancelled: () -> Boolean = { false }): LinkDownloadResult {
@@ -89,6 +98,11 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
                 return transfer(context, link, progress, cancelled)
             } catch (_: RestartDownload) {
                 // The server did not honor this resume. Discard only the partial file and try once from byte zero.
+                // The other restart paths already deleted the part inside transfer(); a complete part left by a
+                // cancel at the last chunk or a 416 on a finished range reaches only this catch, and without the
+                // delete every later attempt would ask for the same finished range and fail the same way forever.
+                partFile(context, link).delete()
+                sizeFile(context.noBackupFilesDir, link.url).delete()
             }
         }
         return LinkDownloadResult.Problem(LinkProblem.Server)

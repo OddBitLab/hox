@@ -1,5 +1,4 @@
 <resources>
-    <string name="labs_troubleshooting">Dépannage</string>
     <string name="diagnostics">Diagnostic</string>
     <string name="diagnostics_detail">Un rapport sur le fonctionnement de Hox sur ce téléphone</string>
     <string name="diagnostics_contents">Le rapport contient le modèle de ce téléphone, la version d’Android, la mémoire, le processeur et la prise en charge de la vibration, ainsi que la version de Hox, ses réglages, les durées de test et la durée de votre dernière dictée. Rien de ce que vous avez écrit ou dit, et rien n’est envoyé.</string>
@@ -7,7 +6,7 @@
     <string name="diagnostics_none">Touchez Vérifier ce téléphone ou un test pour créer le rapport.</string>
     <string name="diagnostics_copy">Copier le rapport</string>
     <string name="diagnostics_speed">Test de rapidité</string>
-    <string name="diagnostics_speed_detail">Transcrit deux fois un extrait anglais de 11 secondes fourni, de chaque façon dont Hox peut l’exécuter. Cela peut prendre quelques minutes.</string>
+    <string name="diagnostics_speed_detail">Transcrit deux fois l’extrait anglais de 11 secondes intégré à l’app, pour chaque façon dont Hox peut l’exécuter. Cela peut prendre quelques minutes.</string>
     <string name="diagnostics_run_app">Exécuter dans l’app</string>
     <string name="diagnostics_run_keyboard">Exécuter dans le clavier</string>
     <string name="diagnostics_run_keyboard_detail">Ouvrez ensuite un champ de texte dans une autre app</string>
@@ -17,7 +16,7 @@
     <string name="diagnostics_failed">Le modèle vocal n’a pas pu être chargé</string>
     <string name="diagnostics_haptics">Retour haptique</string>
     <string name="diagnostics_haptics_detail">Écrivez quelques lettres dans une autre app, comme Messages, puis revenez ici.</string>
-    <string name="diagnostics_tick">Tapotement via le vibreur</string>
+    <string name="diagnostics_tick">Jouer un tapotement de touche</string>
     <string name="diagnostics_tick_detail">Ce qu’une pression de touche joue, avec les interrupteurs de Hox</string>
     <string name="diagnostics_android_tap">Tapotement Android du clavier</string>
     <string name="diagnostics_android_tap_detail">Le tapotement de clavier propre à Android, contrôlé par ses réglages</string>

@@ -4,8 +4,9 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
 
-/** The GGUF metadata Android needs before it keeps a custom speech model. */
-internal data class CustomGgufInfo(val architecture: String, val variant: String)
+/** The GGUF metadata Android needs before it keeps a custom speech model. [languages] is the model's own
+ * `general.languages` list, the languages it writes, so Settings can offer only those while it is active. */
+internal data class CustomGgufInfo(val architecture: String, val variant: String, val languages: List<String> = emptyList())
 
 /** What a bounded prefix of a GGUF file already proves. [Incomplete] means only that more bytes are needed. */
 internal sealed interface GgufProbe {
@@ -47,15 +48,23 @@ internal object CustomGguf {
         if (tensors < 1 || keys < 1 || keys > MAX_KEYS) return null
         var architecture: String? = null
         var variant: String? = null
+        var languages = emptyList<String>()
         for (i in 0 until keys) {
             val key = reader.string() ?: return null
             val type = reader.u32()
+            // GGUF's own key, written before the model's own ones. Optional: the reading stops at the two facts an import
+            // needs, so a link is judged from its first bytes.
+            if (key == "general.languages" && type == 9L) {
+                languages = reader.stringArray() ?: return null
+                continue
+            }
             val value = reader.value(type) ?: return null
             if (key == "general.architecture") architecture = value
             if (key == "stt.variant") variant = value
             if (architecture != null && variant != null) break
         }
-        return if (architecture.isNullOrBlank() || variant.isNullOrBlank()) null else CustomGgufInfo(architecture, variant)
+        return if (architecture.isNullOrBlank() || variant.isNullOrBlank()) null
+        else CustomGgufInfo(architecture, variant, languages)
     }
 
     private class EndOfInput : Exception()
@@ -105,6 +114,20 @@ internal object CustomGguf {
             if (type == 8L) return string() != null
             val size = scalarSize(type)
             return size > 0 && skip(size)
+        }
+        /** Reads a string array metadata value, bounding both the count and every string; null is malformed. */
+        fun stringArray(): List<String>? {
+            val itemType = u32()
+            if (itemType != 8L) return null
+            val count = u64()
+            if (count > MAX_ARRAY) return null
+            val out = ArrayList<String>()
+            for (i in 0 until count) {
+                val length = u64()
+                if (length > MAX_STRING) return null
+                out += bytes(length.toInt()).decodeToString()
+            }
+            return out
         }
         /** Reads a metadata value, returning its text for a string and "" for a skipped non-string; null is malformed. */
         fun value(type: Long): String? {

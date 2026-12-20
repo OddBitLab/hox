@@ -1,7 +1,7 @@
 package com.oddbitlab.hox.typing
 
 import com.oddbitlab.hox.speech.DictationLanguage
-import com.oddbitlab.hox.speech.writtenLanguage
+import com.oddbitlab.hox.speech.writtenLanguageWinner
 
 /** Settings › Keyboard › Second typing language (Hox): which of two word lists the next word reads with. */
 internal object TypingLanguages {
@@ -15,9 +15,7 @@ internal object TypingLanguages {
         val a = DictationLanguage.matching(current)
         val b = DictationLanguage.matching(other)
         if (a != null && b != null && sentence.isNotBlank()) {
-            // writtenLanguage keeps its first candidate on a tie: asking both ways tells a clear reading from a tie.
-            val one = writtenLanguage(sentence, listOf(a, b))
-            if (one == writtenLanguage(sentence, listOf(b, a))) return if (one == a) current else other
+            writtenLanguageWinner(sentence, listOf(a, b))?.let { return if (it == a) current else other }
         }
         val last = TypingWord.previousWord(before)
         if (last.isNotEmpty() && spells(other, last) && !spells(current, last)) return other

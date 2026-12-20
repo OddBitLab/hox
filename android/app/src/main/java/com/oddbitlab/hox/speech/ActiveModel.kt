@@ -21,6 +21,15 @@ internal fun activeSpeechModel(selectedCustomId: String?, fastEnglish: Boolean, 
     else -> ActiveSpeechModel(SpeechModelKind.WhisperSmall)
 }
 
+/** Whether a dictation can run on this phone right now, from the files themselves rather than from UI answers:
+ * the selected imported model whose file is here, Faster English's model when the switch is on and its file is
+ * here, Whisper small downloaded, or the bundled Whisper tiny. Every dictation re-reads these, so a download that
+ * finishes while the person is already in a text field is seen by the next dictation without any restart. Home,
+ * setup, the model page and the keyboard's note all ask this before saying or looking ready. */
+internal fun canDictateNow(customReady: Boolean, fastEnglish: Boolean, englishReady: Boolean,
+                           smallReady: Boolean, tinyBundled: Boolean): Boolean =
+    customReady || (fastEnglish && englishReady) || smallReady || tinyBundled
+
 /** The existing settings a Speech models choice is mapped onto: the custom selection and Labs › Faster English
  * dictation's switch. A custom model keeps the switch as it is (decoding prefers the custom model either way, so
  * turning it back off later restores the faster English dictation the person had); Parakeet turns it on; either

@@ -18,6 +18,13 @@ internal object ScreenshotRules {
 
     fun permissionFor(sdk: Int) = if (sdk >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
 
+    /** The permissions one grant request asks for: on Android 14 the selected-photos permission goes with the
+     * images one, so the system can offer "Select photos" again instead of answering a lone images request
+     * silently after a partial grant. */
+    fun permissionsFor(sdk: Int): Array<String> =
+        if (sdk >= 34) arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        else arrayOf(permissionFor(sdk))
+
     /** Android 14's selected-photos grant is partial access; Android 13's media grant and the legacy storage grant are full. */
     fun access(sdk: Int, images: Boolean, visualSelected: Boolean, external: Boolean): Access = when {
         sdk >= 34 && images -> Access.Full
@@ -28,6 +35,12 @@ internal object ScreenshotRules {
     }
 
     fun granted(access: Access) = access != Access.None
+
+    /** A refused grant request that Android will not ask again ([canAskAgain] is the system's rationale answer
+     * per permission): the button would do nothing forever, so Hox's own settings page opens instead, as the
+     * microphone's does. */
+    fun refusedForGood(results: Map<String, Boolean>, canAskAgain: (String) -> Boolean): Boolean =
+        results.isNotEmpty() && results.all { !it.value } && results.keys.all { !canAskAgain(it) }
 
     /** The first gate that prevents even querying, or null. Image support is not a gate: fields without it
      * still get the offer and its tap copies the image to the system clipboard. */

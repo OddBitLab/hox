@@ -105,8 +105,10 @@ class EmojiKeywordsTest {
 
     @Test fun searchRanksWholeNameWordsFirstAndYourUseAmongEquals() {
         val parsed = EmojiSearch.parse(sequenceOf("# comment", "🅰\tcat face|pet", "🅱\tcatalog|cat", "🅲\tdog|cat", "🅳\tsmall cat|kitten"))
-        assertEquals(listOf("🅰", "🅳", "🅱", "🅲"), parsed.search("cat"))
-        assertEquals(listOf("🅳", "🅰", "🅱", "🅲"), parsed.search("cat", boost = searchBoost(listOf("🅳"))))
+        // A whole keyword (🅲, 3.5) now beats a name prefix (🅱, 3): an exact word wins, so "lol"
+        // finds the laugh before the lollipop.
+        assertEquals(listOf("🅰", "🅳", "🅲", "🅱"), parsed.search("cat"))
+        assertEquals(listOf("🅳", "🅰", "🅲", "🅱"), parsed.search("cat", boost = searchBoost(listOf("🅳"))))
         assertEquals(listOf("🅲"), EmojiSearch.parse(sequenceOf("🅲\tdog|cat", "🅰\tcat")) { it != "🅰" }.search("cat"))
     }
 

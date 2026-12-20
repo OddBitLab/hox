@@ -28,12 +28,12 @@ import com.oddbitlab.hox.MainActivity
 import com.oddbitlab.hox.R
 import com.oddbitlab.hox.keyboard.ClipboardDiagnostics
 import com.oddbitlab.hox.keyboard.ClipboardHistory
+import com.oddbitlab.hox.keyboard.KeySound
 import com.oddbitlab.hox.keyboard.StripNotice
 import com.oddbitlab.hox.keyboard.Tap
 import com.oddbitlab.hox.keyboard.TapCounts
 import com.oddbitlab.hox.keyboard.TapPlay
 import com.oddbitlab.hox.keyboard.tap
-import com.oddbitlab.hox.keyboard.vibrates
 import com.oddbitlab.hox.speech.DictationLanguage
 import com.oddbitlab.hox.speech.DictationPlace
 import com.oddbitlab.hox.speech.DictationTimes
@@ -47,6 +47,7 @@ import com.oddbitlab.hox.speech.ModelChoiceState
 import com.oddbitlab.hox.speech.ModelChoiceStore
 import com.oddbitlab.hox.speech.NotCounted
 import com.oddbitlab.hox.speech.Parakeet
+import com.oddbitlab.hox.speech.parakeetSupported
 import com.oddbitlab.hox.speech.ModelStore
 import com.oddbitlab.hox.speech.RanOn
 import com.oddbitlab.hox.speech.SpeechPreferences
@@ -54,7 +55,6 @@ import com.oddbitlab.hox.speech.engineFor
 import com.oddbitlab.hox.speech.fastCoreCount
 import com.oddbitlab.hox.speech.SpeechModel
 import com.oddbitlab.hox.speech.Whisper
-import com.oddbitlab.hox.speech.lastDictation
 import com.oddbitlab.hox.typing.TypingPreferences
 
 /** Labs › Diagnostics (Hox Preview and debug builds, [BuildConfig.DIAGNOSTICS]): a plain-text report a tester copies and
@@ -63,7 +63,7 @@ import com.oddbitlab.hox.typing.TypingPreferences
  * and nothing is sent. Nothing here runs until a button on the page is tapped. */
 internal object Diagnostics {
     /** The speed test's clip: whisper.cpp's samples/jfk.wav (public domain), 11 s of English, never anything recorded. */
-    private const val CLIP = "speed-test.wav"
+    private const val CLIP = "update-test.wav"
     /** Names the test's thread; the native threads it starts inherit the name, which is how the core sampler finds them. */
     private const val THREAD = "Hox speed test"
     private const val RUNS = 2
@@ -88,7 +88,7 @@ internal object Diagnostics {
                 fastCoreCount(coreInfo.map { it.capacity }, coreInfo.map { it.maxKhz }) >= 6
             },
             // Labs › Faster English dictation's model, once it is downloaded, whether or not its switch is on.
-            Mode(FASTER_MODE, threads, 0, english = true).takeIf { ModelStore.english.installed(c) != null })
+            Mode(FASTER_MODE, threads, 0, english = true).takeIf { ModelStore.english.installed(c) != null && parakeetSupported() })
     }
 
     sealed interface Speed {
@@ -143,8 +143,11 @@ internal object Diagnostics {
         }
     }
 
-    /** What a key press plays, through KeyHaptics with its gate (Hox's Haptics switch). */
-    fun testTick(context: Context) = tap(context, TypingPreferences(context).haptics, Tap.Press)
+    /** What a key press plays, through KeyHaptics with its gate (Hox's Vibration setting). */
+    fun testTick(context: Context) {
+        val typing = TypingPreferences(context)
+        tap(context, typing.haptics, Tap.Press, typing.vibrationPercent, typing.hapticsOwn)
+    }
 
     /** A plainly stronger pulse on the same touch channel, without Hox's gates: felt here but not with Test tick means the
      * tick arrives too weak, or Hox's switch stops it; felt with neither means the phone stops touch vibration itself. */
@@ -156,8 +159,6 @@ internal object Diagnostics {
         else @Suppress("DEPRECATION") vibrator.vibrate(effect, AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
     }
-
-    fun report() = report(facts.value, app.value, keyboard.value, tapCounts(), lastDictation.value)
 
     /** KeyHaptics' counts since Hox's process started, read live: the keyboard shares the process. */
     fun tapCounts() = tapCountLine(TapCounts.asked.get(), TapCounts.stopped.get())
@@ -221,7 +222,11 @@ internal object Diagnostics {
                 "; dictation threads: ${SpeechModel.threads} ${runCatching { poolWords(SpeechModel.dictationCores()) }.getOrDefault("not known")}",
             fasterEnglishLine(SpeechPreferences(c).fastEnglish, ModelStore.english.installed(c) != null,
                 engineFor(SpeechPreferences(c).options(null))),
-            fasterEnglishBuildLine(if (SpeechModel.englishUsed) Parakeet.loadedBuild else null, SpeechModel.englishRepacking),
+            fasterEnglishBuildLine(when {
+                !parakeetSupported() -> "unsupported"
+                SpeechModel.englishUsed -> Parakeet.loadedBuild
+                else -> null
+            }, SpeechModel.englishRepacking),
             "Noise suppressor: " + if (runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)) "available" else "not available",
         ) + SpeechPreferences(c).let { s ->
             modelChoiceLines(s.pickModel, s.fastEnglishOffByHand, s.fastEnglish, ModelChoiceStore(c).state, ModelChoiceStore.decodeScale())
@@ -229,7 +234,8 @@ internal object Diagnostics {
     }
 
     private fun haptics(c: Context): List<String> {
-        val haptics = TypingPreferences(c).haptics
+        val typing = TypingPreferences(c)
+        val haptics = typing.haptics
         val vibrator = c.getSystemService(VibratorManager::class.java)?.defaultVibrator
         fun system(name: String) = runCatching { Settings.System.getString(c.contentResolver, name) ?: "not set" }.getOrDefault("not readable")
         @SuppressLint("DiscouragedApi")
@@ -244,10 +250,13 @@ internal object Diagnostics {
             AudioManager.RINGER_MODE_NORMAL -> "sound"; AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
             AudioManager.RINGER_MODE_SILENT -> "silent"; else -> "unknown"
         }
+        @Suppress("DEPRECATION")
+        val touchFeedback = system(Settings.System.HAPTIC_FEEDBACK_ENABLED)
         return hapticsLines(HapticsFacts(haptics, declared == "yes", system("keyboard_vibration_enabled"),
-            system(Settings.System.HAPTIC_FEEDBACK_ENABLED), system("haptic_feedback_intensity"), ringer,
+            touchFeedback, system("haptic_feedback_intensity"), ringer,
             vibrator?.hasVibrator() == true, support(VibrationEffect.EFFECT_CLICK), support(VibrationEffect.EFFECT_TICK),
-            vibrator?.hasAmplitudeControl() == true)) + tapLines(TapWords.English, tapPlays(c))
+            vibrator?.hasAmplitudeControl() == true, typing.hapticsOwn, typing.keySound,
+            system(Settings.System.SOUND_EFFECTS_ENABLED))) + tapLines(TapWords.English, tapPlays(c))
     }
 
     private fun cores() = (0 until Runtime.getRuntime().availableProcessors()).map {
@@ -341,10 +350,12 @@ internal fun taskStat(stat: String): Triple<String, Char, Int>? {
     return Triple(stat.substring(open + 1, close), fields[0].firstOrNull() ?: return null, cpu)
 }
 
-/** What the report says about haptics: Hox's switch, Android's settings and what the vibrator says it plays. */
+/** What the report says about vibration and key sound: Hox's switches, Android's settings and what the vibrator says it plays. */
 internal class HapticsFacts(val hex: Boolean, val keyboardSettingHere: Boolean, val keyboardValue: String,
                             val touchFeedback: String, val touchStrength: String, val soundMode: String, val vibrator: Boolean,
-                            val click: String, val tick: String, val strength: Boolean)
+                            val click: String, val tick: String, val strength: Boolean,
+                            val own: Boolean = false, val keySound: KeySound = KeySound.FollowPhone,
+                            val touchSounds: String = "not set")
 
 internal fun hapticsLines(h: HapticsFacts): List<String> {
     fun yes(value: Boolean) = if (value) "yes" else "no"
@@ -353,15 +364,29 @@ internal fun hapticsLines(h: HapticsFacts): List<String> {
     val keyboard = if (h.keyboardSettingHere) "${onOff(h.keyboardValue)} (Hox doesn't follow it)"
         else "this phone has none (stored value ${h.keyboardValue})"
     val ringer = when (h.soundMode) { "sound" -> "sound on"; "vibrate" -> "vibrate only"; else -> h.soundMode }
-    // The same rule as KeyHaptics' vibrates(): Hox's own switch alone.
-    val stopper = if (h.hex) null else "Hox's Haptics switch is off"
+    val vibrationMode = when {
+        !h.hex -> "off"
+        h.own -> "on (on its own, media usage)"
+        else -> "on (follows the phone, touch usage)"
+    }
+    val asks = when {
+        !h.hex -> "no, because Hox's vibration is off"
+        h.own -> "yes (on its own)"
+        else -> "yes (follows the phone)"
+    }
+    val soundState = when (h.keySound) {
+        KeySound.On -> "on (Hox's own sound)"
+        KeySound.Off -> "off"
+        KeySound.FollowPhone -> "not set (follows the phone)"
+    }
     return listOf(
-        "Hox's Haptics switch: ${if (h.hex) "on" else "off"}",
+        "Hox's vibration: $vibrationMode",
         "Keyboard vibration switch: $keyboard",
         "Touch feedback: ${onOff(h.touchFeedback)}, strength ${h.touchStrength}; ringer: $ringer",
-        "So Hox asks the phone to vibrate on a key press: " + if (stopper == null) "yes" else "no, because $stopper",
+        "So Hox asks the phone to vibrate on a key press: $asks",
         "Your phone says it can play: click ${h.click}, tick ${h.tick}, strength control ${yes(h.strength)}" +
             if (h.vibrator) "" else " (it reports no vibrator)",
+        "Key sound: $soundState; Touch sounds: ${onOff(h.touchSounds)}; ringer: $ringer",
     )
 }
 
@@ -582,6 +607,7 @@ internal fun ranOn(ran: RanOn) = when (ran) {
     RanOn.NoFile -> "standard dictation, as faster English dictation's download is missing or failed its check"
     RanOn.LowMemory -> "standard dictation, as the phone was low on memory for faster English dictation"
     RanOn.LoadFailed -> "standard dictation, as faster English dictation's model didn't load"
+    RanOn.OldProcessor -> "standard dictation, as this phone's processor is too old for this model"
     RanOn.FasterFailed -> "standard dictation, after faster English dictation failed (its try is in the decode's time)"
     RanOn.CustomFailed -> "standard dictation, after the custom speech model failed (its try is in the decode's time)"
 }
@@ -691,10 +717,10 @@ internal fun clipboardReport(context: Context): String {
     fun stamp(value: Long) = if (value == 0L) "0" else "$value (${ClipboardDiagnostics.localTime(value)})"
     return buildString {
         append("Clipboard\n")
-        append("  switches: clipboardHistory=${typing.clipboardHistory}, offerCopied=${typing.offerCopied}, ")
+        append("  switches: clipboardHistory=${typing.clipboardHistory}, clipboardKeep=${typing.clipboardKeep}, offerCopied=${typing.offerCopied}, ")
         append("offerScreenshot=${typing.offerScreenshot}, keyboardTools=${typing.keyboardTools}\n")
         append("  state: seen=${stamp(state.seen)}, offered=${stamp(state.offered)}, kept items=${state.items}, ")
-        append("default IME=${if (ClipboardDiagnostics.defaultIme(context)) "yes" else "no"}\n")
+        append("default IME=${if (ClipboardDiagnostics.defaultIme(context, fresh = true)) "yes" else "no"}\n")
         append("  events (newest first, local times):\n")
         val events = ClipboardDiagnostics.events(context)
         if (events.isEmpty()) append("    none recorded\n")

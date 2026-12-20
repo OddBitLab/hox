@@ -1,3 +1,30 @@
+# 0.3.23
+[New]
+- A Vibration and sound page: Hox can vibrate and click on its own, with strength and volume choices, and the page says when Do Not Disturb or a zero ring volume mutes the keys.
+- A My words page gathers names and terms, replacements, what Hox learned from your fixes, and Android's personal dictionary.
+- Edit by voice: say only "delete the last word", "delete the last sentence", "delete that", "undo that" or "select all". You can turn it off in Dictation.
+- Choose how long Hox keeps what you copy: from 10 minutes to 30 days, or until you delete it. It stays 1 hour unless you change it.
+- Emoji search and suggestions work in French when you type in French.
+- When Hox is not sure it heard a person, it offers the words above the keys instead of typing them.
+[Better]
+- Settings apply the moment you change them: keyboard layout, autocorrect, symbols on letter keys, password manager suggestions.
+[Fixed]
+- An offered dictation survives hiding the keyboard, rotating the screen and Back.
+- Typing rewrites correct words far less often, and addresses, domains and file names keep their dots and capitals.
+- Saying a clock time and then taking it back works, and "um" stays when Clean up what I say is off.
+- A call answered, a headset disconnected or a microphone lost mid-dictation ends the dictation and keeps the words said so far.
+- A finger that wobbles on a letter types that letter instead of a swiped word, and sliding off Delete stops it.
+- Copies made in a browser's private tab are no longer kept in the clipboard history.
+- A failed update download no longer crashes the app, and a model update download can be cancelled.
+- A model update waits for Wi-Fi unless you choose mobile data, and only one model downloads at a time.
+- A long dictation no longer loses its speech model halfway, and a stuck model download starts over when you retry.
+[Changed]
+- Settings are rearranged into Dictation, Keyboard, My words, About and help, and More options.
+- The small Whisper model is no longer called built in, and with no speech model installed Hox asks you to download one.
+- French text now addresses you as vous everywhere, setup included.
+[Worse or removed]
+- The Labs page is gone: its switches moved to More options or keep the setting they had, and the Arabic layout is no longer offered.
+
 # 0.3.22
 [Better]
 - Whispered and quiet speech is recognized more accurately.
@@ -6,7 +33,7 @@
 [Fixed]
 - In-app updates now install on phones that refused them before.
 - Soft or whispered first words are no longer cut off.
-- Update notes now show their section names in French.
+- Update notes now show their section names in your language.
 
 # 0.3.20
 [Better]

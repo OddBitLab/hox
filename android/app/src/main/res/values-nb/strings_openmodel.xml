@@ -28,7 +28,7 @@
     <string name="model_problem_not_model_title">Ikke en lesbar modell</string>
     <string name="model_problem_not_model_detail">Hox kan åpne en talemodell (.gguf) eller en ordfil (.hexwords).</string>
     <string name="model_problem_wrong_title">Ikke en Hox-talemodell</string>
-    <string name="model_problem_wrong_detail">Dette er en GGUF-fil, men ikke en cohere_v2-talemodell Hox kan bruke.</string>
+    <string name="model_problem_wrong_detail">Dette er en GGUF-fil, men ikke en talemodell Hox kan bruke.</string>
     <string name="model_problem_space_title">Ikke nok lagringsplass</string>
     <string name="model_problem_space_detail">Denne modellen trenger %1$.0f MB ledig plass.</string>
     <string name="model_problem_read_title">Filen kunne ikke leses</string>
@@ -36,7 +36,7 @@
     <string name="model_problem_busy_title">En annen modell kopieres</string>
     <string name="model_problem_busy_detail">Vent på kopieringen eller avbryt den, og prøv filen igjen.</string>
     <string name="link_page_title">Lim inn en lenke</string>
-    <string name="link_page_detail">Lim inn en https-adresse til en GGUF-talemodell. Delingslenker fra Google Drive og Hugging Face forstås.</string>
+    <string name="link_page_detail">Lim inn en https-adresse til en GGUF-talemodell. Hox forstår delingslenker fra Google Drive og Hugging Face.</string>
     <string name="link_field_hint">https://…</string>
     <string name="link_paste">Lim inn</string>
     <string name="link_download">Last ned</string>

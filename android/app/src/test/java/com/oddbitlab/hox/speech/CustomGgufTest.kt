@@ -10,15 +10,18 @@ import java.nio.ByteOrder
 
 /** A small but complete GGUF v3 file with [tensors] one-float F32 tensors. The stripped Cohere files keep the same
  * metadata and drop only tensor entries, so [tensors] is the part this reader must not require to stay at 915. */
-internal fun gguf(architecture: String, variant: String, tensors: Int = 1): ByteArray {
+internal fun gguf(architecture: String, variant: String, tensors: Int = 1, languages: List<String> = emptyList()): ByteArray {
     val out = mutableListOf<Byte>()
     fun add(bytes: ByteArray) { bytes.forEach(out::add) }
     fun long(value: Long) { add(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array()) }
     fun int(value: Int) { add(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array()) }
     fun text(value: String) { long(value.length.toLong()); add(value.toByteArray()) }
     add(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte()))
-    int(3); long(tensors.toLong()); long(2)
+    int(3); long(tensors.toLong()); long(if (languages.isEmpty()) 2 else 3)
     text("general.architecture"); int(8); text(architecture)
+    if (languages.isNotEmpty()) {
+        text("general.languages"); int(9); int(8); long(languages.size.toLong()); languages.forEach(::text)
+    }
     text("stt.variant"); int(8); text(variant)
     for (tensor in 0 until tensors) {
         text("tensor.$tensor")
@@ -44,6 +47,21 @@ class CustomGgufTest {
     fun readsTheArchitectureAndVariant() {
         val info = CustomGguf.read(file(gguf("cohere_v2", "cohere-transcribe-2.0-nano")))
         assertEquals(CustomGgufInfo("cohere_v2", "cohere-transcribe-2.0-nano"), info)
+    }
+
+    /** Mox's own header: the standard key, before the variant. */
+    @Test
+    fun readsTheLanguagesTheModelLists() {
+        val listed = listOf("en", "fr", "de")
+        assertEquals(listed, CustomGguf.read(file(gguf("cohere_v2", "mox", languages = listed)))?.languages)
+        assertEquals(emptyList<String>(), CustomGguf.read(file(gguf("cohere_v2", "mox")))?.languages)
+    }
+
+    /** A model behind a link is judged from its first bytes: nothing after the variant may be needed. */
+    @Test
+    fun aPrefixThatEndsAfterTheVariantIsEnough() {
+        val whole = gguf("cohere_v2", "mox", tensors = 400, languages = listOf("en", "fr"))
+        assertEquals(CustomGguf.inspect(whole), CustomGguf.inspect(whole.copyOf(400)))
     }
 
     @Test

@@ -28,7 +28,7 @@
     <string name="model_problem_not_model_title">Kein lesbares Modell</string>
     <string name="model_problem_not_model_detail">Hox kann ein Sprachmodell (.gguf) oder eine Wörterdatei (.hexwords) öffnen.</string>
     <string name="model_problem_wrong_title">Kein Hox-Sprachmodell</string>
-    <string name="model_problem_wrong_detail">Dies ist eine GGUF-Datei, aber kein cohere_v2-Sprachmodell, das Hox verwenden kann.</string>
+    <string name="model_problem_wrong_detail">Dies ist eine GGUF-Datei, aber kein Sprachmodell, das Hox verwenden kann.</string>
     <string name="model_problem_space_title">Nicht genug Speicher</string>
     <string name="model_problem_space_detail">Dieses Modell braucht %1$.0f MB freien Speicher.</string>
     <string name="model_problem_read_title">Die Datei konnte nicht gelesen werden</string>
@@ -36,7 +36,7 @@
     <string name="model_problem_busy_title">Ein anderes Modell wird kopiert</string>
     <string name="model_problem_busy_detail">Warte auf diesen Kopiervorgang oder brich ihn ab, und versuche diese Datei dann erneut.</string>
     <string name="link_page_title">Link einfügen</string>
-    <string name="link_page_detail">Füge eine https-Adresse zu einem GGUF-Sprachmodell ein. Links von Google Drive und Hugging Face werden verstanden.</string>
+    <string name="link_page_detail">Füge eine https-Adresse zu einem GGUF-Sprachmodell ein. Hox versteht Freigabelinks von Google Drive und Hugging Face.</string>
     <string name="link_field_hint">https://…</string>
     <string name="link_paste">Einfügen</string>
     <string name="link_download">Herunterladen</string>

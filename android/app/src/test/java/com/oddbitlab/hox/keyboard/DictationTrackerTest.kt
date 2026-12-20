@@ -22,7 +22,6 @@ class DictationTrackerTest {
         override fun endBatch() {}
         override fun setSelection(start: Int, end: Int) = setCursor(start)
         override fun performEditorAction(id: Int) = true
-        override fun defaultEditorAction() = true
         override fun sendKey(code: Int) {}
 
         fun insert(text: String): Boolean {

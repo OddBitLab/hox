@@ -19,8 +19,11 @@ import com.oddbitlab.hox.problems.ProblemArea
 import com.oddbitlab.hox.problems.ProblemLevel
 import com.oddbitlab.hox.speech.CustomModels
 import com.oddbitlab.hox.speech.Mox
+import com.oddbitlab.hox.speech.parakeetSupported
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -35,6 +38,7 @@ internal object UpdateCenter {
     private const val APP_UPDATE_JSON = "appUpdateJson"
     private const val PENDING_VERSION_CODE = "pendingInstallVersionCode"
     private const val PENDING_SHA256 = "pendingInstallSha256"
+    private const val PENDING_SAVED_BY = "pendingInstallSavedBy"
     private const val DAY_MS = 24L * 60 * 60 * 1000
     const val CURRENT_MOX_VERSION = "2.0.0"
 
@@ -66,7 +70,9 @@ internal object UpdateCenter {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun automatic(context: Context) = prefs(context).getBoolean(AUTOMATIC, true)
-    fun beta(context: Context) = prefs(context).getBoolean(BETA, false)
+    /** Fixed at today's default (false): Try new versions early went away with the new settings layout,
+     * so only stable app and model updates are offered, whatever was stored. */
+    fun beta(context: Context) = false
 
     fun setAutomatic(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(AUTOMATIC, on).apply()
@@ -82,19 +88,39 @@ internal object UpdateCenter {
     fun moxPrevious(context: Context) = prefs(context).getString(MOX_PREVIOUS, null)
 
     /** A cold-open check: automatic only, at most once a day, and never on metered or roaming data. Before it, a
-     * verified download is put back on the card and an install interrupted by the permission screen is resumed. */
+     * verified download is put back on the card and an install interrupted by the permission screen is resumed.
+     * The whole body runs on [openExecutor]: restoring a download hashes the whole APK, and that never runs
+     * on the main thread — opens serialize on one daemon thread so two resumes cannot interleave. */
     fun appOpened(context: Context) {
-        val app = context.applicationContext
+        openExecutor.execute { appOpenedOnWorker(context.applicationContext) }
+    }
+
+    private fun appOpenedOnWorker(app: Context) {
         if (!restoreChecked) {
             restoreChecked = true
             restoreDownloaded(app)
         }
+        val hadPendingInstall = pendingInstall(app) != null
         resumePendingInstall(app)
+        // Drop already-installed or superseded update APKs only when no download or pending install is active.
+        if (!hadPendingInstall && state.transfer !is AppTransfer.Downloading && pendingInstall(app) == null) {
+            cleanOldApks(app, keep = state.appUpdate?.let { apkFile(app, it) })
+        }
         if (!automatic(app)) return
         val last = prefs(app).getLong(LAST_CHECK, 0L)
         if (System.currentTimeMillis() - last < DAY_MS) return
         if (freeNetworkForAutomaticUpdates(app) != true) return
         check(app, manual = false)
+    }
+
+    /** Opens serialize on one daemon thread: the restore and resume decisions hash the downloaded APK. */
+    private val openExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "Hox update open").apply { isDaemon = true }
+    }
+
+    /** Tests: waits until every open submitted so far has finished. */
+    internal fun awaitOpenForTest() {
+        openExecutor.submit(Runnable {}).get(5, TimeUnit.SECONDS)
     }
 
     @Synchronized fun check(context: Context, manual: Boolean) {
@@ -122,26 +148,14 @@ internal object UpdateCenter {
         val stablePlatform = manifest.platforms["android"]
         val betaPlatform = if (beta) manifest.betaPlatforms["android"] else null
         val platform = listOfNotNull(stablePlatform, betaPlatform).maxWithOrNull { left, right -> compareVersions(left.version, right.version) }
-        val appUpdate = platform?.takeIf {
-            it.versionCode > BuildConfig.VERSION_CODE && compareVersions(it.version, BuildConfig.VERSION_NAME) > 0 &&
-                Build.VERSION.SDK_INT >= (it.minOs.toIntOrNull() ?: Int.MAX_VALUE)
-        }
+        val appUpdate = platform?.takeIf { isNewerAppUpdate(it) }
 
         val candidates = manifest.models.filter { it.id == "mox" } +
             if (beta) manifest.betaModels.filter { it.id == "mox" } else emptyList()
         val newest = candidates.maxWithOrNull { left, right -> compareVersions(left.version, right.version) }
         val offer = newest?.let { model ->
-            if (compareVersions(model.version, installedMoxVersion(app)) <= 0) null else {
-                val ram = ramMb(app)
-                when (val fit = modelFit(model, BuildConfig.VERSION_NAME, ram, "android", setOf("cohere_v2", "parakeet", "whisper"), 1)) {
-                    is ModelFit.CanUse -> {
-                        val already = CustomModels.list(app).any { it.sha256.equals(fit.variant.sha256, ignoreCase = true) }
-                        if (already) null else ModelOffer(model, fit.variant)
-                    }
-                    ModelFit.NeedsAppUpdate -> ModelOffer(model, ModelVariant("", emptyList(), 0, "", 0, ""), needsAppUpdate = true)
-                    ModelFit.NoSuitableVariant -> null
-                }
-            }
+            modelOfferFor(model, installedMoxVersion(app), ramMb(app), BuildConfig.VERSION_NAME,
+                parakeetSupported(), CustomModels.list(app).map { it.sha256 }.toSet())
         }
         state = state.copy(appUpdate = appUpdate, modelOffer = offer)
         saveAppUpdate(app, appUpdate)
@@ -154,7 +168,20 @@ internal object UpdateCenter {
         return info.totalMem / (1024 * 1024)
     }
 
-    fun installedMoxVersion(context: Context) = prefs(context).getString(MOX_VERSION, CURRENT_MOX_VERSION) ?: CURRENT_MOX_VERSION
+    /** The Mox version the phone is taken to have. A recorded key wins; with none, a Mox file matching this
+     * build's pin means the pinned version, and anything else — an older Mox, or none — claims "0", never the
+     * current version: claiming it would suppress the offer of the Mox the phone does not have. */
+    fun installedMoxVersion(context: Context): String {
+        val saved = prefs(context).getString(MOX_VERSION, null)
+        if (saved != null) return saved
+        return if (CustomModels.list(context).any { Mox.isMox(it) }) CURRENT_MOX_VERSION else "0"
+    }
+
+    /** The pinned Mox a setup or models-page download just installed: its version is the one this build pins,
+     * so the update check stops misjudging what this phone has. */
+    fun recordPinnedMoxInstalled(context: Context) {
+        prefs(context).edit().putString(MOX_VERSION, CURRENT_MOX_VERSION).apply()
+    }
 
     fun recordMoxInstalled(context: Context, version: String, previousId: String?) {
         prefs(context).edit().putString(MOX_VERSION, version).apply()
@@ -223,10 +250,7 @@ internal object UpdateCenter {
     private fun savedAppUpdate(context: Context): PlatformUpdate? {
         val stored = readAppUpdate(context) ?: return null
         if (stored.beta && !beta(context)) return null
-        return stored.update.takeIf {
-            it.versionCode > BuildConfig.VERSION_CODE && compareVersions(it.version, BuildConfig.VERSION_NAME) > 0 &&
-                Build.VERSION.SDK_INT >= (it.minOs.toIntOrNull() ?: Int.MAX_VALUE)
-        }
+        return stored.update.takeIf { isNewerAppUpdate(it) }
     }
 
     private fun savePendingInstall(context: Context, pending: PendingInstall) {
@@ -234,17 +258,19 @@ internal object UpdateCenter {
         prefs(context).edit()
             .putLong(PENDING_VERSION_CODE, pending.versionCode)
             .putString(PENDING_SHA256, pending.sha256)
+            .putLong(PENDING_SAVED_BY, pending.savedByVersionCode)
             .commit()
     }
 
     private fun pendingInstall(context: Context): PendingInstall? {
         val code = prefs(context).getLong(PENDING_VERSION_CODE, 0L)
         val digest = prefs(context).getString(PENDING_SHA256, null)
-        return if (code > 0 && !digest.isNullOrBlank()) PendingInstall(code, digest) else null
+        return if (code > 0 && !digest.isNullOrBlank()) PendingInstall(code, digest,
+            prefs(context).getLong(PENDING_SAVED_BY, 0L)) else null
     }
 
     private fun clearPendingInstall(context: Context) {
-        prefs(context).edit().remove(PENDING_VERSION_CODE).remove(PENDING_SHA256).commit()
+        prefs(context).edit().remove(PENDING_VERSION_CODE).remove(PENDING_SHA256).remove(PENDING_SAVED_BY).commit()
     }
 
     /** The APK bytes as they are now, with the digest empty when the size already rules the file out. */
@@ -275,7 +301,7 @@ internal object UpdateCenter {
         val update = state.appUpdate ?: savedAppUpdate(context)
         if (update != null && state.appUpdate == null) state = state.copy(appUpdate = update)
         val plan = PendingInstallDecision.resume(pending, update, update?.let { downloadedApk(context, it) },
-            context.packageManager.canRequestPackageInstalls())
+            context.packageManager.canRequestPackageInstalls(), BuildConfig.VERSION_CODE.toLong())
         if (plan.clearMarker) clearPendingInstall(context)
         if (plan.showDownloadState) state = state.copy(transfer = AppTransfer.Idle)
         if (plan.keepReadyCard && update != null && state.transfer !is AppTransfer.Ready) {
@@ -284,10 +310,16 @@ internal object UpdateCenter {
         if (plan.install) installDownloaded(context)
     }
 
-    /** Delete stale update files. The APK currently ready to install and its partial download are the only ones kept. */
-    fun cleanOldApks(context: Context, keep: File? = null) {
+    /** Delete stale update files. Skips cleanup during an active download or while a pending install marker exists,
+     * and keeps the APK currently ready to install along with its partial download. */
+    @Synchronized fun cleanOldApks(context: Context, keep: File? = null) {
+        if (state.transfer is AppTransfer.Downloading || pendingInstall(context) != null) return
+        if (state.transfer is AppTransfer.Ready && keep == null) return
+        val keepName = keep?.name
+        val keepPartName = keepName?.let { "$it.part" }
         updateDirectory(context).listFiles()?.forEach { file ->
-            if (file != keep && file.name != keep?.name + ".part" && (file.name.endsWith(".apk") || file.name.endsWith(".apk.part"))) file.delete()
+            val isApkOrPart = file.name.endsWith(".apk") || file.name.endsWith(".apk.part")
+            if (file.isFile && isApkOrPart && file.name != keepName && file.name != keepPartName) file.delete()
         }
     }
 
@@ -301,10 +333,16 @@ internal object UpdateCenter {
         cleanOldApks(app, target)
         state = state.copy(transfer = AppTransfer.Downloading(0, update.size))
         Thread({
-            val ok = UpdateNetwork.downloadFile(update.url, target, update.size, update.sha256,
-                progress = { done, total ->
-                    if (state.transfer is AppTransfer.Downloading) state = state.copy(transfer = AppTransfer.Downloading(done, total))
-                })
+            val ok = try {
+                UpdateNetwork.downloadFile(update.url, target, update.size, update.sha256,
+                    progress = { done, total ->
+                        if (state.transfer is AppTransfer.Downloading) state = state.copy(transfer = AppTransfer.Downloading(done, total))
+                    })
+            } catch (e: Exception) {
+                // Defense in depth around the transfer: a failed download ends as Failed, never as a dead process.
+                HexProblems.record(app, ProblemArea.Settings, ProblemLevel.Error, "app_update_download_failed", e)
+                false
+            }
             state = if (ok) state.copy(transfer = AppTransfer.Ready(target.name))
             else state.copy(transfer = AppTransfer.Failed)
         }, "Hox app update download").start()
@@ -316,7 +354,7 @@ internal object UpdateCenter {
         val update = state.appUpdate ?: return true
         val file = apkFile(context, update)
         val plan = PendingInstallDecision.pressed(update, downloadedApk(context, update),
-            context.packageManager.canRequestPackageInstalls())
+            context.packageManager.canRequestPackageInstalls(), BuildConfig.VERSION_CODE.toLong())
         if (plan.clearMarker) clearPendingInstall(context)
         if (plan.showDownloadState) {
             state = state.copy(transfer = AppTransfer.Idle)
@@ -337,6 +375,13 @@ internal object UpdateCenter {
         val app = context.applicationContext
         if (!UpdateSessionInstall.install(app, update, file)) fallbackInstall(app)
         return true
+    }
+
+    /** The Install tap from the settings screen: the decision — and any hashing of the downloaded APK — runs
+     * on a worker, never on the tapping thread. */
+    fun installDownloadedFromUi(context: Context) {
+        val app = context.applicationContext
+        Thread({ installDownloaded(app) }, "Hox update install").apply { isDaemon = true }.start()
     }
 
     internal fun installSessionStatus(context: Context, sessionId: Int, status: Int, statusMessage: String?, confirmation: Intent?) {
@@ -368,6 +413,21 @@ internal object UpdateCenter {
                     "update_install_session_failed status=$status message=${cleanInstallerStatusMessage(statusMessage)}")
                 restoreDownloaded(app)
                 fallbackOnce(app, sessionId)
+            }
+        }
+    }
+
+    /** The installer's status broadcast, handled on [openExecutor] like an open: a failed install puts the
+     * card back by hashing the downloaded APK, and that never runs on the receiver's main thread. [finish]
+     * is the goAsync result, run once the work is done. */
+    internal fun installSessionStatusFromBroadcast(context: Context, sessionId: Int, status: Int,
+                                                   statusMessage: String?, confirmation: Intent?, finish: () -> Unit) {
+        val app = context.applicationContext
+        openExecutor.execute {
+            try {
+                installSessionStatus(app, sessionId, status, statusMessage, confirmation)
+            } finally {
+                finish()
             }
         }
     }
@@ -408,8 +468,38 @@ internal object UpdateCenter {
     private const val WEBSITE = "https://oddbitlab.com/hox/"
 
     fun resetForTest() {
+        awaitOpenForTest()
         state = Snapshot()
         restoreChecked = false
         sessionFallbacks.clear()
+    }
+
+    internal fun setStateForTest(snapshot: Snapshot) {
+        state = snapshot
+    }
+}
+
+/** Whether an update is newer than this build: a newer version code, a version name not older than this build's
+ * (the comparison strips a "-test" suffix, so a test build is offered the release carrying the same number — an
+ * equal name with a newer code is an upgrade, an older name never is), and a high enough Android. */
+internal fun isNewerAppUpdate(update: PlatformUpdate): Boolean =
+    update.versionCode > BuildConfig.VERSION_CODE &&
+        compareVersions(update.version, BuildConfig.VERSION_NAME) >= 0 &&
+        Build.VERSION.SDK_INT >= (update.minOs.toIntOrNull() ?: Int.MAX_VALUE)
+
+/** The Mox offer a manifest model becomes, or null. Pure — every input is given, so each rule is testable.
+ * Never on a processor Hox itself calls too old (the download button would sit there dead and silent), never
+ * what is already installed, never a version not newer than the installed one. */
+internal fun modelOfferFor(model: ModelUpdate, installedVersion: String, ramMb: Long, appVersion: String,
+                           supported: Boolean, installedSha256s: Set<String>): UpdateCenter.ModelOffer? {
+    if (!supported) return null
+    if (compareVersions(model.version, installedVersion) <= 0) return null
+    return when (val fit = modelFit(model, appVersion, ramMb, "android", setOf("cohere_v2", "parakeet", "whisper"), 1)) {
+        is ModelFit.CanUse -> {
+            val already = installedSha256s.any { it.equals(fit.variant.sha256, ignoreCase = true) }
+            if (already) null else UpdateCenter.ModelOffer(model, fit.variant)
+        }
+        ModelFit.NeedsAppUpdate -> UpdateCenter.ModelOffer(model, ModelVariant("", emptyList(), 0, "", 0, ""), needsAppUpdate = true)
+        ModelFit.NoSuitableVariant -> null
     }
 }

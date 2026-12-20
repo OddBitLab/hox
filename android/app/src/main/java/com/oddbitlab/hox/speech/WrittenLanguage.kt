@@ -6,20 +6,42 @@ private val writtenWordPattern = Regex("""[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*"
 private val elisionPattern = Regex(
     """(?<!\p{L})(jusqu|lorsqu|puisqu|quelqu|qu|un|[ldjcnmst])['’](?=\p{L})""", RegexOption.IGNORE_CASE)
 private val compoundedQue = setOf("jusqu", "lorsqu", "puisqu")
+private val spaces = Regex("\\s+")
 
 /** The written language the transcript itself reads as, among Automatic's [candidates] (the keyboard's first).
  * Counts closed-class words and apostrophe elisions, case-insensitively and as whole words. An item used by
  * several candidates counts for none of them, so "on", "a", "me", "son" or German/French "des" never decide;
- * when only one candidate uses it, it is evidence in that comparison. The first candidate wins no evidence or
- * a tie, exactly the keyboard's language keeping precedence. */
+ * when only one candidate uses it, it is evidence in that comparison. When the grammatical count has no
+ * winner, a short list of everyday words decides short messages ("Call me tomorrow", "Bonne nuit"); with no
+ * evidence at all the first candidate wins, exactly the keyboard's language keeping precedence. */
 internal fun writtenLanguage(text: String, candidates: List<DictationLanguage>): DictationLanguage {
     val choices = candidates.distinct()
     val first = choices.firstOrNull() ?: return DictationLanguage.English
     if (text.isBlank() || choices.size == 1) return first
+    return decideWrittenLanguage(text, choices) ?: everydayLanguage(text, choices) ?: first
+}
+
+/** [writtenLanguage]'s single clear winner, or null when there is a tie or no evidence. */
+internal fun writtenLanguageWinner(text: String, candidates: List<DictationLanguage>): DictationLanguage? {
+    val choices = candidates.distinct()
+    val first = choices.firstOrNull() ?: return null
+    if (choices.size == 1) return first
+    if (text.isBlank()) return null
+    return decideWrittenLanguage(text, choices)
+}
+
+private fun decideWrittenLanguage(text: String, choices: List<DictationLanguage>): DictationLanguage? {
     val counts = choices.associateWith { 0 }.toMutableMap()
     fun count(item: String, evidence: Map<DictationLanguage, Set<String>>) {
-        val owners = choices.filter { item in evidence[it].orEmpty() }
-        if (owners.size == 1) counts[owners.single()] = counts.getValue(owners.single()) + 1
+        var owner: DictationLanguage? = null
+        for (choice in choices) {
+            if (evidence[choice]?.contains(item) == true) {
+                if (owner != null) return
+                owner = choice
+            }
+        }
+        val found = owner
+        if (found != null) counts[found] = counts.getValue(found) + 1
     }
     for (match in writtenWordPattern.findAll(text)) count(normalizedWrittenWord(match.value), writtenLanguageWords)
     for (match in elisionPattern.findAll(text)) {
@@ -28,12 +50,32 @@ internal fun writtenLanguage(text: String, candidates: List<DictationLanguage>):
     }
     val top = counts.values.max()
     val winners = choices.filter { counts.getValue(it) == top }
-    return if (top > 0 && winners.size == 1) winners.single() else first
+    return if (top > 0 && winners.size == 1) winners.single() else null
 }
 
 private fun normalizedWrittenWord(word: String) = word.lowercase(Locale.ROOT).replace('’', '\'')
 
-private fun evidence(words: String) = words.split(Regex("\\s+")).filter(String::isNotEmpty).toSet()
+/** Everyday content words for texts the closed-class count cannot read ("Call me tomorrow", "Bonne nuit"):
+ * short messages are exactly the no-evidence case. Each word belongs to one language only, so a spelling
+ * two candidates share still decides nothing, and a single clear winner is required. */
+private val everydayWords: Map<DictationLanguage, Set<String>> = mapOf(
+    DictationLanguage.English to evidence("call text thanks cool ok okay sounds good running late let know ping tomorrow"),
+    DictationLanguage.French to evidence("bonne nuit bonsoir bisous bises arrive salut coucou demain"),
+)
+
+private fun everydayLanguage(text: String, choices: List<DictationLanguage>): DictationLanguage? {
+    val counts = choices.associateWith { 0 }.toMutableMap()
+    for (match in writtenWordPattern.findAll(text)) {
+        val word = normalizedWrittenWord(match.value)
+        val owners = choices.filter { everydayWords[it]?.contains(word) == true }
+        if (owners.size == 1) counts[owners[0]] = counts.getValue(owners[0]) + 1
+    }
+    val top = counts.values.max()
+    val winners = choices.filter { counts.getValue(it) == top }
+    return if (top > 0 && winners.size == 1) winners.single() else null
+}
+
+private fun evidence(words: String) = words.split(spaces).filter(String::isNotEmpty).toSet()
 
 /** Frequent closed-class words by language, plus enough homographs ("son", "car") to make a shared spelling
  * neutral when both its languages are candidates. Overlaps are deliberate: they are the only way the function knows

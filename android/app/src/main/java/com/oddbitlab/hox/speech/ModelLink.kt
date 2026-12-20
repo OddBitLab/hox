@@ -77,8 +77,20 @@ internal object ModelLinks {
         val host = uri.host?.lowercase(Locale.ROOT)?.removeSuffix(".") ?: return false
         if (host.isEmpty() || host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false
         if (host.contains(':') || host.contains('[') || host.contains(']')) return false
-        if (Regex("\\d{1,3}(?:\\.\\d{1,3}){3}").matches(host)) return false
+        // Numeric hosts in every spelling (dotted quad, bare decimal, 0x-hex) are refused: all labels numeric
+        // or hex-numeric, or a numeric/hex-numeric last label (no real TLD is numeric).
+        val labels = host.split('.')
+        if (labels.all(::numericLabel)) return false
+        if (numericLabel(labels.last())) return false
         return true
+    }
+
+    private fun numericLabel(label: String): Boolean {
+        if (label.isEmpty()) return false
+        if (label.all { it in '0'..'9' }) return true
+        if (!label.startsWith("0x")) return false
+        val hex = label.substring(2)
+        return hex.isNotEmpty() && hex.all { it in '0'..'9' || it in 'a'..'f' }
     }
 
     fun isGoogleSignIn(uri: URI): Boolean =

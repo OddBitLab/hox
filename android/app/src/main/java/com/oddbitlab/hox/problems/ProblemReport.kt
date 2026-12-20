@@ -47,9 +47,9 @@ internal object ProblemReport {
             "device=${Build.MANUFACTURER} ${Build.MODEL}",
             "android=${Build.VERSION.RELEASE} api=${Build.VERSION.SDK_INT} patch=${Build.VERSION.SECURITY_PATCH}" +
                 (hyper?.let { " hyperOS=$it" } ?: ""),
-            "defaultKeyboard=${if (ClipboardDiagnostics.defaultIme(context)) "yes" else "no"}",
+            "defaultKeyboard=${if (ClipboardDiagnostics.defaultIme(context, fresh = true)) "yes" else "no"}",
             "speechModel=${modelInUse(context)}",
-            "switches clipboardHistory=${typing.clipboardHistory} offerCopied=${typing.offerCopied} " +
+            "switches clipboardHistory=${typing.clipboardHistory} clipboardKeep=${typing.clipboardKeep} offerCopied=${typing.offerCopied} " +
                 "offerScreenshot=${typing.offerScreenshot} keyboardTools=${typing.keyboardTools} autocorrect=${typing.autocorrect} " +
                 "swipe=${typing.swipe} fastEnglish=${speech.fastEnglish}",
         )
@@ -93,7 +93,7 @@ internal object ProblemReport {
             context.getString(R.string.problem_summary_phone) to "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}",
             context.getString(R.string.problem_summary_android) to (Build.VERSION.RELEASE + (hyper?.let { ", HyperOS $it" } ?: "")),
             context.getString(R.string.problem_summary_default_keyboard) to
-                if (ClipboardDiagnostics.defaultIme(context)) "Hox" else context.getString(R.string.problem_summary_other_keyboard),
+                if (ClipboardDiagnostics.defaultIme(context, fresh = true)) "Hox" else context.getString(R.string.problem_summary_other_keyboard),
             context.getString(R.string.problem_summary_speech_model) to when (val used = modelInUse(context)) {
                 "parakeet" -> context.getString(R.string.problem_model_faster_english)
                 "whisper-small" -> context.getString(R.string.problem_model_whisper_small)

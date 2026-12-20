@@ -1,6 +1,5 @@
 package com.oddbitlab.hox.typing
 
-import android.content.Context
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -10,11 +9,11 @@ import com.oddbitlab.hox.words.Json
 import com.oddbitlab.hox.words.JsonRefusal
 import com.oddbitlab.hox.words.StrictJson
 
-/** Labs › Keyboard › SwiftKey words (#2802): the words another keyboard learned, read from its export and
- * kept on this phone beside Android's personal dictionary. SwiftKey's data portal (View data › Export all)
- * gives a ZIP whose `services/sync_words.json` holds `{"terms": [...]}`; the ZIP, that JSON, or any plain
- * list of words imports. Only single words are kept (letters and apostrophes, 2 to [TypingWord.MAX_LENGTH]
- * letters): numbers, addresses, links and phrases are left out. */
+/** The removed word-list import's parsing and merging, pinned by its test: another keyboard's export (SwiftKey's
+ * data portal, View data › Export all, gives a ZIP whose `services/sync_words.json` holds `{"terms": [...]}`,
+ * or any plain list of words) read into single words (letters and apostrophes, 2 to [TypingWord.MAX_LENGTH]
+ * letters; numbers, addresses, links and phrases are left out) and merged. No screen offers the import or
+ * reads the saved list any more, and the storage cleanup removes the leftover file. */
 internal object ImportedWords {
     /** The most a file (or a ZIP's word list) may be. */
     const val MAX_BYTES = 16 * 1024 * 1024
@@ -103,12 +102,8 @@ internal object ImportedWords {
     private data class Cached(val path: String, val lastModified: Long, val length: Long, val words: List<String>)
     private var cached: Cached? = null
 
-    private fun file(context: Context) = File(context.filesDir, "imported-words.txt")
-
-    /** The imported words, one per line; none when nothing was imported or the file can't be read.
+    /** The imported words, one per line; none when the file can't be read.
      * Memoized by `(lastModified, length)` so learning a personal word doesn't re-parse 50,000 lines. */
-    fun read(context: Context): List<String> = read(file(context))
-
     @Synchronized internal fun read(file: File): List<String> = try {
         if (!file.isFile) {
             if (cached?.path == file.path) cached = null
@@ -126,35 +121,4 @@ internal object ImportedWords {
             }
         }
     } catch (_: Exception) { emptyList() }
-
-    /** Saves [words] and tells the keyboard, which reads them again. */
-    fun save(context: Context, words: List<String>) {
-        val target = file(context)
-        val temp = File(context.filesDir, "imported-words.tmp")
-        temp.writeText(words.joinToString("\n"))
-        if (!temp.renameTo(target)) { target.delete(); temp.renameTo(target) }
-        val kept = words.mapNotNull(::word).take(LIMIT)
-        synchronized(this) {
-            cached = Cached(target.path, target.lastModified(), target.length(), kept)
-        }
-        changed(context, words.size)
-    }
-
-    fun clear(context: Context) {
-        val target = file(context)
-        target.delete()
-        synchronized(this) { if (cached?.path == target.path) cached = null }
-        changed(context, 0)
-    }
-
-    /** How many words are kept, as saved with them, so Settings never reads the list to show it. */
-    fun count(context: Context) = prefs(context).getInt(TypingPreferences.IMPORTED_WORDS_COUNT, 0)
-
-    private fun prefs(context: Context) = context.getSharedPreferences("typing", Context.MODE_PRIVATE)
-
-    private fun changed(context: Context, count: Int) {
-        val prefs = prefs(context)
-        prefs.edit().putInt(TypingPreferences.IMPORTED_WORDS_COUNT, count)
-            .putInt(TypingPreferences.IMPORTED_WORDS, prefs.getInt(TypingPreferences.IMPORTED_WORDS, 0) + 1).apply()
-    }
 }

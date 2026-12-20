@@ -5,7 +5,7 @@ import com.oddbitlab.hox.speech.ModelImportJob
 import com.oddbitlab.hox.speech.ModelJobProblem
 import com.oddbitlab.hox.speech.ModelSourceDetails
 
-internal enum class ModelPageProblem { NotReadable, WrongArchitecture, Space, ReadFailed, Busy }
+internal enum class ModelPageProblem { NotReadable, WrongArchitecture, Space, ReadFailed, Busy, OldProcessor }
 
 internal sealed interface ModelPageState {
     data object Checking : ModelPageState
@@ -30,6 +30,7 @@ internal fun modelPageState(opened: OpenedFileModel.State, job: ModelImportJob.S
             ModelJobProblem.NotGguf -> ModelPageProblem.NotReadable
             ModelJobProblem.WrongArchitecture -> ModelPageProblem.WrongArchitecture
             ModelJobProblem.Space -> ModelPageProblem.Space
+            ModelJobProblem.OldProcessor -> ModelPageProblem.OldProcessor
             ModelJobProblem.Server, ModelJobProblem.PrivateFile, ModelJobProblem.TooLarge, ModelJobProblem.Checksum -> ModelPageProblem.NotReadable
         }, job.neededBytes)
         else -> Unit
@@ -44,6 +45,7 @@ internal fun modelPageState(opened: OpenedFileModel.State, job: ModelImportJob.S
             OpenedFileProblem.ReadFailed -> ModelPageProblem.ReadFailed
             OpenedFileProblem.NotReadable -> ModelPageProblem.NotReadable
             OpenedFileProblem.WrongArchitecture -> ModelPageProblem.WrongArchitecture
+            OpenedFileProblem.OldProcessor -> ModelPageProblem.OldProcessor
         })
     }
 }

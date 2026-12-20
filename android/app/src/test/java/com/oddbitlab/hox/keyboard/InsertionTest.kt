@@ -1,23 +1,11 @@
 package com.oddbitlab.hox.keyboard
 
-import java.net.ServerSocket
-import java.util.Locale
-import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.oddbitlab.hox.feedback.FeedbackContext
-import com.oddbitlab.hox.feedback.FeedbackDraft
-import com.oddbitlab.hox.feedback.FeedbackFailure
-import com.oddbitlab.hox.feedback.FeedbackKind
-import com.oddbitlab.hox.feedback.FeedbackOutcome
-import com.oddbitlab.hox.feedback.FeedbackRequest
-import com.oddbitlab.hox.feedback.FeedbackRetry
-import com.oddbitlab.hox.feedback.FeedbackSender
 import com.oddbitlab.hox.speech.DictationLanguage
-import com.oddbitlab.hox.speech.PhoneLanguage
 import com.oddbitlab.hox.speech.FrenchSpacing
 import com.oddbitlab.hox.speech.Spoken
 import com.oddbitlab.hox.speech.SpokenCleanup
@@ -27,7 +15,6 @@ import com.oddbitlab.hox.speech.SpeechOptions
 import com.oddbitlab.hox.speech.Style
 import com.oddbitlab.hox.speech.swipeUnreadableIn
 import com.oddbitlab.hox.speech.typingLayout
-import com.oddbitlab.hox.speech.phoneLanguage
 import com.oddbitlab.hox.speech.SpeechEdges
 import com.oddbitlab.hox.speech.SPEECH_LEAD_MS
 import com.oddbitlab.hox.speech.speechSpan
@@ -53,6 +40,8 @@ class InsertionTest {
         assertEquals("- Buy milk\n- Call Sam", render("bullet buy milk next bullet call Sam", Style.Notes))
         assertEquals("Um, Tuesday, sorry, Thursday.", render("Um, Tuesday, sorry, Thursday.", Style.Verbatim))
         assertEquals("Das ist eh egal.", SpokenText.format("Äh, das ist eh egal.",
+            SpeechOptions(Style.Polished, DictationLanguage.German, true, false)))
+        assertEquals("Äh, das ist eh egal.", SpokenText.format("Äh, das ist eh egal.",
             SpeechOptions(Style.Polished, DictationLanguage.German, false, false)))
     }
     @Test fun removesOnlyAnchoredRepairsAndPreservesNegation() {
@@ -259,7 +248,6 @@ class InsertionTest {
             override fun endBatch() {}
             override fun setSelection(start: Int, end: Int) = moves.add(start)
             override fun performEditorAction(id: Int) = true
-            override fun defaultEditorAction() = true
             override fun sendKey(code: Int) {}
         }
         val slide = CursorSlide(target, text.length, text.length, readable = true)
@@ -341,17 +329,17 @@ class InsertionTest {
 
     // iOS TranscriptCleanupTests: Format lists and Spoken punctuation inside the styles.
     private fun spoken(text: String, style: Style, lists: Boolean = true, punctuation: Boolean = true, period: Boolean = true,
-                       lowercase: Boolean = false, spoken: DictationLanguage = DictationLanguage.English) =
-        SpokenText.format(text, SpeechOptions(style, spoken, false, false, lowercase, period, lists, punctuation))
+                       lowercase: Boolean = false, spoken: DictationLanguage = DictationLanguage.English, clean: Boolean = false) =
+        SpokenText.format(text, SpeechOptions(style, spoken, clean, false, lowercase, period, lists, punctuation))
 
     @Test fun listsInsideTheStyles() {
         val plan = "Um, so the plan is, first, um, call the bank, second, pay rent. Thanks!"
-        assertEquals("So the plan is:\n1. Call the bank.\n2. Pay rent.\nThanks!", spoken(plan, Style.Polished))
-        assertEquals("so the plan is:\n1. Call the bank\n2. Pay rent\nthanks!", spoken(plan, Style.Casual))
-        assertEquals("So the plan is:\n1. Call the bank\n2. Pay rent\nThanks!", spoken(plan, Style.Notes))
-        assertEquals(plan, spoken(plan, Style.Verbatim))
-        assertEquals("So the plan is, first, call the bank, second, pay rent. Thanks!", spoken(plan, Style.Polished, lists = false))
-        assertEquals("So the plan is:\n1. Call the bank\n2. Pay rent\nThanks!", spoken(plan, Style.Polished, period = false))
+        assertEquals("So the plan is:\n1. Call the bank.\n2. Pay rent.\nThanks!", spoken(plan, Style.Polished, clean = true))
+        assertEquals("so the plan is:\n1. Call the bank\n2. Pay rent\nthanks!", spoken(plan, Style.Casual, clean = true))
+        assertEquals("So the plan is:\n1. Call the bank\n2. Pay rent\nThanks!", spoken(plan, Style.Notes, clean = true))
+        assertEquals(plan, spoken(plan, Style.Verbatim, clean = true))
+        assertEquals("So the plan is, first, call the bank, second, pay rent. Thanks!", spoken(plan, Style.Polished, lists = false, clean = true))
+        assertEquals("So the plan is:\n1. Call the bank\n2. Pay rent\nThanks!", spoken(plan, Style.Polished, period = false, clean = true))
         assertEquals("Groceries:\n- Eggs.\n- Milk.", spoken("Groceries, bullet, eggs, bullet, milk.", Style.Polished))
         assertEquals("Groceries:\n- Eggs\n- Milk", spoken("Groceries, bullet, eggs, bullet, milk.", Style.Polished, period = false))
         assertEquals("首先，买牛奶。其次，给妈妈打电话", SpokenText.style("首先，买牛奶。其次，给妈妈打电话。", Style.Polished, "zh-CN", false, true))
@@ -468,6 +456,45 @@ class InsertionTest {
         shift.auto(true); assertEquals(true, shift.uppercase)
         shift.typed(); assertEquals(false, shift.uppercase)
     }
+    @Test fun anEditBetweenTwoShiftTapsDoesNotLockCaps() {
+        val shift = ShiftState()
+        shift.down(0); shift.up()                       // tap 1
+        shift.forgetTap()                               // what Delete does
+        shift.auto(false)                               // what refreshCaps() does when the editor reports the edit
+        shift.down(200); shift.up()                     // tap 2, inside the double-tap window
+        assertEquals(false, shift.locked)
+        assertEquals(ShiftState.Mode.On, shift.mode)    // a plain second tap, not caps lock
+        // With no edit between them, two taps still lock, even when the editor's late echo of an earlier letter
+        // refreshes the capitals between them.
+        val plain = ShiftState()
+        plain.down(0); plain.up(); plain.auto(false); plain.down(200); plain.up()
+        assertEquals(true, plain.locked)
+    }
+
+    // Dictating after an elision or a word hyphen joins without a space; an apostrophe that closes a
+    // word, and a dash used as punctuation, keep theirs.
+    @Test fun dictationAfterAnElisionOrWordHyphenJoinsWithoutASpace() {
+        assertEquals("heure", dictationInsertion("heure", "l'", null, false))
+        assertEquals("il", dictationInsertion("il", "qu'", null, false))
+        assertEquals("ai", dictationInsertion("ai", "J'", null, false))
+        assertEquals("heure", dictationInsertion("heure", "l\u2019", null, false))
+        assertEquals("anno", dictationInsertion("anno", "dell'", null, false))
+        assertEquals("\u00eatre", dictationInsertion("\u00eatre", "peut-", null, false))
+        assertEquals("known", dictationInsertion("known", "well-", null, false))
+        // An apostrophe that closes a word keeps its space, and so does a dash used as punctuation.
+        assertEquals(" house", dictationInsertion("house", "dogs'", null, false))
+        assertEquals(" world", dictationInsertion("world", "hello -", null, false))
+        // Controls: ordinary words, opening marks and an empty before are unchanged.
+        assertEquals(" \u00e7a", dictationInsertion("\u00e7a", "bonjour", null, false))
+        assertEquals("x", dictationInsertion("x", "(", null, false))
+        assertEquals("heure", dictationInsertion("heure", "", null, false))
+        // Word by word: the elision dictated first, then the word that follows it.
+        val first = dictationInsertion("l'", null, null, false)
+        assertEquals("l'", first)
+        assertEquals("heure", dictationInsertion("heure", first, null, false))
+        // A signed dictation still starts on its own line.
+        assertEquals("\nheure", dictationInsertion("heure", "l'", null, true))
+    }
     @Test fun aClosingQuoteTakesTheSpaceOnlyWhileAQuoteIsOpen() {
         assertEquals(true, SpaceRules.closingQuoteTakesSpace("she said \"see you soon "))
         assertEquals(true, SpaceRules.closingQuoteTakesSpace("she said “see you soon "))
@@ -532,14 +559,10 @@ class InsertionTest {
             "It costs 15 euros, er, 50 euros." to "It costs 50 euros.",
             "It's on the third floor, uh, fourth floor." to "It's on the fourth floor.",
             "We'll need about 20 chairs, make that 25 chairs." to "We'll need about 25 chairs.",
-            "We'll need about 20 chairs. Make that 25 chairs." to "We'll need about 25 chairs.",
             "Tell Priya the deadline is the 14th, I meant the 15th." to "Tell Priya the deadline is the 15th.",
             "I'm landing in Denver, no, Dallas around noon." to "I'm landing in Dallas around noon.",
             "I'm landing in Denver, no Dallas around noon." to "I'm landing in Dallas around noon.",
-            "Can you ask Jordan, actually ask Sam to review the PR?" to "Can you ask Sam to review the PR?",
             "Our standup moved to 9:15, correction, 9:45." to "Our standup moved to 9:45.",
-            "Send the invoice to Acme, or actually, send it to Globex." to "Send it to Globex.",
-            "Add olive oil to the list. Scratch that, add avocado oil." to "Add avocado oil.",
             "My flight number is UA 512, oh sorry, UA 521." to "My flight number is UA 521.",
             "Let's meet at Blue Bottle, wait, no, at Philz." to "Let's meet at Philz.",
             "The kickoff is in Austin, rather, in San Antonio." to "The kickoff is in San Antonio.",
@@ -558,9 +581,25 @@ class InsertionTest {
             "I meant to call you yesterday.", "Can you make that reservation for four?", "Get two coffees, make that three.",
             "Book a table for four at 7, actually make it five people.", "Rather than driving, let's take the train.",
             "Actually, can you grab some ice on the way?", "It isn’t blue, I mean, it is green.", "Thanks for the gift, sorry for the delay.",
-            "Hi Ana, no problem.", "Hey Tim, sorry, I'm late.", "Okay, no, Sam is right."))
+            "Hi Ana, no problem.", "Hey Tim, sorry, I'm late.", "Okay, no, Sam is right.",
+            "We'll need about 20 chairs. Make that 25 chairs.", "Can you ask Jordan, actually ask Sam to review the PR?",
+            "Send the invoice to Acme, or actually, send it to Globex.", "Add olive oil to the list. Scratch that, add avocado oil."))
             assertEquals(prose, SpokenCleanup.clean(prose, "en"))
     }
+    @Test fun englishNoActuallyNeverReachesAcrossASentenceEnd() {
+        for (prose in listOf(
+            "Is it Monday? No, actually it starts Tuesday.",
+            "Is it Monday. No, actually it starts Tuesday.",
+            "Is it Monday! No, actually it starts Tuesday.",
+            "Is the room free? No actually Mara has it now.",
+            "The shop closes early. No, actually it stays open late.",
+            "We missed the bus! No actually it is still waiting.",
+            "I actually said Monday. No, actually it starts Tuesday.",
+        )) assertEquals(prose, SpokenCleanup.clean(prose, "en"))
+        assertEquals("We meet Saturday.", SpokenCleanup.clean("We meet Friday, no actually Saturday.", "en"))
+        assertEquals("We meet Saturday.", SpokenCleanup.clean("We meet Friday no actually Saturday.", "en"))
+    }
+
     @Test fun automaticDictationFollowsTheKeyboardLayout() {
         assertEquals(DictationLanguage.Spanish, DictationLanguage.automatic(Spoken.Spanish, listOf("en")))
         assertEquals(DictationLanguage.Norwegian, DictationLanguage.automatic(Spoken.Norwegian, listOf("en")))
@@ -655,24 +694,6 @@ class InsertionTest {
         assertEquals("Fiquei no hotel um dia", format("Fiquei no hotel um dia", Style.Verbatim))
         assertEquals("o ônibus", SpokenText.continuing("O ônibus", "e", "pt"))
         assertEquals("Maria chegou", SpokenText.continuing("Maria chegou", "e", "pt"))
-    }
-    @Test fun setupSaysWhichLanguageAutomaticDictatesAndWhy() {
-        fun phone(vararg tags: String) = phoneLanguage(null, null, tags.map { Locale.forLanguageTag(it) })
-        assertEquals(PhoneLanguage(DictationLanguage.English), phone("en-US"))
-        // Two languages Hex dictates: the first, the other a hold of the space bar away.
-        assertEquals(PhoneLanguage(DictationLanguage.Portuguese, others = listOf(DictationLanguage.English)), phone("pt-BR", "en-US", "pt-PT"))
-        // A first language Hex can't dictate is named in itself; Automatic takes the next one it can.
-        assertEquals(PhoneLanguage(DictationLanguage.German, "日本語"), phone("ja-JP", "de-DE"))
-        assertEquals(PhoneLanguage(DictationLanguage.English, "中文"), phone("zh-CN"))
-        // The phone's own list, whatever Hex's App language: English only, with Hex in 中文, is English, said as such.
-        assertEquals(PhoneLanguage(DictationLanguage.English), phone("en-US"))
-        assertEquals(PhoneLanguage(DictationLanguage.English, "Dansk"), phone("da-DK", "en-US"))
-        assertEquals(PhoneLanguage(DictationLanguage.Portuguese, others = listOf(DictationLanguage.English)), phone("pt-BR", "en-US"))
-        assertEquals(PhoneLanguage(DictationLanguage.Spanish, others = listOf(DictationLanguage.English, DictationLanguage.Portuguese)),
-            phone("es-ES", "en-US", "pt-BR"))
-        // A language chosen in Settings, or a pinned layout, is its own reason.
-        assertEquals(PhoneLanguage(DictationLanguage.Spanish, automatic = false), phoneLanguage(DictationLanguage.Spanish, null, listOf(Locale.forLanguageTag("ja-JP"))))
-        assertEquals(PhoneLanguage(DictationLanguage.German, automatic = false), phoneLanguage(null, Spoken.German, listOf(Locale.forLanguageTag("pt-BR"), Locale.ENGLISH)))
     }
     @Test fun polishAndRussianAreDictationLanguagesWithoutEnglishRules() {
         // Polish and Russian phones used to fall back to English, and Whisper told "en" translates.
@@ -801,6 +822,24 @@ class InsertionTest {
         assertEquals(1, DeleteSlide.lastCharacter("ab"))
         assertEquals(0, DeleteSlide.lastCharacter(""))
     }
+    @Test fun deleteKeepsAPrependCharacterWithItsAsciiDigit() {
+        assertEquals(2, DeleteSlide.lastCharacter("x\u0600" + "1"))
+        assertEquals(2, DeleteSlide.lastCharacter("x".repeat(40) + "\u0600" + "1", 32))
+    }
+    @Test fun deleteAsciiEndingsMatchTheGraphemeIterator() {
+        val iterator = java.text.BreakIterator.getCharacterInstance()
+        for (first in 0..127) for (last in 0..127) {
+            val text = first.toChar().toString() + last.toChar()
+            iterator.setText(text)
+            assertEquals("ascii $first/$last", text.length - iterator.preceding(text.length), DeleteSlide.lastCharacter(text))
+        }
+    }
+    @Test fun deleteLooksAtMostThirtyTwoBack() {
+        val long = "x".repeat(40) + "a\uD83D\uDC4D\uD83C\uDFFD"
+        assertEquals(DeleteSlide.lastCharacter(long.takeLast(32)), DeleteSlide.lastCharacter(long, 32))
+        assertEquals(1, DeleteSlide.lastCharacter("x".repeat(40), 32))
+        assertEquals(2, DeleteSlide.lastCharacter("x".repeat(40) + "\r\n", 32))
+    }
     @Test fun fieldsGetGboardsPads() {
         assertEquals(Pad.Number, Pad.of(android.text.InputType.TYPE_CLASS_NUMBER))
         assertEquals(Pad.Number, Pad.of(android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL))
@@ -824,124 +863,6 @@ class InsertionTest {
         }
         assertEquals("+", KeyPads.rows(Pad.Phone)[3][1].hold)
         assertEquals(listOf(",", "0", "."), KeyPads.rows(Pad.Number)[3].take(3).map { it.label })
-    }
-
-    // Send feedback (com.oddbitlab.hox.feedback): what the app sends Bellhop, checked before it goes out, and its retries.
-    private val feedbackContext = FeedbackContext("0.2.2", "5", "Android 16", "Google Pixel 9", "en-US",
-        linkedMapOf("screen" to "Home", "channel" to "play"))
-
-    @Test fun feedbackWithAnEmailSendsItAndTheInstallId() {
-        val draft = FeedbackDraft(" It \"froze\"\n", subject = "[test] Hi", kind = FeedbackKind.Problem, email = " a@b.co ")
-        assertEquals("""{"subject":"[test] Hi","message":"It \"froze\"","category":"bug","email":"a@b.co","install_id":"id-1",""" +
-            """"app":{"name":"Hox","version":"0.2.2","build":"5"},"device":{"platform":"android","os":"Android 16",""" +
-            """"model":"Google Pixel 9","locale":"en-US"},"metadata":{"screen":"Home","channel":"play"}}""",
-            FeedbackRequest(draft, feedbackContext, installId = { "id-1" }).payload)
-    }
-    @Test fun feedbackWithoutAnEmailIsAnonymousAndMakesNoInstallId() {
-        var made = false
-        val payload = FeedbackRequest(FeedbackDraft("Hello", kind = FeedbackKind.Other), feedbackContext, installId = { made = true; "id" }).payload
-        assertFalse(made)
-        assertTrue(payload.contains(""""anonymous":true"""))
-        for (field in listOf("email", "install_id", "user", "logs", "category")) assertFalse(payload.contains(""""$field""""))
-    }
-    @Test fun feedbackIsCheckedBeforeItGoesOut() {
-        assertEquals(FeedbackDraft.Problem.InvalidEmail, FeedbackDraft("Hi", email = "ryan@anoma").problem)
-        assertEquals(FeedbackDraft.Problem.InvalidEmail, FeedbackDraft("Hi", email = "ryan anoma.ly").problem)
-        assertNull(FeedbackDraft("Hi", email = "ryan@anoma.ly").problem)
-        assertEquals(FeedbackDraft.Problem.EmptyMessage, FeedbackDraft("  \n").problem)
-        assertEquals(FeedbackDraft.Problem.MessageTooLong, FeedbackDraft("x".repeat(20_001)).problem)
-        assertNull(FeedbackDraft("x".repeat(20_000)).problem)
-        assertEquals(FeedbackDraft.Problem.SubjectTooLong, FeedbackDraft("Hi", subject = "s".repeat(201)).problem)
-        assertEquals(FeedbackDraft.Problem.TooManyPictures, FeedbackDraft("Hi", pictures = List(6) { ByteArray(1) }).problem)
-        assertEquals(FeedbackDraft.Problem.PicturesTooLarge, FeedbackDraft("Hi", pictures = listOf(ByteArray(10 * 1024 * 1024 + 1))).problem)
-        assertEquals(FeedbackDraft.Problem.PicturesTooLarge, FeedbackDraft("Hi", pictures = List(3) { ByteArray(7 * 1024 * 1024) }).problem)
-    }
-    @Test fun feedbackIsMultipartWithThePayloadThenEachPicture() {
-        val request = FeedbackRequest(FeedbackDraft("Hi", pictures = listOf(byteArrayOf(1, 2), byteArrayOf(3))), feedbackContext,
-            installId = { "" }, idempotencyKey = "k", boundary = "b")
-        val body = String(request.body, Charsets.ISO_8859_1)
-        assertEquals("--b\r\nContent-Disposition: form-data; name=\"payload\"\r\nContent-Type: application/json\r\n\r\n${request.payload}\r\n" +
-            "--b\r\nContent-Disposition: form-data; name=\"screenshot\"; filename=\"hox-1.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n\u0001\u0002\r\n" +
-            "--b\r\nContent-Disposition: form-data; name=\"screenshot\"; filename=\"hox-2.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n\u0003\r\n--b--\r\n", body)
-        assertEquals(mapOf("Content-Type" to "multipart/form-data; boundary=b", "Idempotency-Key" to "k", "Accept" to "application/json"), request.headers)
-    }
-    @Test fun feedbackRetriesOnlyWhatBellhopSaysToRetry() {
-        assertEquals(1000L, FeedbackRetry.delay(null, null, null, 1))
-        assertEquals(4000L, FeedbackRetry.delay(null, null, null, 3))
-        assertNull(FeedbackRetry.delay(null, null, null, 4))
-        assertEquals(2000L, FeedbackRetry.delay(503, "misconfigured", null, 2))
-        assertEquals(3000L, FeedbackRetry.delay(409, "request_pending", "3", 1))
-        assertEquals(5000L, FeedbackRetry.delay(429, "rate_limited", "5", 1))
-        assertNull(FeedbackRetry.delay(429, "feedback_daily_limit", "3600", 1))
-        for (status in listOf(400, 401, 403, 404, 413, 415, 422)) assertNull(FeedbackRetry.delay(status, null, "1", 1))
-        assertEquals(FeedbackFailure.Unavailable, FeedbackRetry.failure(403, "feedback_disabled"))
-        assertEquals(FeedbackFailure.Unavailable, FeedbackRetry.failure(401, "invalid_report_key"))
-        assertEquals(FeedbackFailure.Other, FeedbackRetry.failure(403, "blocked"))
-        assertEquals(FeedbackFailure.Offline, FeedbackRetry.failure(null, null))
-    }
-    /** A one-connection-at-a-time HTTP server on localhost: each request gets the next answer. */
-    private class Bellhop(answers: List<Pair<Int, String>>) : AutoCloseable {
-        val seen = mutableListOf<Triple<String, Map<String, String>, ByteArray>>()
-        private val socket = ServerSocket(0)
-        val url = "http://127.0.0.1:${socket.localPort}/v1/feedback"
-        init {
-            thread(isDaemon = true) {
-                for ((status, body) in answers) runCatching {
-                    socket.accept().use { client ->
-                        val input = client.getInputStream().buffered()
-                        fun line() = generateSequence { input.read().takeIf { it >= 0 } }.takeWhile { it != '\n'.code }
-                            .map { it.toChar() }.joinToString("").trimEnd('\r')
-                        val start = line()
-                        val headers = generateSequence(::line).takeWhile { it.isNotEmpty() }
-                            .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
-                        val sent = ByteArray(headers["content-length"]?.toInt() ?: 0).also { var n = 0; while (n < it.size) n += input.read(it, n, it.size - n) }
-                        synchronized(seen) { seen += Triple(start, headers, sent) }
-                        client.getOutputStream().write(("HTTP/1.1 $status X\r\nContent-Type: application/json\r\nRetry-After: 2\r\n" +
-                            "Content-Length: ${body.length}\r\nConnection: close\r\n\r\n$body").toByteArray())
-                    }
-                }
-            }
-        }
-        override fun close() = socket.close()
-    }
-
-    @Test fun feedbackRetriesWithTheSameBodyAndIdempotencyKey() {
-        // A lost answer, a 409 and a 429 with Retry-After, then the issue: four identical requests.
-        Bellhop(listOf(201 to """{"number":7}""", 409 to """{"error":{"code":"request_pending"}}""",
-            429 to """{"error":{"code":"rate_limited"}}""", 201 to """{"number":7,"received_at":"x","email":"pending"}""")).use { server ->
-            val waits = mutableListOf<Long>()
-            val progress = mutableListOf<Float>()
-            val request = FeedbackRequest(FeedbackDraft("Hi", pictures = listOf(ByteArray(40_000))), feedbackContext, installId = { "" })
-            val outcome = FeedbackSender("bh_pub_test", server.url, sleep = { waits += it }, dropFirstResponse = true)
-                .send(request) { _, fraction -> progress += fraction }
-            assertEquals(FeedbackOutcome.Sent(7, emailPending = true), outcome)
-            assertEquals(listOf(1000L, 2000L, 2000L), waits)
-            assertEquals(4, server.seen.size)
-            for ((start, headers, body) in server.seen) {
-                assertEquals("POST /v1/feedback HTTP/1.1", start)
-                assertEquals("Bearer bh_pub_test", headers["authorization"])
-                assertEquals(request.idempotencyKey, headers["idempotency-key"])
-                assertEquals(request.contentType, headers["content-type"])
-                assertTrue(body.contentEquals(request.body))
-            }
-            assertTrue(progress.any { it > 0f && it < 1f } && progress.last() == 1f)
-        }
-    }
-    @Test fun feedbackDoesNotRetryAClientError() {
-        for ((status, failure) in listOf(400 to FeedbackFailure.Other, 401 to FeedbackFailure.Unavailable,
-            413 to FeedbackFailure.TooLarge, 415 to FeedbackFailure.UnsupportedImage, 422 to FeedbackFailure.Other)) {
-            Bellhop(listOf(status to """{"error":{"code":"x"}}""", 201 to """{"number":1}""")).use { server ->
-                val outcome = FeedbackSender("bh_pub_test", server.url, sleep = { error("no retry") })
-                    .send(FeedbackRequest(FeedbackDraft("Hi"), feedbackContext, installId = { "" })) { _, _ -> }
-                assertEquals(FeedbackOutcome.Failed(failure), outcome)
-                assertEquals(1, server.seen.size)
-            }
-        }
-        // 403 feedback_disabled is the app's setup: unavailable, and not retried.
-        Bellhop(listOf(403 to """{"error":{"code":"feedback_disabled","message":"no"}}""")).use { server ->
-            assertEquals(FeedbackOutcome.Failed(FeedbackFailure.Unavailable), FeedbackSender("bh_pub_test", server.url, sleep = { error("no retry") })
-                .send(FeedbackRequest(FeedbackDraft("Hi"), feedbackContext, installId = { "" })) { _, _ -> })
-        }
     }
 
     // Keyboard › Swipe typing: where a swiped word's space goes (Gboard's, and iPhone Hex's where Gboard says nothing).
@@ -1031,5 +952,68 @@ class InsertionTest {
         repeat(10) { field.started(app = "chat") }
         assertNull(field.appOf(spoken))
         assertFalse(DictationField.offersKept(null, "chat", secure = false))
+    }
+
+    @Test fun newEnglishOrdinarySentencesCorrectNothing() {
+        for (prose in listOf(
+            "No, I cannot come tonight.",
+            "He said no because the deadline was impossible.",
+            "The answer was no, not maybe.",
+            "There is no actually simple answer.",
+            "I said no actually because I meant it.",
+            "No waiting is allowed in front of the school.",
+            "She gave a firm no during the meeting.",
+            "It is a no from me, but yes from Ana.",
+            "Sorry, I am late for class.",
+            "I said sorry to Maya after the meeting.",
+            "Sorry is the hardest word to say.",
+            "I mean what I say.",
+            "I mean it, the plan is good.",
+            "What do you mean by that note?",
+            "I meant to call you yesterday.",
+            "Do you mean the red one or the blue one?",
+            "Is the meeting Monday, or rather Tuesday?",
+            "I wonder whether you prefer Monday, or rather Tuesday.",
+            "He asked if we should meet at five, or rather at six.",
+            "Rather than driving, let's take the train.",
+            "I closed the door, I mean the truth.",
+            "I see the picture, I mean the word.",
+        )) assertEquals(prose, SpokenCleanup.clean(prose, "en"))
+    }
+
+    @Test fun newEnglishCorrectionsKeepTheirContext() {
+        for ((heard, written) in listOf(
+            "Please put the folder in the office with the invoices, no, in the cabinet." to "Please put the folder in the cabinet with the invoices.",
+            "Send the form to Maya for the class, no, to Jordan." to "Send the form to Jordan for the class.",
+            "We meet Lina at the library after school, no, at the cafe." to "We meet Lina at the cafe after school.",
+            "I need twenty five folders for class, no, fifteen." to "I need fifteen folders for class.",
+            "We ordered one hundred fifty chairs for the hall, no, two hundred." to "We ordered two hundred chairs for the hall.",
+            "The meeting is on Monday after lunch, no, on Tuesday." to "The meeting is on Tuesday after lunch.",
+            "The class starts at 9am in room two, no, at 10am." to "The class starts at 10am in room two.",
+            "The color should be red for the cover, no, blue." to "The color should be blue for the cover.",
+            "The deadline is in March before the holidays, no, in April." to "The deadline is in April before the holidays.",
+            "Put it on the third floor by the stairs, no, on the fourth floor." to "Put it on the fourth floor by the stairs.",
+            "I wrote down twelve copies for the students, wait no, fifteen." to "I wrote down fifteen copies for the students.",
+            "We need thirty five cups for the picnic, no, forty." to "We need forty cups for the picnic.",
+            "The package goes to Blue Hill before noon, no, to Cedar Hill." to "The package goes to Cedar Hill before noon.",
+            "The appointment is with Doctor Reyes after lunch, no, with Doctor Chen." to "The appointment is with Doctor Chen after lunch.",
+            "The tickets cost twenty dollars for each student, no, fifteen dollars." to "The tickets cost fifteen dollars for each student.",
+            "Invite Anne, no, Marie." to "Invite Marie.", "Ask John, no, Mike." to "Ask Mike.",
+            "I invited Anne, I mean Marie." to "I invited Marie.", "I visited Blue Hill, no, Cedar Hill." to "I visited Cedar Hill.",
+        )) assertEquals(written, SpokenCleanup.clean(heard, "en"))
+    }
+
+    @Test fun englishNumberPhrasesAreReplacedWholeAndKindsMatch() {
+        for ((heard, written) in listOf(
+            "We need twenty one chairs, no, thirty." to "We need thirty chairs.",
+            "We need two hundred chairs, no, three hundred." to "We need three hundred chairs.",
+            "We need one hundred and fifty cups, no, two hundred." to "We need two hundred cups.",
+        )) assertEquals(written, SpokenCleanup.clean(heard, "en"))
+        for (prose in listOf(
+            "The meeting is 5, no, 6pm.",
+            "The meeting is 5pm, no, 6.",
+            "We meet Friday. I mean Saturday.",
+            "I counted twenty, five are broken, no, thirty chairs.",
+        )) assertEquals(prose, SpokenCleanup.clean(prose, "en"))
     }
 }

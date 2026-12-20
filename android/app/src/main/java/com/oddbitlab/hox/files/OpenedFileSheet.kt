@@ -272,6 +272,7 @@ private fun problemTitle(problem: ModelPageProblem) = when (problem) {
     ModelPageProblem.Space -> R.string.model_problem_space_title
     ModelPageProblem.ReadFailed -> R.string.model_problem_read_title
     ModelPageProblem.Busy -> R.string.model_problem_busy_title
+    ModelPageProblem.OldProcessor -> R.string.model_problem_old_processor_title
 }
 
 @Composable
@@ -281,4 +282,5 @@ private fun problemDetail(state: ModelPageState.Problem): Pair<Int, Array<Any>> 
     ModelPageProblem.Space -> R.string.model_problem_space_detail to arrayOf((state.neededBytes ?: 0L) / 1_000_000f)
     ModelPageProblem.ReadFailed -> R.string.model_problem_read_detail to emptyArray()
     ModelPageProblem.Busy -> R.string.model_problem_busy_detail to emptyArray()
+    ModelPageProblem.OldProcessor -> R.string.custom_model_old_processor to emptyArray()
 }

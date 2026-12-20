@@ -66,7 +66,7 @@ class ContextFixTest {
         val twice = DictationFix("cloud", "Claude", 2, 0)
         assertEquals(twice, DictationFixes.choose(listOf(twice), "the", "is"))
         assertNull(DictationFixes.choose(listOf(twice.copy(contradictions = 1)), "the", "is"))
-        assertEquals("three to one", "Claude", DictationFixes.choose(listOf(DictationFix("cloud", "Claude", 3, 1)), "a", "b")?.meant)
+        assertNull("one take-back stops even a repeated fix", DictationFixes.choose(listOf(DictationFix("cloud", "Claude", 3, 1)), "a", "b"))
         assertNull("a tie keeps the words", DictationFixes.choose(listOf(twice, DictationFix("cloud", "crowd", 2, 0)), "x", "y"))
     }
 
@@ -75,8 +75,8 @@ class ContextFixTest {
         records = fixed("they went there", "They went there.", "They went there.", records, 2)
         val back = DictationFixes.decode(DictationFixes.encode(records))
         assertEquals(records, back)
-        assertEquals(mapOf("<you" to 1), back.single().near)
-        assertEquals(mapOf("<went" to 1), back.single().against)
+        assertEquals(mapOf("<you" to 1, ">" to 1), back.single().near)
+        assertEquals(mapOf("<went" to 1, ">" to 1), back.single().against)
         assertEquals("a line without contexts keeps five fields", 5,
             DictationFixes.encode(listOf(DictationFix("cloud", "Claude", 2, 0, 1))).split('\t').size)
         assertEquals(1, DictationFixes.decode("cloud\tClaude\t2\t0\t1").size)

@@ -5,45 +5,83 @@ import com.oddbitlab.hox.problems.HexProblems
 import com.oddbitlab.hox.problems.ProblemArea
 import com.oddbitlab.hox.problems.ProblemLevel
 
-/** Whether a /proc/cpuinfo snapshot's Features line carries the exact i8mm token. Any doubt means false. */
-internal fun cpuinfoHasI8mm(cpuinfo: String): Boolean = cpuinfo.lineSequence().any { line ->
-    line.substringBefore(':').trim() == "Features" && line.substringAfter(':', "").split(' ', '\t').any { it == "i8mm" }
+/** Native faster-English build safe on every core of this processor. */
+internal enum class ParakeetBuild { I8mm, Base, Unsupported }
+
+// Exact Linux arm64 /proc/cpuinfo hwcap tokens emitted in the built libraries (verified with llvm-objdump):
+// base (armv8.2-a+dotprod) emits sdot and direct LSE ldadd/ldaddal/ldsetal; i8mm (armv8.6-a+dotprod+i8mm+fp16)
+// also emits smmla, scalar/vector fp16 arithmetic (fphp/asimdhp), ldaprb (lrcpc) and stlur (ilrcpc).
+private val BASE_FEATURES = setOf("asimddp", "atomics")
+private val I8MM_FEATURES = BASE_FEATURES + setOf("i8mm", "fphp", "asimdhp", "lrcpc", "ilrcpc")
+
+/** Picks the faster-English native build from a /proc/cpuinfo snapshot. Unreadable or missing Features lines keep
+ * today's fallback (try base); otherwise every listed core must carry all exact tokens for that build. */
+internal fun parakeetBuildForCpuinfo(cpuinfo: String?): ParakeetBuild {
+    val lines = cpuinfo?.lineSequence()
+        ?.filter { it.contains(':') && it.substringBefore(':').trim() == "Features" }
+        ?.map { it.substringAfter(':').split(' ', '\t').filterTo(HashSet()) { token -> token.isNotEmpty() } }
+        ?.toList()
+        .orEmpty()
+    if (lines.isEmpty()) return ParakeetBuild.Base
+    return when {
+        lines.all { it.containsAll(I8MM_FEATURES) } -> ParakeetBuild.I8mm
+        lines.all { it.containsAll(BASE_FEATURES) } -> ParakeetBuild.Base
+        else -> ParakeetBuild.Unsupported
+    }
 }
+
+/** Cached outside [Parakeet] so checking support never triggers native loading. */
+internal val deviceParakeetBuild: ParakeetBuild by lazy {
+    parakeetBuildForCpuinfo(runCatching { File("/proc/cpuinfo").readText() }.getOrNull())
+}
+
+internal fun parakeetSupported(): Boolean = deviceParakeetBuild != ParakeetBuild.Unsupported
 
 /** Faster English dictation (Labs): NVIDIA's Parakeet TDT-CTC 110M through transcribe.cpp, in libhexenglish.so or its
  * i8mm build, loaded the first time this is used, so never while that switch is off. */
 internal object Parakeet {
-    /** Which faster-English native build loaded: "base", "i8mm", or "not loaded" before this object initializes. */
+    /** Which faster-English native build loaded: "base", "i8mm", "unsupported", or "not loaded" before init. */
     @Volatile internal var loadedBuild = "not loaded"
         private set
 
+    @Volatile internal var nativeLoaded = false
+        private set
+
     init {
-        var i8mmError: UnsatisfiedLinkError? = null
-        var loaded = false
-        if (cpuHasI8mm()) {
-            try {
-                System.loadLibrary("hexenglish_i8mm")
-                loadedBuild = "i8mm"
-                loaded = true
-            } catch (e: UnsatisfiedLinkError) {
-                i8mmError = e
+        when (deviceParakeetBuild) {
+            ParakeetBuild.Unsupported -> {
+                loadedBuild = "unsupported"
+                HexProblems.record(ProblemArea.SpeechModel, ProblemLevel.Warn, "english_processor_unsupported")
             }
-        }
-        if (!loaded) {
-            try {
-                System.loadLibrary("hexenglish")
-                loadedBuild = "base"
-            } catch (e: UnsatisfiedLinkError) {
-                HexProblems.record(ProblemArea.SpeechModel, ProblemLevel.Error, "english_base_library_load_failed", e)
-                throw e
+            ParakeetBuild.I8mm, ParakeetBuild.Base -> {
+                var i8mmError: UnsatisfiedLinkError? = null
+                var loaded = false
+                if (deviceParakeetBuild == ParakeetBuild.I8mm) {
+                    try {
+                        System.loadLibrary("hexenglish_i8mm")
+                        loadedBuild = "i8mm"
+                        nativeLoaded = true
+                        loaded = true
+                    } catch (e: UnsatisfiedLinkError) {
+                        i8mmError = e
+                    }
+                }
+                if (!loaded) {
+                    try {
+                        System.loadLibrary("hexenglish")
+                        loadedBuild = "base"
+                        nativeLoaded = true
+                    } catch (e: UnsatisfiedLinkError) {
+                        HexProblems.record(ProblemArea.SpeechModel, ProblemLevel.Error, "english_base_library_load_failed", e)
+                        throw e
+                    }
+                }
+                if (i8mmError != null) {
+                    HexProblems.record(ProblemArea.SpeechModel, ProblemLevel.Warn, "english_i8mm_library_load_failed_using_base", i8mmError)
+                }
             }
-        }
-        if (i8mmError != null) {
-            HexProblems.record(ProblemArea.SpeechModel, ProblemLevel.Warn, "english_i8mm_library_load_failed_using_base", i8mmError)
         }
     }
-
-    private fun cpuHasI8mm(): Boolean = runCatching { cpuinfoHasI8mm(File("/proc/cpuinfo").readText()) }.getOrDefault(false)
 
     /** A session, or 0 when it failed ([outOfMemory] says whether memory was why).
      * [fastCores] is a bitmask of fast CPU cores to pin the threadpool to (0 = unrestricted). */

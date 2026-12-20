@@ -39,7 +39,6 @@ internal class Speculation(
     /** The predicted cut really was handed over, so speech after it cannot make this result stale. */
     @Volatile var sealed = false
     @Volatile var used = false
-    val queuedAt = System.nanoTime()
 
     fun usable() = state == SpeculationState.Done && !used && heard?.text?.trim()?.isNotEmpty() == true
 
@@ -47,7 +46,11 @@ internal class Speculation(
      * this at ✓ to stop a running speculation whose audio can never be the real pass's. */
     fun inputMatches(pcm: ShortArray, count: Int, options: SpeechOptions, modelKey: String): Boolean {
         val mine = audio ?: return false
-        return this.count == count && this.options == options && this.modelKey == modelKey && mine.contentEquals(pcm)
+        if (this.count != count || this.options != options || this.modelKey != modelKey) return false
+        if (mine.size < count || pcm.size < count) return false
+        if (mine === pcm) return true
+        for (i in 0 until count) if (mine[i] != pcm[i]) return false
+        return true
     }
 
     /** Whether this is exactly the model input [pcm] until [count] is, with the same options and imported model. */

@@ -31,11 +31,13 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.oddbitlab.hox.speech.Spoken
@@ -53,7 +56,6 @@ internal object HoxSpace {
     val sm = 8.dp
     val md = 16.dp
     val lg = 24.dp
-    val xl = 32.dp
 }
 
 internal object HoxRadius {
@@ -309,30 +311,34 @@ internal fun LayoutTopRowPreview(
     val capBg = colorResource(if (selected) R.color.menu else R.color.key)
     val capBorder = colorResource(if (selected) R.color.ink else R.color.rule)
     val ink = colorResource(R.color.ink)
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        keys.forEach { ch ->
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 28.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(capBg)
-                    .border(0.75.dp, capBorder.copy(alpha = if (selected) 0.45f else 0.9f), RoundedCornerShape(6.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = ch.toString(),
-                    fontFamily = inter,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ink,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Clip,
-                )
+    // The keyboard itself is always left-to-right (KeyboardView forces LAYOUT_DIRECTION_LTR), so the preview
+    // must not mirror under a right-to-left system language: Q stays at the left edge, as on the real keys.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            keys.forEach { ch ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(capBg)
+                        .border(0.75.dp, capBorder.copy(alpha = if (selected) 0.45f else 0.9f), RoundedCornerShape(6.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = ch.toString(),
+                        fontFamily = inter,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ink,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                    )
+                }
             }
         }
     }

@@ -24,6 +24,21 @@ class VoiceOnlyTest {
         assertFalse(VoiceOnly.startsOnShow(restarting = true, left = true))
     }
 
+    @Test fun aKeptDictationKeepsTheVoiceBarUpToOfferIt() {
+        // Its text did not go in: leaving at once would hide it until it expired.
+        assertFalse(VoiceOnly.leavesAfterDictation(inserted = false, keptOfferable = true))
+        assertTrue(VoiceOnly.leavesAfterDictation(inserted = true, keptOfferable = true))
+        // Nothing can be offered in this field: the bar leaves as it always did.
+        assertTrue(VoiceOnly.leavesAfterDictation(inserted = false, keptOfferable = false))
+    }
+
+    @Test fun theVoiceBarsCheckInsertsTheKeptDictation() {
+        assertTrue(VoiceOnly.insertsKeptOnTap(collapsed = false, waiting = true))
+        assertFalse(VoiceOnly.insertsKeptOnTap(collapsed = false, waiting = false))
+        // The collapsed bar's ✓ starts dictation; its Show keyboard offers the text instead.
+        assertFalse(VoiceOnly.insertsKeptOnTap(collapsed = true, waiting = true))
+    }
+
     @Test fun theFullKeyboardSubtypeKeepsTheKeys() {
         assertFalse(VoiceOnly.shows(lab = true, subtypeMode = "keyboard"))
         assertFalse(VoiceOnly.shows(lab = true, subtypeMode = null))

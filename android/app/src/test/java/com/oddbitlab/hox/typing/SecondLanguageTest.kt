@@ -58,10 +58,14 @@ class SecondLanguageTest {
     }
 
     @Test fun anEnglishWordIsNeverMadeFrench() {
-        // English-only words the French list alone turns into others ("omw" -> "oms", "gimme" -> "gomme").
+        // English-only words the French list alone still turns into others on a cheap one-letter
+        // reading ("omw" -> "oms", "fyi" -> "fui", "ngl" -> "angl"). A rewrite two letters off
+        // ("gimme" -> "homme", "smh" -> "msh") no longer fires on the cheap margin: the spelling
+        // no dictionary knows stays as typed rather than being rewritten on weak evidence.
         val words = listOf("omw", "gimme", "fyi", "ngl", "smh")
         val off = french(other = false)
-        for (word in words) assertNotNull(word, off.spaced(word))
+        for (word in listOf("omw", "fyi", "ngl")) assertNotNull(word, off.spaced(word))
+        for (word in listOf("gimme", "smh")) assertNull(word, off.spaced(word))
         val on = french(other = true)
         for (word in words) assertNull(word, on.spaced(word))
         // Only an apostrophe goes in.

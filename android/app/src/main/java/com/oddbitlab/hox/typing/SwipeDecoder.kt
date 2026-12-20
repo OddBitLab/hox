@@ -654,8 +654,12 @@ internal class SwipeReader(private val spatial: SpatialDecoder) {
         }.thenBy { it.index }).map { it.value.text }
     }
 
+    /** One of the few thousand words people use most ("non", "été"), not a rare one the model also holds ("ere"). */
+    fun common(text: String) = model.cost(text.lowercase(), null)?.let { it <= COMMON_WORD_COST } ?: false
+
     companion object {
         const val NAME_COST = 4.0
+        const val COMMON_WORD_COST = 10.0
         /** About the model's 2,500th word. */
         const val COMMON_NAME_COST = 10.0
         /** English contractions the tap decoder fixes or offers (iPhone's `AutocorrectEngine.englishContractions`). */

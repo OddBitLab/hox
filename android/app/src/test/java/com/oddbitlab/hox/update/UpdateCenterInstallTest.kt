@@ -55,6 +55,7 @@ class UpdateCenterInstallTest {
         offer(update)
         shadowOf(context.packageManager).setCanRequestPackageInstalls(false)
         UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
         assertTrue(UpdateCenter.state.transfer is UpdateCenter.AppTransfer.Ready)
         assertFalse(UpdateCenter.installDownloaded(context))
         assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, shadowOf(context).nextStartedActivity?.action)
@@ -90,6 +91,7 @@ class UpdateCenterInstallTest {
         shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
 
         UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
         val sessions = context.packageManager.packageInstaller.mySessions
         assertEquals(1, sessions.size)
         assertEquals(context.packageName, sessions.single().appPackageName)
@@ -97,6 +99,7 @@ class UpdateCenterInstallTest {
         assertNull(prefs.getString("pendingInstallSha256", null))
 
         UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
         assertEquals(1, context.packageManager.packageInstaller.mySessions.size)
         assertNull(shadowOf(context).nextStartedActivity)
     }
@@ -107,6 +110,7 @@ class UpdateCenterInstallTest {
         shadowOf(context.packageManager).setCanRequestPackageInstalls(false)
 
         UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
         assertTrue(UpdateCenter.state.transfer is UpdateCenter.AppTransfer.Ready)
         assertTrue(prefs.contains("pendingInstallVersionCode"))
         assertNull(shadowOf(context).nextStartedActivity)
@@ -119,9 +123,105 @@ class UpdateCenterInstallTest {
         shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
 
         UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
         assertEquals(0L, prefs.getLong("pendingInstallVersionCode", 0L))
         assertEquals(UpdateCenter.AppTransfer.Idle, UpdateCenter.state.transfer)
         assertNotNull(UpdateCenter.state.appUpdate)
         assertNull(shadowOf(context).nextStartedActivity)
+    }
+
+    @Test fun appOpenedDeletesAlreadyInstalledUpdateApksAndParts() {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val installed = File(dir, "hox-46.apk").apply { writeBytes(bytes) }
+        val part = File(dir, "hox-45.apk.part").apply { writeBytes(bytes) }
+        prefs.edit().putBoolean("automatic", false).commit()
+
+        UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
+
+        assertFalse(installed.exists())
+        assertFalse(part.exists())
+    }
+
+    @Test fun appOpenedDoesNotDeleteApksOrPartsWhileDownloading() {
+        val update = update()
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val part = File(dir, "hox-${update.versionCode}.apk.part").apply { writeBytes(bytes) }
+        val older = File(dir, "hox-46.apk").apply { writeBytes(bytes) }
+        prefs.edit().putBoolean("automatic", false).commit()
+        UpdateCenter.setStateForTest(
+            UpdateCenter.Snapshot(
+                automatic = false,
+                appUpdate = update,
+                transfer = UpdateCenter.AppTransfer.Downloading(done = 100L, total = update.size),
+            )
+        )
+
+        UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
+
+        assertTrue(part.exists())
+        assertTrue(older.exists())
+    }
+
+    @Test fun cleanOldApksDoesNotDeleteWhilePendingInstallMarkerExists() {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val pendingApk = File(dir, "hox-99.apk").apply { writeBytes(bytes) }
+        val older = File(dir, "hox-46.apk").apply { writeBytes(bytes) }
+        prefs.edit()
+            .putLong("pendingInstallVersionCode", 99L)
+            .putString("pendingInstallSha256", sha256(bytes))
+            .commit()
+
+        UpdateCenter.cleanOldApks(context, keep = null)
+
+        assertTrue(pendingApk.exists())
+        assertTrue(older.exists())
+    }
+
+    @Test fun appOpenedDoesNotDeleteApksWhilePendingInstallMarkerExists() {
+        val update = readyWithMarker()
+        val pendingApk = File(File(context.cacheDir, "updates"), "hox-${update.versionCode}.apk")
+        val older = File(File(context.cacheDir, "updates"), "hox-46.apk").apply { writeBytes(bytes) }
+        UpdateCenter.resetForTest()
+        shadowOf(context.packageManager).setCanRequestPackageInstalls(false)
+
+        UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
+
+        assertTrue(pendingApk.exists())
+        assertTrue(older.exists())
+    }
+
+    @Test fun appOpenedDoesNotDeleteApksWhenMarkerExistedWithoutSavedUpdate() {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val pendingApk = File(dir, "hox-99.apk").apply { writeBytes(bytes) }
+        val older = File(dir, "hox-46.apk").apply { writeBytes(bytes) }
+        prefs.edit()
+            .putBoolean("automatic", false)
+            .putLong("pendingInstallVersionCode", 99L)
+            .putString("pendingInstallSha256", sha256(bytes))
+            .commit()
+
+        UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
+
+        assertTrue(pendingApk.exists())
+        assertTrue(older.exists())
+    }
+
+    @Test fun appOpenedKeepsCurrentReadyApkAndDeletesSupersededApk() {
+        val update = update()
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val current = writeApk(update)
+        val superseded = File(dir, "hox-46.apk").apply { writeBytes(bytes) }
+        prefs.edit().putBoolean("automatic", false).commit()
+        offer(update)
+
+        UpdateCenter.appOpened(context)
+        UpdateCenter.awaitOpenForTest()
+
+        assertTrue(current.exists())
+        assertFalse(superseded.exists())
     }
 }

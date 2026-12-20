@@ -51,9 +51,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -62,12 +65,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.oddbitlab.hox.keyboard.ScreenshotRules
 import com.oddbitlab.hox.speech.ModelImportJob
-import com.oddbitlab.hox.speech.ModelJobProblem
 import com.oddbitlab.hox.speech.Mox
 import com.oddbitlab.hox.speech.Spoken
 import com.oddbitlab.hox.speech.megabytes
+import com.oddbitlab.hox.speech.moxFailureRes
 
 internal val setupTryMicIcon: Int get() = R.drawable.hex_mark
+
+/** The model step's one primary action for the transfer state: what the button says and what it does. Shared by the
+ * model step and, while no model can run, the voice-test step. */
+internal enum class MoxPrimaryAction { Continue, Pause, MobileData, Retry, Resume, Download }
+
+internal fun moxStepPrimary(installed: Boolean, transfer: ModelImportJob.State,
+                            partialBytes: Long): Pair<Int, MoxPrimaryAction> {
+    val isCopying = transfer is ModelImportJob.State.Copying && transfer.source == ModelImportJob.Source.Link
+    val isWaitingWifi = transfer is ModelImportJob.State.WaitingForWifi && transfer.source == ModelImportJob.Source.Link
+    val isFailed = transfer is ModelImportJob.State.Failed && transfer.source == ModelImportJob.Source.Link
+    val hasPartial = !installed && !isCopying && !isWaitingWifi && partialBytes > 0L
+    return when {
+        installed -> R.string.setup_continue to MoxPrimaryAction.Continue
+        isCopying -> R.string.setup_mox_pause to MoxPrimaryAction.Pause
+        isWaitingWifi -> R.string.setup_mox_mobile_data to MoxPrimaryAction.MobileData
+        isFailed -> R.string.setup_mox_retry to MoxPrimaryAction.Retry
+        hasPartial -> R.string.setup_mox_resume to MoxPrimaryAction.Resume
+        else -> R.string.setup_mox_download to MoxPrimaryAction.Download
+    }
+}
 
 @Composable
 internal fun SetupFlowScreen(
@@ -75,10 +98,12 @@ internal fun SetupFlowScreen(
     snapshot: SetupSnapshot,
     selectedLayout: Spoken?,
     arabicLayout: Boolean,
-    clipboardInPasswords: Boolean,
     photosDenied: Boolean,
     transfer: ModelImportJob.State,
     partialMoxBytes: Long,
+    /** Whether a model that runs is on the phone now: with none, the voice-test step offers the download instead of
+     * a try that can only fail. */
+    canDictate: Boolean = true,
     autoAdvancing: Boolean = false,
     initialTryText: String = "",
     onBack: (() -> Unit)?,
@@ -89,7 +114,6 @@ internal fun SetupFlowScreen(
     chooseKeyboard: () -> Unit,
     chooseLayout: (Spoken?) -> Unit,
     requestPhotos: () -> Unit,
-    setClipboardInPasswords: (Boolean) -> Unit,
     downloadMox: () -> Unit,
     mobileData: () -> Unit,
     cancelMox: () -> Unit,
@@ -99,9 +123,14 @@ internal fun SetupFlowScreen(
     var tryText by rememberSaveable(initialTryText) { mutableStateOf(initialTryText) }
     val pageBg = colorResource(R.color.page)
     val ink = colorResource(R.color.ink)
+    // TalkBack says the new step's title: the screen root is a pane named after the step, so a step change is
+    // spoken without the root becoming a focus stop of its own.
+    val stepTitle = stringResource(setupStepTitle(step))
 
     Box(
-        modifier = Modifier.fillMaxSize().background(pageBg).safeDrawingPadding(),
+        modifier = Modifier.fillMaxSize().background(pageBg).safeDrawingPadding()
+            .semantics { paneTitle = stepTitle }
+            .testTag("setup-step-title"),
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(Modifier.widthIn(max = 520.dp).fillMaxSize()) {
@@ -235,9 +264,7 @@ internal fun SetupFlowScreen(
                             PhotosClipboardStepBody(
                                 access = snapshot.photosAccess,
                                 denied = photosDenied,
-                                clipboardInPasswords = clipboardInPasswords,
                                 onRequestPhotos = requestPhotos,
-                                onClipboardInPasswordsChange = setClipboardInPasswords,
                             )
                         },
                         primaryText = stringResource(R.string.setup_continue),
@@ -247,24 +274,7 @@ internal fun SetupFlowScreen(
                     )
 
                     SetupStep.Mox -> {
-                        val isCopying = transfer is ModelImportJob.State.Copying && transfer.source == ModelImportJob.Source.Link
-                        val isWaitingWifi = transfer is ModelImportJob.State.WaitingForWifi && transfer.source == ModelImportJob.Source.Link
-                        val isFailed = transfer is ModelImportJob.State.Failed && transfer.source == ModelImportJob.Source.Link
-                        val hasPartial = !snapshot.moxInstalled && !isCopying && !isWaitingWifi && partialMoxBytes > 0L
-                        val primaryLabel = stringResource(when {
-                            snapshot.moxInstalled -> R.string.setup_continue
-                            isCopying -> R.string.setup_mox_pause
-                            isWaitingWifi -> R.string.setup_mox_mobile_data
-                            isFailed -> R.string.setup_mox_retry
-                            hasPartial -> R.string.setup_mox_resume
-                            else -> R.string.setup_mox_download
-                        })
-                        val onPrimaryAction: () -> Unit = when {
-                            snapshot.moxInstalled -> ({ done(activeStep) })
-                            isCopying -> cancelMox
-                            isWaitingWifi -> mobileData
-                            else -> downloadMox
-                        }
+                        val (moxLabel, moxAction) = moxStepPrimary(snapshot.moxInstalled, transfer, partialMoxBytes)
                         SetupStepScaffold(
                             hero = {
                                 StepHero(
@@ -282,8 +292,13 @@ internal fun SetupFlowScreen(
                                     onCancelWaiting = cancelMox,
                                 )
                             },
-                            primaryText = primaryLabel,
-                            onPrimary = onPrimaryAction,
+                            primaryText = stringResource(moxLabel),
+                            onPrimary = when (moxAction) {
+                                MoxPrimaryAction.Continue -> ({ done(activeStep) })
+                                MoxPrimaryAction.Pause -> cancelMox
+                                MoxPrimaryAction.MobileData -> mobileData
+                                else -> downloadMox
+                            },
                             secondaryText = if (snapshot.moxInstalled) null else stringResource(R.string.setup_not_now),
                             onSecondary = { skip(activeStep) },
                         )
@@ -291,29 +306,64 @@ internal fun SetupFlowScreen(
 
                     SetupStep.Try -> {
                         val hasText = hasRealTryText(tryText)
+                        // "It worked" only when the text came through Hox itself: typed with another keyboard
+                        // it proves nothing, so the success card, the done badge and the Finish primary wait
+                        // for Hox to be the keyboard in use. The system picker lists only enabled keyboards,
+                        // so while Hox is not enabled this step offers enabling it, as the Keyboard step does,
+                        // never a picker that cannot list Hox.
+                        val tried = hasText && snapshot.keyboardChosen
+                        val keyboardReady = snapshot.keyboardChosen
+                        // With no model that can run, the step says so and offers the download instead of a try
+                        // that can only fail; the model card shows how that download is going.
+                        val (moxLabel, moxAction) = moxStepPrimary(snapshot.moxInstalled, transfer, partialMoxBytes)
                         SetupStepScaffold(
                             hero = {
                                 StepHero(
                                     icon = setupTryMicIcon,
                                     title = stringResource(R.string.setup_voice_title),
                                     subtitle = stringResource(R.string.setup_voice_detail),
-                                    completed = hasText,
+                                    completed = tried,
                                 )
                             },
                             body = {
+                                if (!canDictate) {
+                                    InfoNoteCard(icon = R.drawable.ic_info,
+                                        text = stringResource(R.string.setup_try_needs_model))
+                                    Spacer(Modifier.height(HoxSpace.md))
+                                    MoxStepCard(
+                                        installed = snapshot.moxInstalled,
+                                        transfer = transfer,
+                                        partialBytes = partialMoxBytes,
+                                        onCancelWaiting = cancelMox,
+                                    )
+                                    Spacer(Modifier.height(HoxSpace.md))
+                                }
                                 TryStepBody(
                                     text = tryText,
                                     onTextChange = { tryText = it },
                                     hasText = hasText,
-                                    keyboardChosen = snapshot.keyboardChosen,
-                                    onChooseKeyboard = chooseKeyboard,
+                                    success = tried,
                                     ink = ink,
                                 )
                             },
-                            primaryText = stringResource(if (hasText || snapshot.keyboardChosen) R.string.setup_finish_short
-                                else R.string.setup_try_choose_keyboard),
-                            onPrimary = if (hasText || snapshot.keyboardChosen) ({ done(activeStep) }) else chooseKeyboard,
-                            secondaryText = if (hasText) null else stringResource(R.string.setup_not_now),
+                            primaryText = stringResource(when {
+                                keyboardReady && canDictate -> R.string.setup_finish_short
+                                keyboardReady -> moxLabel
+                                !snapshot.keyboardEnabled -> R.string.setup_keyboard_enable_action
+                                else -> R.string.setup_try_choose_keyboard
+                            }),
+                            onPrimary = when {
+                                keyboardReady && canDictate -> ({ done(activeStep) })
+                                keyboardReady -> when (moxAction) {
+                                    MoxPrimaryAction.Continue -> ({ done(activeStep) })
+                                    MoxPrimaryAction.Pause -> cancelMox
+                                    MoxPrimaryAction.MobileData -> mobileData
+                                    else -> downloadMox
+                                }
+                                !snapshot.keyboardEnabled -> enableKeyboard
+                                else -> chooseKeyboard
+                            },
+                            secondaryText = if (tried && canDictate) null else stringResource(R.string.setup_not_now),
                             onSecondary = { skip(activeStep) },
                         )
                     }
@@ -689,10 +739,18 @@ private fun ChecklistItemRow(
     actionEnabled: Boolean,
     onAction: () -> Unit,
 ) {
+    // TalkBack hears the item when it completes: the check badge alone is silent and the action button
+    // it replaces simply disappears, so the row is a polite live region that names the done item.
+    val doneText = stringResource(R.string.setup_item_done, title)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = HoxSpace.md, vertical = 14.dp),
+            .padding(horizontal = HoxSpace.md, vertical = 14.dp)
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                if (done) contentDescription = doneText
+            }
+            .testTag("setup-checklist-item-$number"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -839,9 +897,7 @@ private fun LayoutChoiceCard(
 private fun PhotosClipboardStepBody(
     access: ScreenshotRules.Access,
     denied: Boolean,
-    clipboardInPasswords: Boolean,
     onRequestPhotos: () -> Unit,
-    onClipboardInPasswordsChange: (Boolean) -> Unit,
 ) {
     val sheet = colorResource(R.color.sheet)
     val rule = colorResource(R.color.rule)
@@ -897,31 +953,6 @@ private fun PhotosClipboardStepBody(
                     )
                 }
             }
-        }
-
-        // Clipboard in password fields switch card
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(HoxRadius.card))
-                .background(sheet)
-                .border(1.dp, rule, RoundedCornerShape(HoxRadius.card))
-                .toggleable(
-                    value = clipboardInPasswords,
-                    role = Role.Switch,
-                    onValueChange = onClipboardInPasswordsChange,
-                )
-                .padding(HoxSpace.md)
-                .testTag("setup-clipboard-passwords"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            LeadingIconBadge(icon = R.drawable.ic_clipboard, tinted = clipboardInPasswords)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Label(stringResource(R.string.clipboard_in_passwords), size = 15, weight = FontWeight.SemiBold)
-                Label(stringResource(R.string.clipboard_in_passwords_detail), size = 13, muted = true)
-            }
-            HoxSwitch(checked = clipboardInPasswords, onCheckedChange = null)
         }
     }
 }
@@ -1018,7 +1049,7 @@ private fun MoxStepCard(
                         Label(stringResource(R.string.setup_mox_progress_mb, megabytes(partialBytes), Mox.megabytes), size = 13, muted = true)
                     }
                 }
-                Label(moxFailure(failed.problem), size = 14, muted = true)
+                Label(stringResource(moxFailureRes(failed.problem)), size = 14, muted = true)
             }
             partialBytes > 0L -> {
                 val percent = Mox.percent(partialBytes)
@@ -1039,14 +1070,6 @@ private fun MoxStepCard(
         }
     }
 }
-
-@Composable
-private fun moxFailure(problem: ModelJobProblem) = stringResource(when (problem) {
-    ModelJobProblem.Checksum -> R.string.setup_mox_failed_checksum
-    ModelJobProblem.Space -> R.string.setup_mox_failed_space
-    ModelJobProblem.Connection -> R.string.setup_mox_failed_connection
-    else -> R.string.setup_mox_failed_server
-})
 
 @Composable
 private fun SetupProgressLine(percent: Int) {
@@ -1073,8 +1096,7 @@ private fun TryStepBody(
     text: String,
     onTextChange: (String) -> Unit,
     hasText: Boolean,
-    keyboardChosen: Boolean,
-    onChooseKeyboard: () -> Unit,
+    success: Boolean,
     ink: androidx.compose.ui.graphics.Color,
 ) {
     val borderColor = colorResource(if (hasText) R.color.ink else R.color.rule)
@@ -1121,16 +1143,8 @@ private fun TryStepBody(
             )
         }
 
-        if (!keyboardChosen) {
-            HoxTonalButton(
-                text = stringResource(R.string.setup_try_choose_keyboard),
-                onClick = onChooseKeyboard,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
         AnimatedVisibility(
-            visible = hasText,
+            visible = success,
             enter = fadeIn(tween(240)) + expandVertically(tween(240)),
         ) {
             CompletedStatusCard(stringResource(R.string.setup_try_success))

@@ -32,6 +32,7 @@ class ElisionSuggestionTest {
     }
     private fun TypingWord.slots() = strip().map { it.text }
     private fun TypingWord.words() = strip().filter { it.kind == Suggestion.Kind.Word }.map { it.text }
+    private fun TypingWord.fix() = strip().firstOrNull { it.kind == Suggestion.Kind.Fix }?.text
     // Types [typed] and checks the elision rule offers none of [fakes]. A decoder fix of its own ("allodio"
     // reads as "all'odio", a word of the model) is not this rule's, and is left as it was.
     private fun TypingWord.assertNoneOf(keys: KeyGrid, typed: String, vararg fakes: String) {
@@ -53,14 +54,14 @@ class ElisionSuggestionTest {
             assertTrue(typed + " -> " + w.slots(), offered in w.slots())
         }
         // Neither is a word of the model, so no whole-word decoder fix can be offering them: this is the
-        // elision rule, as a word suggestion.
+        // elision rule, as the fix space puts in.
         for ((typed, offered) in listOf("laltro" to "l'altro", "lho" to "l'ho")) {
             w.type(keys, typed)
-            assertTrue(typed + " -> " + w.strip(), offered in w.words())
+            assertEquals(typed + " -> " + w.strip(), offered, w.fix())
         }
-        // A suggestion only: space never puts it in for you.
+        // Space puts the elision in, as it does an English contraction typed without its apostrophe.
         w.type(keys, "laltro")
-        assertNull(w.replacement())
+        assertEquals("l'altro", w.replacement())
         w.type(keys, "dellanno")
         assertFalse("the longest elision wins", "d'ellanno" in w.slots())
     }
@@ -99,12 +100,13 @@ class ElisionSuggestionTest {
         val keys = layout("fr")
         val w = word("fr")
         w.type(keys, "lheure")
-        assertTrue("lheure -> " + w.slots(), "l'heure" in w.words())
+        assertEquals("lheure -> " + w.strip(), "l'heure", w.fix())
         w.type(keys, "daccord")
-        assertTrue("daccord -> " + w.slots(), "d'accord" in w.words())
-        // "lhomme" is already one of the French model's spellings, so it is no elision to join up.
+        assertEquals("daccord -> " + w.strip(), "d'accord", w.fix())
+        // "lhomme" is one of the books' run-together spellings, but far rarer than "homme": it joins too.
         w.type(keys, "lhomme")
-        assertFalse("l'homme" in w.words())
+        assertEquals("lhomme -> " + w.strip(), "l'homme", w.fix())
+        assertEquals("l'homme", w.replacement())
     }
 
     @Test fun aWordOfTheModelsOwnListIsNoElision() {
@@ -223,7 +225,7 @@ class ElisionSuggestionTest {
         val keys = layout("it")
         val w = word("it")
         w.type(keys, "laltro")
-        assertTrue("l'altro" in w.words())
+        assertEquals("l'altro", w.fix())
         // A pick commits the whole word and resets it; with the elision in the text, space and a mark
         // leave it alone: finish's revision and withCapitals skip a word with an apostrophe.
         w.reset("")

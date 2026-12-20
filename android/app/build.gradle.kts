@@ -1,9 +1,12 @@
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.Deflater
+import java.util.zip.GZIPOutputStream
 
 plugins {
     id("com.android.application")
@@ -61,6 +64,40 @@ val prepareDictationSounds by tasks.registering(Sync::class) {
     into(soundAssets.map { it.dir("sounds") })
 }
 
+// Keep English and French typing models stored raw for zero-copy APK mapping; compress the other typing languages
+// deterministically into assets/typing/*.hgz (not .gz, which AGP's asset merger auto-decompresses) so they stay
+// offline without bloating the APK or EN/FR installs.
+val extraTypingRawFiles = listOf(
+    "de.hextm", "de.valid", "de.capitals",
+    "es.hextm", "es.valid", "es.capitals",
+    "it.hextm", "it.valid", "it.capitals",
+    "nb.hextm", "nb.valid",
+    "pt.hextm", "pt.valid", "pt.capitals",
+)
+val extraTypingAssets = layout.buildDirectory.dir("generated/typing-extra/assets")
+val prepareExtraTypingPacks by tasks.registering {
+    val sourceDir = file("src/main/assets/typing")
+    val outDir = extraTypingAssets.map { it.dir("typing") }
+    inputs.files(extraTypingRawFiles.map(sourceDir::resolve))
+    outputs.dir(outDir)
+    doLast {
+        val destination = outDir.get().asFile
+        destination.deleteRecursively()
+        destination.mkdirs()
+        for (name in extraTypingRawFiles) {
+            val raw = sourceDir.resolve(name)
+            val gzBytes = ByteArrayOutputStream()
+            object : GZIPOutputStream(gzBytes) {
+                init { def.setLevel(Deflater.BEST_COMPRESSION) }
+            }.use { out -> raw.inputStream().use { it.copyTo(out) } }
+            val bytes = gzBytes.toByteArray()
+            // Zero the gzip mtime header bytes (4..7) so builds stay reproducible.
+            if (bytes.size >= 10) for (i in 4..7) bytes[i] = 0
+            destination.resolve("$name.hgz").writeBytes(bytes)
+        }
+    }
+}
+
 // Resolve the key relative to its private properties file, never to a checked-in path.
 val uploadProperties = providers.environmentVariable("HOX_ANDROID_KEYSTORE_PROPERTIES").orNull
     ?.let(::file) ?: File(System.getProperty("user.home"), ".config/hox-android/keystore.properties")
@@ -98,14 +135,6 @@ val requirePreviewKey by tasks.registering {
 val previewBuild = providers.gradleProperty("hoxPreviewBuild").orNull?.toInt() ?: 1
 // No default channel: a build without -PhoxPreviewChannel=… has its updater disabled and makes no update request.
 val previewChannel = providers.gradleProperty("hoxPreviewChannel").orNull?.trim().orEmpty()
-// Send feedback is compiled in only when both an endpoint and its report key are configured. They are empty here:
-// this fork carries no upstream feedback destination.
-val feedbackEndpoint = providers.gradleProperty("hoxFeedbackEndpoint").orNull?.trim().orEmpty()
-val feedbackKey = providers.gradleProperty("hoxFeedbackKey").orNull?.trim().orEmpty()
-check(feedbackEndpoint.isEmpty() || (feedbackEndpoint.startsWith("https://") && feedbackEndpoint.none { it.isWhitespace() || it == '"' || it == '\\' })) {
-    "hoxFeedbackEndpoint must be empty or an HTTPS URL without whitespace or quoting characters"
-}
-check(feedbackKey.none { it.isWhitespace() || it == '"' || it == '\\' }) { "hoxFeedbackKey must not contain whitespace or quoting characters" }
 
 android {
     namespace = "com.oddbitlab.hox"
@@ -116,10 +145,8 @@ android {
         applicationId = "com.oddbitlab.hox"
         minSdk = 31
         targetSdk = 36
-        versionCode = 46
-        versionName = "0.3.22"
-        buildConfigField("String", "FEEDBACK_KEY", "\"$feedbackKey\"")
-        buildConfigField("String", "FEEDBACK_ENDPOINT", "\"$feedbackEndpoint\"")
+        versionCode = 48
+        versionName = "0.3.23"
         // Labs › Diagnostics: Hex Preview and debug builds (below), never the Play release.
         buildConfigField("boolean", "DIAGNOSTICS", "false")
         ndk { abiFilters += "arm64-v8a" }
@@ -171,21 +198,26 @@ android {
     }
     sourceSets["debug"].java.srcDir("src/play/java")
     sourceSets["release"].java.srcDir("src/play/java")
-    // Labs › Diagnostics' speed-test clip ships only where the page does.
-    sourceSets["debug"].assets.srcDir("src/diagnostics/assets")
-    sourceSets["preview"].assets.srcDir("src/diagnostics/assets")
-    if (hoxSlim) sourceSets["release"].assets.srcDir("src/diagnostics/assets")
-    packaging.resources.excludes += "DebugProbesKt.bin"
+    packaging.resources.excludes += setOf(
+        "DebugProbesKt.bin",
+        // Identical Apache 2.0 copies; assets/licenses/apache-2.0.txt is already bundled.
+        "META-INF/androidx/**/LICENSE.txt",
+    )
     buildFeatures { compose = true; buildConfig = true }
     // Robolectric real-view tests resolve Hex's own colours, strings, vectors and fonts.
     testOptions.unitTests.isIncludeAndroidResources = true
     // TypingModel.asset maps each typing file through openFd, which fails on a compressed asset (TypingAssetsTest).
     // Labs › Dictation sounds hands SoundPool each sound through openFd too.
     androidResources {
-        noCompress += listOf("bin", "hextm", "valid", "capitals", "spellings", "wav")
+        noCompress += listOf("bin", "hextm", "valid", "capitals", "spellings", "keep", "wav", "ogg", "hgz")
+        // Ship only EN/FR raw typing files; the other languages come from prepareExtraTypingPacks as *.hgz.
+        // Preserve AGP 8.10.1's exact default pattern (including <dir>_*) alongside the excluded raw files.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:" +
+            extraTypingRawFiles.joinToString(":") { "!$it" }
     }
     if (!hoxSlim) sourceSets["main"].assets.srcDir(modelAssets)
     sourceSets["main"].assets.srcDir(soundAssets)
+    sourceSets["main"].assets.srcDir(extraTypingAssets)
     // The same plain-text Android policy ships in Settings and in the Play listing drafts.
     sourceSets["main"].assets.srcDir(rootProject.file("play/policy"))
     // The Hex words file's shared cases, read by path rather than copied (docs/specs/hex-words.md).
@@ -216,12 +248,14 @@ val verifyInter by tasks.registering {
             == "4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf") { "Inter v4.1 checksum mismatch" }
     }
 }
-// Pin the licensed HXTM files. An older prototype word-pair list cannot slip into an APK.
+// Pin the licensed typing files — models, word lists, and the curated never-rewrite keep lists — so an
+// older prototype word-pair list cannot slip into an APK.
 val verifyTypingModels by tasks.registering {
     val dir = file("src/main/assets/typing")
     val names = listOf("en.hextm", "es.hextm", "de.hextm", "nb.hextm", "fr.hextm", "it.hextm", "pt.hextm", "en.valid",
         "es.valid", "de.valid", "nb.valid", "fr.valid", "it.valid", "pt.valid",
-        "en.capitals", "es.capitals", "de.capitals", "fr.capitals", "it.capitals", "pt.capitals", "en.spellings")
+        "en.capitals", "es.capitals", "de.capitals", "fr.capitals", "it.capitals", "pt.capitals", "en.spellings",
+        "en.keep", "fr.keep")
     val manifest = dir.resolve("SHA256SUMS")
     inputs.files(names.map(dir::resolve) + manifest)
     doLast {
@@ -234,7 +268,7 @@ val verifyTypingModels by tasks.registering {
     }
 }
 tasks.named("preBuild").configure {
-    dependsOn(prepareDictationSounds, verifyInter, verifyTypingModels)
+    dependsOn(prepareDictationSounds, prepareExtraTypingPacks, verifyInter, verifyTypingModels)
     if (!hoxSlim) dependsOn(prepareSpeechModel)
 }
 // Every native library the APK ships, Hex's own and AndroidX's prebuilt ones, gets the check Hex's get when they are built

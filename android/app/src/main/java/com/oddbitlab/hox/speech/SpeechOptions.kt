@@ -77,14 +77,6 @@ internal enum class DictationLanguage(val code: String, val label: String, val l
     }
 }
 
-/** What setup says about the dictation language: [spoken], the phone's first language in its own name when Hox can't
- * dictate it ([unsupported]), and the phone's other languages Hox dictates, a hold of the space bar away ([others]).
- * A language chosen in Settings or a pinned layout is the reason itself ([automatic] false), so neither carries the rest. */
-internal data class PhoneLanguage(val spoken: DictationLanguage, val unsupported: String? = null,
-                                  val others: List<DictationLanguage> = emptyList(), val automatic: Boolean = true,
-                                  /** Labs › Automatic listens for the language: the languages it chooses among, when several. */
-                                  val listensAmong: List<DictationLanguage> = emptyList())
-
 /** The phone's languages, in the person's order: Android's system list, never Hox's own App language. From Android 13
  * an app language is folded into the process's configuration, Resources.getSystem()'s included, so only
  * LocaleManager still has the system's own list. */
@@ -92,15 +84,6 @@ internal fun systemLocales(context: Context): List<Locale> {
     val locales = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
         context.getSystemService(LocaleManager::class.java)?.systemLocales else null) ?: Resources.getSystem().configuration.locales
     return (0 until locales.size()).map { locales[it] }
-}
-
-internal fun phoneLanguage(chosen: DictationLanguage?, pinned: Spoken?, system: List<Locale>): PhoneLanguage {
-    val spoken = chosen ?: DictationLanguage.automatic(pinned, system.map { it.language })
-    if (chosen != null || pinned != null) return PhoneLanguage(spoken, automatic = false)
-    val unsupported = system.firstOrNull()?.takeIf { DictationLanguage.matching(it.language) == null }
-        ?.let { it.getDisplayLanguage(it).replaceFirstChar { c -> c.titlecase(it) } }?.takeIf { it.isNotEmpty() }
-    if (unsupported != null) return PhoneLanguage(spoken, unsupported)
-    return PhoneLanguage(spoken, others = system.mapNotNull { DictationLanguage.matching(it.language) }.distinct() - spoken)
 }
 
 /** The layout whose typing model the keyboard reads: the one pinned in Keyboard › Keyboard layout, else the
@@ -124,6 +107,10 @@ internal fun swipeUnreadableIn(pinned: Spoken?, spoken: DictationLanguage): Stri
 internal data class SpeechOptions(val style: Style, val spoken: DictationLanguage, val clean: Boolean, val translate: Boolean,
                                    val lowercase: Boolean = false, val endWithPeriod: Boolean = true,
                                    val formatLists: Boolean = false, val spokenPunctuation: Boolean = false,
+                                   /** Settings › Dictation › Edit by voice: a whole dictation that is one of the
+                                    * voice editing phrases edits the field instead of being typed. Read with the
+                                    * dictation's other options, so a change applies to the next dictation. */
+                                   val voiceEdit: Boolean = true,
                                    /** Custom terms plus any learned fixed word with a capital: formatting forces
                                     * exactly these spellings, never the plain learned words. */
                                    val vocabulary: List<String> = emptyList(), val fastEnglish: Boolean = false,
@@ -203,13 +190,10 @@ internal class SpeechPreferences(private val context: Context) {
         get() = DictationLanguage.automatic(Spoken.matching(typing.getString("layout", null)), phoneLanguages())
     val spoken: DictationLanguage
         get() = language ?: automaticLanguage
-    /** What setup's Language row says: what Automatic dictates in and why, from the same languages. */
-    val phoneLanguage: PhoneLanguage
-        get() = phoneLanguage(language, Spoken.matching(typing.getString("layout", null)), systemLocales(context))
-            .copy(listensAmong = candidates.takeIf { it.size > 1 } ?: emptyList())
-    // Labs › Automatic listens for the language, on by default unless Faster English dictation is on.
+    // Fixed at today's default (on: Faster English dictation's default is off, so an unset switch read
+    // on). The switch went away with the new settings layout; a stored value no longer changes this.
     var listenForLanguage: Boolean
-        get() = prefs.getBoolean("listenForLanguage", !fastEnglish)
+        get() = true
         set(value) { prefs.edit().putBoolean("listenForLanguage", value).apply() }
     /** What Automatic chooses among, whether or not it is the language chosen now: [automaticLanguage] alone with the
      * lab off. */
@@ -230,32 +214,41 @@ internal class SpeechPreferences(private val context: Context) {
     var noiseReduction: Boolean
         get() = prefs.getBoolean("noiseReduction", true)
         set(value) { prefs.edit().putBoolean("noiseReduction", value).apply() }
-    // Settings › Dictation › Auto-stop dictation after: Off (0) by default; otherwise 1, 2, 5 or 10 minutes.
+    // Fixed at today's default (Off): the choice went away with the new settings layout. The ten-minute
+    // safety ceiling is separate and unchanged.
     var autoStop: DictationAutoStop
-        get() = DictationAutoStop.of(prefs.getInt("autoStopMinutes", 0))
+        get() = DictationAutoStop.Off
         set(value) { prefs.edit().putInt("autoStopMinutes", value.minutes).apply() }
+    // Fixed at today's default (off): Translate what I say went away with the new settings layout.
     var translation: Boolean
-        get() = prefs.getBoolean("translation", false)
+        get() = false
         set(value) { prefs.edit().putBoolean("translation", value).apply() }
-    // Settings › Dictation › Lowercase: everything dictation writes, after the style.
+    // Fixed at today's default (off): the switch went away with the new settings layout; the styles
+    // themselves keep their own casing.
     var lowercase: Boolean
-        get() = prefs.getBoolean("lowercase", false)
+        get() = false
         set(value) { prefs.edit().putBoolean("lowercase", value).apply() }
-    // Off, no line ends with a full stop; "?" and "!" stay.
+    // Fixed at today's default (on): the switch went away with the new settings layout.
     var endWithPeriod: Boolean
-        get() = prefs.getBoolean("endWithPeriod", true)
+        get() = true
         set(value) { prefs.edit().putBoolean("endWithPeriod", value).apply() }
-    // Say "first, second" or "bullet" for a list (English and Spanish).
+    // Fixed at today's default (on): the switch went away with the new settings layout.
     var formatLists: Boolean
-        get() = prefs.getBoolean("formatLists", true)
+        get() = true
         set(value) { prefs.edit().putBoolean("formatLists", value).apply() }
     // Say "comma" or "question mark" for the mark.
     var spokenPunctuation: Boolean
         get() = prefs.getBoolean("spokenPunctuation", true)
         set(value) { prefs.edit().putBoolean("spokenPunctuation", value).apply() }
-    // Custom vocabulary: names and terms spelled your way, kept even while the switch is off.
+    // Settings › Dictation › Edit by voice, on by default: a whole dictation that is one of the voice editing
+    // phrases ("delete that") edits the field; off, those words are typed like any other dictation.
+    var voiceEdit: Boolean
+        get() = prefs.getBoolean("voiceEdit", true)
+        set(value) { prefs.edit().putBoolean("voiceEdit", value).apply() }
+    // Always active: the new settings layout's My words page dropped the on/off switch, so the terms and
+    // replacements apply whatever was stored. The stored value is left alone.
     var customVocabulary: Boolean
-        get() = prefs.getBoolean("customVocabulary", false)
+        get() = true
         set(value) { prefs.edit().putBoolean("customVocabulary", value).apply() }
     var vocabularyTerms: List<String>
         get() = prefs.getString("vocabularyTerms", null)?.split('\n').orEmpty().filter(String::isNotEmpty)
@@ -264,22 +257,24 @@ internal class SpeechPreferences(private val context: Context) {
     var wordReplacements: List<WordReplacement>
         get() = WordReplacements.decode(prefs.getString("wordReplacements", null).orEmpty())
         set(value) { prefs.edit().putString("wordReplacements", WordReplacements.encode(WordReplacements.valid(value))).apply() }
-    // Dictation's CPU workers: 0 is Auto (the fast cores, at most eight), otherwise 1–8.
+    // Fixed at today's default (0, Auto): the choice went away with the new settings layout.
     var cpuThreads: Int
-        get() = prefs.getInt("cpuThreads", 0).coerceIn(0, 8)
+        get() = 0
         set(value) { prefs.edit().putInt("cpuThreads", value.coerceIn(0, 8)).apply() }
-    // Labs › Faster English dictation, off by default: English dictations use the downloaded faster model once it is there.
+    // Fixed at today's default (off): Faster English dictation went away with the new settings layout.
+    // The downloaded model file and the engine code stay, unused.
     var fastEnglish: Boolean
-        get() = prefs.getBoolean("fastEnglish", false)
+        get() = false
         set(value) { prefs.edit().putBoolean("fastEnglish", value).apply() }
     // Faster English dictation turned off by hand (its switch or Delete download): Labs › Pick the English model for this
     // phone never turns it on again. Kept when that lab goes off.
     var fastEnglishOffByHand: Boolean
         get() = prefs.getBoolean("fastEnglishOffByHand", false)
         set(value) { prefs.edit().putBoolean("fastEnglishOffByHand", value).apply() }
-    // Labs › Pick the English model for this phone, off by default (ModelChoice).
+    // Fixed at today's default (off): Pick the English model for this phone went away with the new
+    // settings layout, so ModelChoice measures nothing and chooses nothing.
     var pickModel: Boolean
-        get() = prefs.getBoolean("pickModel", false)
+        get() = false
         set(value) { prefs.edit().putBoolean("pickModel", value).apply() }
     // Labs › Learn from my fixes: learn from dictation edits and apply what was learned. Hox turns it on by
     // default, so a word fixed the same way twice is written right from then on.
@@ -308,16 +303,16 @@ internal class SpeechPreferences(private val context: Context) {
     fun options(nextEnglish: Boolean?): SpeechOptions {
         val translated = translation && translatable && (nextEnglish ?: true)
         // A translated dictation is English the model wrote: nothing learned applies to it, and it hints nothing.
-        val learned = if (learnFixes && !translated) fixes.active() else emptyList()
         // What applies to the text: every fix the words around it agree with, even one made once in that phrase.
         // Hints and forced spellings keep to the learned ones above.
-        val usable = if (learnFixes && !translated) fixes.usable() else emptyList()
+        val (learned, usable) = if (learnFixes && !translated) fixes.activeAndUsable()
+            else emptyList<DictationFix>() to emptyList<DictationFix>()
         val terms = if (customVocabulary) vocabularyTerms else emptyList()
         // Formatting forces the spellings in vocabulary. Learned words join it only when they carry a capital,
         // as iOS's spellings do; their other words are recognition hints alone.
         val vocabulary = forcedSpellings(terms, learned, learnFixes, translated)
         return SpeechOptions(style, spoken, clean, translated, lowercase, endWithPeriod, formatLists, spokenPunctuation,
-            vocabulary, fastEnglish, usable, learnFixes, recognitionHints(terms, learned, learnFixes, translated),
+            voiceEdit, vocabulary, fastEnglish, usable, learnFixes, recognitionHints(terms, learned, learnFixes, translated),
             if (customVocabulary) wordReplacements else emptyList(), candidates, automatic = language == null)
     }
 }

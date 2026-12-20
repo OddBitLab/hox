@@ -114,8 +114,8 @@ class SpeechModelsScreenshotTest {
                 Box(Modifier.fillMaxSize().background(colorResource(R.color.page))) {
                     Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        SpeechModelsPage(models(true), active(true), ModelStore.State.Ready, 135, ModelStore.State.Ready,
-                            true, ModelImportJob.State.Idle, {}, { _, _ -> }, {}, {}, {}, {}, {}, { _, _ -> }, {})
+                        SpeechModelsPage(models(true), active(true), ModelStore.State.Ready,
+                            true, ModelImportJob.State.Idle, {}, { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {})
                     }
                     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0x59000000)),
                         contentAlignment = androidx.compose.ui.Alignment.Center) {
@@ -140,8 +140,8 @@ class SpeechModelsScreenshotTest {
                     Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         SpeechModelsPage(models(imported), active(imported),
-                            ModelStore.State.Ready, 135, ModelStore.State.Ready, true, ModelImportJob.State.Idle,
-                            {}, { _, _ -> }, {}, {}, {}, {}, {}, { _, _ -> }, {})
+                            ModelStore.State.Ready, true, ModelImportJob.State.Idle,
+                            {}, { _, _ -> }, {}, {}, {}, {}, { _, _ -> }, {})
                     }
                 }
             }

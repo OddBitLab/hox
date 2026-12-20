@@ -37,13 +37,14 @@ import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.delay
 import com.oddbitlab.hox.Action
 import com.oddbitlab.hox.Card
+import com.oddbitlab.hox.Entry
 import com.oddbitlab.hox.Label
 import com.oddbitlab.hox.R
 import com.oddbitlab.hox.Rule
 
-/** Settings › Problems & diagnostics: every privacy-safe problem in one place, filtered and exportable by hand. */
+/** Settings › About and help › Report a problem: every privacy-safe problem in one place, filtered and exportable by hand. */
 @Composable
-internal fun ProblemsPage(initialArea: ProblemArea? = null) {
+internal fun ProblemsPage(initialArea: ProblemArea? = null, onOpenDiagnostics: (() -> Unit)? = null) {
     val context = LocalContext.current
     val revision by HexProblems.revision.collectAsState()
     val entries = remember(revision) { HexProblems.entries(context) }
@@ -114,6 +115,11 @@ internal fun ProblemsPage(initialArea: ProblemArea? = null) {
                 entry.exception?.let { Label(it, size = 12, muted = true) }
             }
         }
+    }
+
+    // Diagnostics, where this build carries it, is reachable from the report page.
+    if (onOpenDiagnostics != null) Card {
+        Entry(stringResource(R.string.diagnostics), stringResource(R.string.diagnostics_detail), action = onOpenDiagnostics)
     }
 
     // Clearing is the one thing here that cannot be undone, so it sits apart and asks first.

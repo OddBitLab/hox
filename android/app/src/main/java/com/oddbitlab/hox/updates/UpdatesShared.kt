@@ -68,7 +68,7 @@ internal object UpdatesShared {
                     is UpdateCenter.AppTransfer.Downloading -> Label(stringResource(R.string.publisher_update_downloading,
                         Formatter.formatShortFileSize(context, transfer.done), Formatter.formatShortFileSize(context, transfer.total)), size = 14)
                     is UpdateCenter.AppTransfer.Ready -> Row {
-                        Action(stringResource(R.string.publisher_update_install)) { UpdateCenter.installDownloaded(context) }
+                        Action(stringResource(R.string.publisher_update_install)) { UpdateCenter.installDownloadedFromUi(context) }
                         Action(stringResource(R.string.publisher_update_website)) { UpdateCenter.openWebsite(context) }
                     }
                     UpdateCenter.AppTransfer.Failed -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -79,38 +79,6 @@ internal object UpdatesShared {
                     }
                 }
             }
-        }
-    }
-
-    /** [showUpdate] brings the home update card, with its Download button, into view. */
-    @Composable fun SettingsCard(showUpdate: () -> Unit = {}) {
-        val context = LocalContext.current
-        val snapshot = UpdateCenter.state
-        var automatic by remember { mutableStateOf(UpdateCenter.automatic(context)) }
-        var beta by remember { mutableStateOf(UpdateCenter.beta(context)) }
-        Card {
-            Toggle(stringResource(R.string.publisher_update_auto), stringResource(R.string.publisher_update_auto_detail), automatic) {
-                automatic = it
-                UpdateCenter.setAutomatic(context, it)
-            }
-            Rule()
-            Toggle(stringResource(R.string.publisher_update_beta), stringResource(R.string.publisher_update_beta_detail), beta) {
-                beta = it
-                UpdateCenter.setBeta(context, it)
-                if (it) UpdateCenter.check(context, manual = true)
-            }
-            Rule()
-            Entry(stringResource(R.string.publisher_update_check_now),
-                stringResource(R.string.publisher_update_installed, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toString()),
-                when {
-                    snapshot.checking -> stringResource(R.string.publisher_update_checking)
-                    snapshot.appUpdate != null || snapshot.modelOffer != null -> stringResource(R.string.publisher_update_ready)
-                    snapshot.checkFailed -> stringResource(R.string.publisher_update_check_failed)
-                    else -> stringResource(R.string.publisher_update_current)
-                }, action = {
-                    if (snapshot.appUpdate != null && !snapshot.checking) showUpdate()
-                    else UpdateCenter.check(context, manual = true)
-                })
         }
     }
 }

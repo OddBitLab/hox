@@ -11,13 +11,18 @@ import java.time.LocalDate
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import com.oddbitlab.hox.problems.HexProblems
 import com.oddbitlab.hox.problems.ProblemArea
 import com.oddbitlab.hox.problems.ProblemLevel
 
-/** A dictation's text (null when it failed), the note that goes with it, if any, and the language it is
- * written in among several ([spoken]; null when there was no choice). */
-internal class Heard(val text: String?, val note: String? = null, val spoken: DictationLanguage? = null)
+/** A dictation's text (null when it failed), the note that goes with it, if any, the language it is
+ * written in among several ([spoken]; null when there was no choice), and the raw-softmax
+ * log-probability of the end-of-text token at the first decode step ([logProb]; null when the engine
+ * handed none over, and then the doubt rule does not apply). */
+internal class Heard(val text: String?, val note: String? = null, val spoken: DictationLanguage? = null,
+                     val logProb: Double? = null)
 
 internal interface Recognizer {
     /** Loads the model [options] dictate with ahead of a dictation, while it records (on the transcription thread).
@@ -44,17 +49,29 @@ internal interface Recognizer {
 
 /** Shown when a shortage of memory sent an English dictation to today's model; at most once a day. */
 internal const val LOW_MEMORY_NOTE = "Low on memory: used standard dictation."
+/** Shown when an unsupported processor sent a custom-model dictation to today's model; at most once a day. */
+internal const val OLD_PROCESSOR_NOTE = "This phone’s processor is too old for this model, so use Whisper small."
 
 internal class LocalSpeech(private val app: Context) : Recognizer {
-    override fun prepare(options: SpeechOptions) = SpeechModel.prepare(app, if (CustomModels.selected(app) != null) Engine.English else engineFor(options))
+    override fun prepare(options: SpeechOptions): Boolean {
+        // This is already the transcription thread; installing only queues the typing packs elsewhere.
+        SpeechWordFrequencies.install(app)
+        return SpeechModel.prepare(app, if (CustomModels.selected(app) != null) Engine.English else engineFor(options))
+    }
     override fun decode(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard {
+        val usesCustom = CustomModels.selected(app) != null
         val decoded = SpeechModel.decode(app, pcm, count, options, job)
-        return Heard(decoded.text, if (decoded.lowMemory && lowMemoryNoteDue()) LOW_MEMORY_NOTE else null,
-            decoded.choice?.language)
+        val note = when {
+            decoded.lowMemory && noteDue("lowMemoryNoteDay") -> LOW_MEMORY_NOTE
+            usesCustom && decoded.oldProcessor && noteDue("oldProcessorNoteDay") -> OLD_PROCESSOR_NOTE
+            else -> null
+        }
+        return Heard(decoded.text, note, decoded.choice?.language, decoded.logProb)
     }
     /** Imported models only: they write the same text in pieces (measured on joined recordings). The standard model's encoder
      * costs the same for a short piece as for a long one, so pieces would cost battery there. */
-    override fun pieceModel(options: SpeechOptions) = if (options.translate) null else CustomModels.selected(app)?.id
+    override fun pieceModel(options: SpeechOptions) =
+        if (options.translate || !parakeetSupported()) null else CustomModels.selected(app)?.id
     override fun pieceModelReady(options: SpeechOptions) = pieceModel(options) != null && SpeechModel.customReady(app)
     override fun decodePiece(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long) =
         SpeechModel.decodePiece(app, pcm, count, options, job)
@@ -62,13 +79,21 @@ internal class LocalSpeech(private val app: Context) : Recognizer {
     override fun spent(job: Long) = SpeechModel.spent(job)
     override fun timed(times: DictationTimes, options: SpeechOptions) = ModelChoiceStore(app).dictated(times, options)
 
-    private fun lowMemoryNoteDue(): Boolean {
+    private fun noteDue(key: String): Boolean {
         val prefs = app.getSharedPreferences("speech", Context.MODE_PRIVATE)
         val today = LocalDate.now().toEpochDay()
-        if (prefs.getLong("lowMemoryNoteDay", -1) == today) return false
-        prefs.edit().putLong("lowMemoryNoteDay", today).apply()
+        if (prefs.getLong(key, -1) == today) return false
+        prefs.edit().putLong(key, today).apply()
         return true
     }
+}
+
+/** Opens the models [engine]'s dictation needs ahead of it: the faster or imported one only for [Engine.English], never
+ * as a wasted load for today's; today's model then loads for [Engine.Standard], or as the fallback when the first could
+ * not run. */
+internal fun prepareModels(engine: Engine, openFaster: () -> EnglishResult.Unavailable?, loadStandard: () -> Unit) {
+    val faster = if (engine == Engine.English) openFaster() else null
+    if (engine == Engine.Standard || faster != null) loadStandard()
 }
 
 /** The one speech model in Hox's process, shared by the keyboard and Home. It loads when a dictation
@@ -81,6 +106,13 @@ internal object SpeechModel {
     const val PLENTY_OF_MEMORY = 2_000_000_000L
     private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "Hox speech model").apply { isDaemon = true } }
     private var pending: ScheduledFuture<*>? = null
+    /** Keep timers are generation-stamped: a timer a newer keep() or a dictation's end replaced does nothing when
+     * it fires, so a timer that outlived the dictation it was armed for cannot free the model under it. */
+    private val keepGeneration = AtomicLong(0L)
+    /** Dictations recording or transcribing in this process, counted from MicCapture's published phases: the keep
+     * timer never frees the model under one, and the keep time runs from the last one's end. Atomic so the main
+     * thread never waits for a decode's monitor to count one. */
+    private val dictating = AtomicInteger(0)
     private var handle = 0L
     /** The loaded model: the downloaded file's path, "" for the bundled one, null for none. */
     private var loaded: String? = null
@@ -156,8 +188,9 @@ internal object SpeechModel {
 
     @Synchronized fun prepare(app: Context, engine: Engine): Boolean {
         val before = opened
-        val faster = if (CustomModels.selected(app) != null) openCustom(app) else openEnglish(app)
-        if (engine == Engine.Standard || faster != null) { load(app); ensurePool(app) }
+        prepareModels(engine,
+            openFaster = { if (CustomModels.selected(app) != null) openCustom(app) else openEnglish(app) },
+            loadStandard = { load(app); ensurePool(app) })
         keep(app)
         return opened != before
     }
@@ -181,49 +214,60 @@ internal object SpeechModel {
     private fun decodeStarts() { if (decodeAt == 0L) { decodeAt = System.nanoTime(); decodeCpu = cpuMs() } }
 
     /** The decodes stopped by [abort]: their empty results say nothing about the model. More than one can be
-     * named before the first one reaches its next check, so one slot would forget the first. Job numbers are never
-     * reused in this process, and a handful of discarded dictations costs a few bytes. */
+     * named before the first one reaches its next check, so one slot would forget the first. An entry is erased when
+     * its decode ends ([decode], [decodePiece]); job numbers are never reused in this process, so the cap in [abort]
+     * only bounds the entries of decodes that never ran, and a stale entry could never abort a future decode. */
     private val abandoned = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    private const val ABANDONED_CAP = 64
 
     @Synchronized fun decode(app: Context, pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Decoded {
-        val before = opened
-        decodeAt = 0L; decodeCpu = -1L; whisperRan = false; customTimings = null
-        val usesCustom = CustomModels.selected(app) != null
-        val decoded = transcribe(if (usesCustom) Engine.English else engineFor(options), pcm, count, { job in abandoned },
-            english = { audio, n ->
-                if (usesCustom) openCustom(app) ?: decodeCustom(app, audio, n, options, job)
-                else openEnglish(app) ?: decodeEnglish(app, audio, n, options.recognitionHints, job)
-            },
-            standard = { audio, n -> decodeStandard(app, audio, n, options.languages.joinToString(",") { it.code }, options.translate,
-                whisperPrompt(options.recognitionHints), job) },
-            ran = if (usesCustom) RanOn.Custom else RanOn.Faster,
-            failed = if (usesCustom) RanOn.CustomFailed else RanOn.FasterFailed)
-        val ended = System.nanoTime()
-        val started = if (decodeAt != 0L) decodeAt else ended
-        val processor = cpuMs().let { if (it < 0 || decodeCpu < 0) -1L else it - decodeCpu }
-        val choice = decoded.choice ?: languageChoice(options.candidates)
-        val native = if (whisperRan) runCatching { Whisper.timings() }.getOrNull() else customTimings
-        spent = Spent(job, started, ended, processor, native,
-            opened != before, decoded.ran, threadsFor(app), choice)
-        keep(app)
-        return decoded.copy(choice = choice)
+        try {
+            val before = opened
+            decodeAt = 0L; decodeCpu = -1L; whisperRan = false; customTimings = null
+            val usesCustom = CustomModels.selected(app) != null
+            val decoded = transcribe(if (usesCustom) Engine.English else engineFor(options), pcm, count, { job in abandoned },
+                english = { audio, n ->
+                    if (usesCustom) openCustom(app) ?: decodeCustom(app, audio, n, options, job)
+                    else openEnglish(app) ?: decodeEnglish(app, audio, n, options.recognitionHints, job)
+                },
+                standard = { audio, n -> decodeStandard(app, audio, n, options.languages.joinToString(",") { it.code }, options.translate,
+                    whisperPrompt(options.recognitionHints), job) },
+                ran = if (usesCustom) RanOn.Custom else RanOn.Faster,
+                failed = if (usesCustom) RanOn.CustomFailed else RanOn.FasterFailed)
+            val ended = System.nanoTime()
+            val started = if (decodeAt != 0L) decodeAt else ended
+            val processor = cpuMs().let { if (it < 0 || decodeCpu < 0) -1L else it - decodeCpu }
+            val choice = decoded.choice ?: languageChoice(options.candidates)
+            val native = if (whisperRan) runCatching { Whisper.timings() }.getOrNull() else customTimings
+            spent = Spent(job, started, ended, processor, native,
+                opened != before, decoded.ran, threadsFor(app), choice)
+            keep(app)
+            return decoded.copy(choice = choice)
+        } finally {
+            // This job's decode has ended, so its abort entry has done its work.
+            abandoned -= job
+        }
     }
 
     /** One piece of a dictation still recording, or its end, with the imported model. No other model is tried: null sends
      * the whole recording to [decode], which does that once. */
     @Synchronized fun decodePiece(app: Context, pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard? {
-        if (CustomModels.selected(app) == null || job in abandoned) return null
-        val before = opened
-        decodeAt = 0L; decodeCpu = -1L; whisperRan = false; customTimings = null
-        if (openCustom(app) != null) return null
-        val result = decodeCustom(app, pcm, count, options, job)
-        val ended = System.nanoTime()
-        val processor = cpuMs().let { if (it < 0 || decodeCpu < 0) -1L else it - decodeCpu }
-        keep(app)
-        if (result !is EnglishResult.Text) return null
-        val choice = result.choice ?: languageChoice(options.candidates)
-        spent = Spent(job, decodeAt, ended, processor, customTimings, opened != before, RanOn.Custom, threadsFor(app), choice)
-        return Heard(result.text, null, choice?.language)
+        try {
+            if (CustomModels.selected(app) == null || job in abandoned) return null
+            val before = opened
+            decodeAt = 0L; decodeCpu = -1L; whisperRan = false; customTimings = null
+            if (openCustom(app) != null) return null
+            val result = decodeCustom(app, pcm, count, options, job)
+            val ended = System.nanoTime()
+            val processor = cpuMs().let { if (it < 0 || decodeCpu < 0) -1L else it - decodeCpu }
+            keep(app)
+            if (result !is EnglishResult.Text) return null
+            val choice = result.choice ?: languageChoice(options.candidates)
+            spent = Spent(job, decodeAt, ended, processor, customTimings, opened != before, RanOn.Custom, threadsFor(app), choice)
+            return Heard(result.text, null, choice?.language, result.logProb)
+        } finally {
+            abandoned -= job
+        }
     }
 
     /** What Labs › Automatic listens for the language chose this decode, read from hexspeech.cpp: null with the lab off
@@ -262,7 +306,8 @@ internal object SpeechModel {
 
     /** English's typing model, shared with the keyboard when both run in the same process, for [SentenceEnds]. */
     private fun lowercaseEnglish(app: Context, word: String): Boolean {
-        val model = TypingModel.sharedAsset(app.assets, "en")
+        val model = TypingModel.sharedAsset(app.assets, "en", app.noBackupFilesDir)
+        SpeechWordFrequencies.loaded("en", model)
         return model.index(word) >= 0 && (model.capitals?.percent(word) ?: -1) < 0 && model.spellings?.of(word) == null
     }
 
@@ -325,6 +370,16 @@ internal object SpeechModel {
             parts[3].toLongOrNull() ?: return null, 0, 0, 0, 0)
     }
 
+    /** The custom engine's doubt-rule control line: the raw-softmax log-probability of the end-of-text
+     * token at the first decode step, the lowest over the run's pieces. Null when the line is absent or
+     * malformed (another model family, an engine built without it). Numbers only, never text. */
+    internal fun customGreedyLogProb(decoded: String): Double? {
+        val line = decoded.lineSequence().lastOrNull { it.startsWith("\u001flp\t") } ?: return null
+        val parts = line.split('\t')
+        if (parts.size != 2) return null
+        return parts[1].toDoubleOrNull()
+    }
+
     /** A custom cohere_v2 decode. Unlike the English-only Parakeet path, its already formatted multilingual text is
      * not sent through English sentence-end and number repair. [options]' vocabulary is Custom vocabulary's terms and
      * learned words with a capital, not every learned word: a long list of words that were not said costs accuracy here. */
@@ -341,7 +396,10 @@ internal object SpeechModel {
         customTimings = decoded?.let(::customEngineTimings)
         val text = decoded?.substringBefore('\n')?.trim()
         return text?.takeIf { it.isNotEmpty() }
-            ?.let { EnglishResult.Text(it, decoded?.let { bytes -> customLanguagePick(bytes, selection) }) } ?: EnglishResult.Failed
+            ?.let {
+                EnglishResult.Text(it, decoded?.let { bytes -> customLanguagePick(bytes, selection) },
+                    decoded?.let(::customGreedyLogProb))
+            } ?: EnglishResult.Failed
     }
 
     private fun decodeStandard(app: Context, pcm: ShortArray, count: Int, language: String, translate: Boolean, prompt: String?, job: Long): String? {
@@ -351,10 +409,11 @@ internal object SpeechModel {
         // whisper.cpp's timings belong to this decode only once one ran; with no model they are an earlier one's.
         if (handle != 0L) whisperRan = true
         var bytes = if (handle != 0L) Whisper.decode(handle, small, pcm, count, threadsFor(app), language, translate, prompt, job) else null
-        // Unusable downloaded weights are removed and fall back to the bundled model.
+        // A failed decode of verified weights is usually a shortage of memory, not bad bytes: keep the download for
+        // the next dictation, and let the bundled model run this one. Only a checksum that no longer matches removes it.
         if (bytes == null && small && job !in abandoned) {
             unload()
-            ModelStore.small.delete(app)
+            ModelStore.small.removeIfChecksumFailed(app.noBackupFilesDir, app)
             if (open(app, null)) { whisperRan = true; bytes = Whisper.decode(handle, false, pcm, count, threadsFor(app), language, translate, prompt, job) }
         }
         if (bytes == null && job !in abandoned) HexProblems.record(app, ProblemArea.Dictation, ProblemLevel.Error,
@@ -407,7 +466,16 @@ internal object SpeechModel {
 
     /** Ends [job]'s decode at whisper.cpp's next check (after an encoder pass or a token). Not under the lock,
      * which that decode holds. */
-    fun abort(job: Long) { abandoned += job; Whisper.abort(job); if (englishUsed) Parakeet.abort(job) }
+    fun abort(job: Long) {
+        // Job numbers are never reused, so dropping stale entries cannot abort a future decode; the cap only bounds
+        // the memory of entries whose decode never ran (a queued speculation abandoned before it started).
+        if (abandoned.size >= ABANDONED_CAP) abandoned.clear()
+        abandoned += job
+        // Never throws: ✕ calls this on the main thread, and a native library that failed to load leaves its class
+        // erroneous, so every touch of it throws LinkageError. The Kotlin entry above still records the abort.
+        try { Whisper.abort(job) } catch (_: LinkageError) {}
+        if (englishUsed) try { if (Parakeet.nativeLoaded) Parakeet.abort(job) } catch (_: LinkageError) {}
+    }
 
     /** Frees the model off the caller's thread (it may wait for a dictation in progress). [done] runs on that
      * same model thread after the release, so it can safely do work that must not race a load. */
@@ -436,7 +504,8 @@ internal object SpeechModel {
         val path = ModelStore.small.verified(app)?.absolutePath
         if (path != null) {
             if (open(app, path)) return true
-            ModelStore.small.delete(app)
+            // A load that failed after its checksum matched (memory, say) keeps the file; only a check that now fails removes it.
+            ModelStore.small.removeIfChecksumFailed(app.noBackupFilesDir, app)
         }
         open(app, null)
         return false
@@ -457,10 +526,20 @@ internal object SpeechModel {
 
     private fun unload() { if (handle != 0L) Whisper.free(handle); handle = 0L; loaded = null }
 
+    private val oldProcessorLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun oldProcessor(app: Context, event: String): EnglishResult.Unavailable {
+        if (oldProcessorLogged.compareAndSet(false, true)) {
+            HexProblems.record(app, ProblemArea.SpeechModel, ProblemLevel.Warn, event)
+        }
+        return EnglishResult.Unavailable(Unready.OldProcessor)
+    }
+
     /** Opens Faster English dictation's model, freeing today's; null when it is ready, else why it can't run. Its file is
      * hashed once per process ([ModelStore.verified]): one that is missing or fails goes unused, silently. */
     private fun openEnglish(app: Context): EnglishResult.Unavailable? {
         if (english != 0L) return null
+        if (!parakeetSupported()) return oldProcessor(app, "english_processor_unsupported")
         val file = ModelStore.english.verified(app) ?: run {
             HexProblems.record(app, ProblemArea.SpeechModel, ProblemLevel.Warn, "english_model_missing_or_unverified")
             return EnglishResult.Unavailable(Unready.NoFile)
@@ -473,7 +552,9 @@ internal object SpeechModel {
         englishUsed = true
         val loadedSession = try {
             Parakeet.load(file.absolutePath, threadsFor(app), poolMask)
-        } catch (e: UnsatisfiedLinkError) {
+        } catch (e: LinkageError) {
+            // The first touch throws UnsatisfiedLinkError, every later one NoClassDefFoundError once the class
+            // failed to initialize: both mean this model cannot run, so fall back rather than propagate.
             HexProblems.record(app, ProblemArea.SpeechModel, ProblemLevel.Error, "english_model_load_link_failed", e)
             return EnglishResult.Unavailable(Unready.LoadFailed)
         }
@@ -492,6 +573,7 @@ internal object SpeechModel {
     /** Opens the chosen custom cohere_v2 model, freeing every other model; null when it is ready, else why it can't run. */
     private fun openCustom(app: Context): EnglishResult.Unavailable? {
         val imported = CustomModels.selected(app) ?: return EnglishResult.Unavailable(Unready.NoFile)
+        if (!parakeetSupported()) return oldProcessor(app, "custom_processor_unsupported")
         val file = imported.file(app)
         if (!file.isFile || file.length() != imported.size) {
             HexProblems.record(app, ProblemArea.SpeechModel, ProblemLevel.Warn, "custom_model_missing_or_changed")
@@ -506,7 +588,7 @@ internal object SpeechModel {
         englishUsed = true
         val loadedSession = try {
             Parakeet.load(file.absolutePath, threadsFor(app), poolMask)
-        } catch (e: UnsatisfiedLinkError) {
+        } catch (e: LinkageError) {
             HexProblems.record(app, ProblemArea.SpeechModel, ProblemLevel.Error, "custom_model_load_link_failed", e)
             return EnglishResult.Unavailable(Unready.LoadFailed)
         }
@@ -528,16 +610,20 @@ internal object SpeechModel {
     /** One trial load and decode of a downloaded custom model before it may replace the current one.
      * The shared owner serializes this with dictation, and only one copy is ever mapped. The previously active
      * model is not kept resident during the trial; it loads again on the next dictation exactly as after a memory trim. */
-    internal class Trial(val text: String?, val wallMs: Long, val lowMemory: Boolean)
+    internal class Trial(val text: String?, val wallMs: Long, val lowMemory: Boolean, val oldProcessor: Boolean = false)
 
     @Synchronized fun tryCustomFile(app: Context, file: File, pcm: ShortArray): Trial {
+        if (!parakeetSupported()) {
+            oldProcessor(app, "custom_processor_unsupported")
+            return Trial(null, 0, false, oldProcessor = true)
+        }
         pending?.cancel(false)
         unload(); freeEnglish(); freeCustom()
         englishUsed = true
         val session = try {
             Parakeet.load(file.absolutePath, threadsFor(app), poolMask)
-        } catch (_: UnsatisfiedLinkError) {
-            0L
+        } catch (_: LinkageError) {
+            return Trial(null, 0, false)
         }
         if (session == 0L) return Trial(null, 0, Parakeet.outOfMemory())
         val started = System.nanoTime()
@@ -566,13 +652,52 @@ internal object SpeechModel {
         return info.lowMemory || info.availMem < SHORT_OF_MEMORY
     }
 
-    private fun keep(app: Context) {
+    @Synchronized private fun keep(app: Context) {
         pending?.cancel(false)
         val info = ActivityManager.MemoryInfo()
         val available = runCatching {
             app.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
         }.let { if (it.isSuccess) info.availMem else 0L }
-        pending = timer.schedule(::release, keepMsFor(available), TimeUnit.MILLISECONDS)
+        val mine = keepGeneration.incrementAndGet()
+        pending = timer.schedule({ releaseIfIdle(mine) }, keepMsFor(available), TimeUnit.MILLISECONDS)
+    }
+
+    /** The keep timer's task: frees the model only when it is still the newest keep timer and no dictation is
+     * running. A timer that a dictation outlived, or that a newer keep() replaced, does nothing — the
+     * dictation's end arms a fresh keep time from then. */
+    @Synchronized private fun releaseIfIdle(mine: Long) {
+        when (keepTimerDecision(mine, keepGeneration.get(), dictating.get())) {
+            KeepTimerDecision.Replaced -> return
+            KeepTimerDecision.Dictating -> { pending = null; return }
+            KeepTimerDecision.Free -> Unit
+        }
+        pending = null
+        release()
+    }
+
+    /** A dictation started (a MicCapture published a non-idle phase): the keep timer waits for it. Takes no
+     * lock, so the main thread never waits for a decode. */
+    fun dictationStarted() {
+        dictating.incrementAndGet()
+    }
+
+    /** A dictation ended (inserted or discarded): when none is left in the process, the keep time runs from
+     * now. The generation bump happens here, under no lock, so a keep timer already firing cannot free the
+     * model in the same instant; the memory read and the new timer run on the model's own thread. */
+    fun dictationEnded(app: Context) {
+        val left = dictating.updateAndGet { if (it > 0) it - 1 else 0 }
+        if (left != 0) return
+        keepGeneration.incrementAndGet()
+        timer.execute { runCatching { keep(app) } }
+    }
+
+    /** The dictations in progress, for tests. */
+    internal val dictatingCount: Int get() = dictating.get()
+
+    /** Test hook: forgets every counted dictation. */
+    internal fun resetDictatingForTest() {
+        dictating.set(0)
+        keepGeneration.incrementAndGet()
     }
 }
 
@@ -619,6 +744,18 @@ internal fun fastCoreMask(capacities: List<Int?>, maxFrequencies: List<Long?>): 
  * two minutes otherwise. Pure so the policy is testable. */
 internal fun keepMsFor(availableBytes: Long) =
     if (availableBytes >= SpeechModel.PLENTY_OF_MEMORY) SpeechModel.KEEP_LONG_MS else SpeechModel.KEEP_SHORT_MS
+
+/** What a firing keep timer does. [mine] is the generation the timer was armed with, [generation] the newest
+ * one, [dictating] the dictations in progress: a replaced timer does nothing, one firing under a dictation
+ * defers (that dictation's end arms a fresh keep time), and only the newest timer with nothing dictating frees.
+ * Pure so the whole table is testable. */
+internal enum class KeepTimerDecision { Free, Replaced, Dictating }
+
+internal fun keepTimerDecision(mine: Long, generation: Long, dictating: Int): KeepTimerDecision = when {
+    mine != generation -> KeepTimerDecision.Replaced
+    dictating > 0 -> KeepTimerDecision.Dictating
+    else -> KeepTimerDecision.Free
+}
 
 /** Whether a trim level should really cost the loaded model. Android 14+ sends UI_HIDDEN (20), numerically above
  * RUNNING_LOW (10), for every keyboard hide; that alone is not memory pressure. UI_HIDDEN releases only when Android

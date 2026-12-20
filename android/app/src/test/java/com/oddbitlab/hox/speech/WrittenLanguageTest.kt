@@ -23,6 +23,19 @@ class WrittenLanguageTest {
         assertEquals(DictationLanguage.English, writtenLanguage("Bonjour", englishFirst))
     }
 
+    @Test fun shortMessagesWithEverydayWordsFollowTheirWords() {
+        for (message in listOf("Call me tomorrow", "Text me", "Thanks", "Cool", "Ok", "Sounds good",
+            "Running late", "Let me know", "Ping me"))
+            assertEquals(message, DictationLanguage.English, writtenLanguage(message, frenchFirst))
+        for (message in listOf("Bonne nuit", "Bonsoir", "Bisous", "On arrive"))
+            assertEquals(message, DictationLanguage.French, writtenLanguage(message, englishFirst))
+        // No everyday evidence still keeps the keyboard's language, and real evidence still wins first.
+        assertEquals(DictationLanguage.French, writtenLanguage("Bonjour", frenchFirst))
+        assertEquals(DictationLanguage.English, writtenLanguage("Bonjour", englishFirst))
+        assertEquals(DictationLanguage.English, writtenLanguage("See you tomorrow", frenchFirst))
+        assertEquals(DictationLanguage.French, writtenLanguage("On se call demain", frenchFirst))
+    }
+
     @Test fun emptyTextKeepsTheKeyboardsLanguage() {
         assertEquals(DictationLanguage.French, writtenLanguage("", frenchFirst))
         assertEquals(DictationLanguage.French, writtenLanguage("  \n\t", frenchFirst))

@@ -15,13 +15,16 @@ import com.oddbitlab.hox.problems.ProblemLevel
 
 /** A custom cohere_v2 GGUF copied into Hox's private storage. */
 internal data class ImportedModel(val id: String, val name: String, val variant: String, val size: Long,
-                                  val sha256: String, val fileName: String, val displayName: String? = null) {
+                                  val sha256: String, val fileName: String, val displayName: String? = null,
+                                  /** The languages the model's own metadata lists, so Settings can offer only
+                                   * those while it is active. Empty for a model imported before this was read. */
+                                  val languages: List<String> = emptyList()) {
     /** The person's name when present, else the imported file's cleaned name. */
     val shownName get() = displayName ?: name
     fun file(context: Context): File = File(File(context.noBackupFilesDir, "custom-models"), fileName)
 }
 
-internal enum class ImportProblem { ReadFailed, NotGguf, NotCohereV2, Space }
+internal enum class ImportProblem { ReadFailed, NotGguf, NotCohereV2, Space, TooLarge }
 internal sealed interface ImportResult {
     /** [alreadyHere] means the copy's SHA-256 named a model already installed; it is selected again, not duplicated. */
     data class Imported(val model: ImportedModel, val alreadyHere: Boolean = false) : ImportResult
@@ -39,6 +42,8 @@ internal object CustomModels {
     private const val PREFS = "customModels"
     private const val MODELS = "models"
     private const val SELECTED = "selected"
+    internal const val URI_IMPORT_PREFIX = "uri-import-"
+    internal const val URI_IMPORT_SUFFIX = ".part"
     private const val HEADER_LIMIT = 1024 * 1024
     private const val SPACE_MARGIN = 8_000_000L
 
@@ -70,11 +75,23 @@ internal object CustomModels {
                 val item = array.getJSONObject(i)
                 ImportedModel(item.getString("id"), item.getString("name"), item.getString("variant"),
                     item.getLong("size"), item.getString("sha256"), item.getString("fileName"),
-                    item.optString("displayName").takeIf { it.isNotEmpty() })
+                    item.optString("displayName").takeIf { it.isNotEmpty() },
+                    item.optJSONArray("languages")?.let { array ->
+                        (0 until array.length()).mapNotNull { i -> array.optString(i).takeIf { it.isNotEmpty() } }
+                    }.orEmpty())
             }.filter { it.file(context).isFile && it.file(context).length() == it.size }
         }.onFailure {
             HexProblems.record(context, ProblemArea.Storage, ProblemLevel.Error, "custom_model_manifest_read_failed", it)
         }.getOrDefault(emptyList())
+    }
+
+    /** File names recorded in the manifest regardless of on-disk size, or null if the manifest is absent or cannot be parsed. */
+    @Synchronized internal fun rawFileNames(context: Context): Set<String>? {
+        val text = prefs(context).getString(MODELS, null) ?: return null
+        return runCatching {
+            val array = JSONArray(text)
+            (0 until array.length()).mapTo(HashSet()) { i -> array.getJSONObject(i).getString("fileName") }
+        }.getOrNull()
     }
 
     fun selected(context: Context): ImportedModel? {
@@ -120,6 +137,7 @@ internal object CustomModels {
             array.put(JSONObject().put("id", model.id).put("name", model.name).put("variant", model.variant)
                 .put("size", model.size).put("sha256", model.sha256).put("fileName", model.fileName).apply {
                     model.displayName?.let { put("displayName", it) }
+                    if (model.languages.isNotEmpty()) put("languages", JSONArray(model.languages))
                 })
         }
         prefs(context).edit().putString(MODELS, array.toString()).apply()
@@ -175,20 +193,27 @@ internal object CustomModels {
     }
 
     /** The file-copying half of an import, separated from the content resolver so tests can meter exactly what is read.
-     * [open] is called once, off the main thread by callers, and its stream is always closed here. */
+     * [open] is called once, off the main thread by callers, and its stream is always closed here. [limit] is the same
+     * ceiling the link downloads refuse: a file over it can never load, and a provider that reports no size meets it
+     * in the copy loop instead of filling the disk. */
     internal fun importStream(context: Context, details: ModelSourceDetails,
                               progress: (copied: Long, total: Long?) -> Unit = { _, _ -> },
                               cancelled: () -> Boolean = { false },
+                              limit: Long = ModelLinkDownload.LIMIT,
                               open: () -> InputStream?): ImportResult {
         val directory = dir(context)
         directory.mkdirs()
         cleanImportParts(directory)
+        if (details.size != null && details.size > limit) {
+            HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Warn, "custom_model_import_too_large")
+            return ImportResult.Problem(ImportProblem.TooLarge)
+        }
         if (details.size != null && details.size > 0 && directory.usableSpace <= details.size + SPACE_MARGIN) {
             HexProblems.record(context, ProblemArea.Storage, ProblemLevel.Warn,
                 "custom_model_import_space_precheck needed_mb=${(details.size + SPACE_MARGIN) / 1_000_000}")
             return ImportResult.Problem(ImportProblem.Space, details.size + SPACE_MARGIN)
         }
-        val part = File(directory, "uri-import-${System.nanoTime()}.part")
+        val part = File(directory, "$URI_IMPORT_PREFIX${System.nanoTime()}$URI_IMPORT_SUFFIX")
         val digest = MessageDigest.getInstance("SHA-256")
         var size = 0L
         var info: CustomGgufInfo
@@ -227,6 +252,7 @@ internal object CustomModels {
                     output.write(first)
                     digest.update(first)
                     size += first.size
+                    if (size > limit) throw TooLarge()
                     progress(size, details.size)
                     val buffer = ByteArray(256 * 1024)
                     while (true) {
@@ -234,6 +260,7 @@ internal object CustomModels {
                         val count = source.read(buffer)
                         if (count < 0) break
                         if (count == 0) continue
+                        if (size + count > limit) throw TooLarge()
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
                         size += count
@@ -242,6 +269,9 @@ internal object CustomModels {
                     output.fd.sync()
                 }
             }
+        } catch (_: TooLarge) {
+            part.delete()
+            return ImportResult.Problem(ImportProblem.TooLarge)
         } catch (_: Cancelled) {
             part.delete()
             return ImportResult.Cancelled
@@ -258,12 +288,13 @@ internal object CustomModels {
     }
 
     private class Cancelled : Exception()
+    private class TooLarge : Exception()
 
     /** Removes partial copies of earlier file imports. Link downloads use their own keyed names because those parts are
      * resume data, not leftovers. */
     private fun cleanImportParts(directory: File) {
         directory.listFiles()?.forEach {
-            if (it.isFile && it.name.startsWith("uri-import-") && it.name.endsWith(".part")) it.delete()
+            if (it.isFile && it.name.startsWith(URI_IMPORT_PREFIX) && it.name.endsWith(URI_IMPORT_SUFFIX)) it.delete()
         }
     }
 
@@ -300,7 +331,7 @@ internal object CustomModels {
             }
         }
         val name = cleanDisplayName(displayName) ?: info.variant
-        val model = ImportedModel(id, name, info.variant, size, sha256, fileName)
+        val model = ImportedModel(id, name, info.variant, size, sha256, fileName, languages = info.languages)
         val models = list(context).filterNot { it.id == id } + model
         write(context, models)
         if (select) {

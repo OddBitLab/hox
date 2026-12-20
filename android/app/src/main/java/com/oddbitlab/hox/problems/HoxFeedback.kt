@@ -2,8 +2,8 @@ package com.oddbitlab.hox.problems
 
 import android.content.Context
 
-/** Hox's feedback route. Upstream Hox's posting form remains in the codebase for provenance, but Hox never
- * sends the person's report there: the only reachable action is the user-controlled problem-report share sheet. */
+/** Hox's feedback route: the user-controlled problem-report share sheet, the same one Problems &
+ * diagnostics offers. No code that posts a report to a server exists. */
 internal object HoxFeedback {
     const val POSTS_UPSTREAM = false
 

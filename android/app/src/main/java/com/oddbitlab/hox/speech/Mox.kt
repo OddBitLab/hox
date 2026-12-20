@@ -1,8 +1,10 @@
 package com.oddbitlab.hox.speech
 
 import android.content.Context
+import android.os.Handler
 import java.io.File
-import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+import com.oddbitlab.hox.R
 
 internal object Mox {
     const val SIZE_BYTES = 253_146_688L
@@ -15,31 +17,58 @@ internal object Mox {
     val pinned get() = PinnedModel(SHA256, SIZE_BYTES, DISPLAY_NAME)
 
     fun isMox(model: ImportedModel) = model.sha256.equals(SHA256, ignoreCase = true)
-    @Volatile private var checkedFile: File? = null
-    fun fileMatches(file: File): Boolean {
-        if (checkedFile?.absolutePath == file.absolutePath && file.isFile && file.length() == SIZE_BYTES) return true
-        if (!file.isFile || file.length() != SIZE_BYTES) return false
-        val digest = MessageDigest.getInstance("SHA-256")
-        val matches = runCatching {
-            file.inputStream().use { input ->
-                val buffer = ByteArray(256 * 1024)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
-                }
+    fun fileMatches(file: File, context: Context? = null, expectedSize: Long = SIZE_BYTES,
+                    expectedSha256: String = SHA256): Boolean =
+        ModelVerification.matches(file, context, expectedSize, expectedSha256, "mox.")
+    fun installed(context: Context) = CustomModels.list(context).firstOrNull { isMox(it) && fileMatches(it.file(context), context) }
+
+    /** The installed answer as last computed off the main thread, null until the first check has answered. Hashing
+     * the 253 MB file never runs on the main thread: [installed] is only called from [checkInstalledAsync]'s worker
+     * and from other workers. */
+    @Volatile internal var installedAnswer: Boolean? = null
+        private set
+    private val checkRunning = AtomicBoolean(false)
+
+    /** The cheap installed look — the manifest and the file's size, no hash — safe on the main thread: true when a
+     * Mox file of the right size is there. The hash answer ([installedAnswer]) refines it once it exists. */
+    fun installedCheap(context: Context): Boolean = CustomModels.list(context).any { isMox(it) }
+
+    /** A finished import may have changed the file: the old answer no longer counts, so a "not there" from before the
+     * download can't offer it again while the new check runs. */
+    fun forgetAnswer() { installedAnswer = null }
+
+    /** Recomputes the installed answer on a daemon thread and stores it in [installedAnswer]; [answered] is posted to
+     * [main] once it has. No-op while a check is already running. */
+    fun checkInstalledAsync(context: Context, main: Handler, answered: () -> Unit) {
+        if (!checkRunning.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        Thread({
+            try {
+                installedAnswer = installed(app) != null
+            } finally {
+                checkRunning.set(false)
             }
-        }.isSuccess && digest.digest().joinToString("") { "%02x".format(it) }.equals(SHA256, ignoreCase = true)
-        if (matches) checkedFile = file
-        return matches
+            main.post(answered)
+        }, "Hox mox installed check").apply { isDaemon = true }.start()
     }
-    fun installed(context: Context) = CustomModels.list(context).firstOrNull { isMox(it) && fileMatches(it.file(context)) }
+
+    /** The languages the installed Mox writes, from its own metadata: the manifest's list when the import
+     * recorded it, else a bounded read of the file's header. Empty when Mox is not installed or cannot be
+     * read. The cheap manifest look only: the 253 MB hash never runs here. */
+    fun languages(context: Context): List<String> {
+        val model = CustomModels.list(context).firstOrNull { isMox(it) } ?: return emptyList()
+        if (model.languages.isNotEmpty()) return model.languages
+        return CustomGguf.read(model.file(context))?.languages.orEmpty()
+    }
+
     fun partFile(context: Context): File = ModelLinkDownload().partFile(context, link)
     fun partialBytes(context: Context) = partFile(context).takeIf { it.isFile }?.length() ?: 0L
 
     fun download(context: Context): Long? {
-        val existing = installed(context)
-        if (existing != null) {
+        // The 253 MB hash never runs on the tapping thread. A Mox that is there now is selected, never downloaded a
+        // second time, unless the last hash answer says that file is bad; one deleted since that answer downloads.
+        val existing = CustomModels.list(context).firstOrNull { isMox(it) }
+        if (existing != null && installedAnswer != false) {
             CustomModels.select(context, existing.id)
             return null
         }
@@ -47,4 +76,22 @@ internal object Mox {
     }
 
     fun percent(copiedBytes: Long) = (copiedBytes.coerceIn(0L, SIZE_BYTES) * 100L / SIZE_BYTES).toInt().coerceIn(0, 100)
+}
+
+/** The state of Mox's own pinned download when [this] is it, null for any other job: a pasted link is not Mox, and
+ * its progress must not show on Mox's row. */
+internal fun ModelImportJob.State.asMoxJob(): ModelImportJob.State? = when (this) {
+    is ModelImportJob.State.Copying -> if (source == ModelImportJob.Source.Link && name == Mox.DISPLAY_NAME) this else null
+    is ModelImportJob.State.WaitingForWifi -> if (source == ModelImportJob.Source.Link && name == Mox.DISPLAY_NAME) this else null
+    is ModelImportJob.State.Failed -> if (source == ModelImportJob.Source.Link && name == Mox.DISPLAY_NAME) this else null
+    else -> null
+}
+
+/** The failure line for a Mox download, as setup's model step and the model page's Mox row both say it. */
+internal fun moxFailureRes(problem: ModelJobProblem) = when (problem) {
+    ModelJobProblem.Checksum -> R.string.setup_mox_failed_checksum
+    ModelJobProblem.Space -> R.string.setup_mox_failed_space
+    ModelJobProblem.Connection -> R.string.setup_mox_failed_connection
+    ModelJobProblem.OldProcessor -> R.string.custom_model_old_processor
+    else -> R.string.setup_mox_failed_server
 }

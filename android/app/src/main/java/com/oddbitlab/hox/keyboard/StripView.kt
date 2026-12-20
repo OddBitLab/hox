@@ -126,11 +126,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     private val cancelKey = FrameLayout(context)
     private val hexKey = FrameLayout(context)
     private val hexFace = View(context)
-    private val mark = ImageView(context)
-    private val check = ImageView(context)
+    private val mark = ImageView(context).apply { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+    private val check = ImageView(context).apply { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
     private val spinner = ProgressBar(context, null, 0, android.R.style.Widget_Material_ProgressBar_Small)
 
     private var idle = true
+    /** The phase [status] last showed, so a delayed announcement only speaks for the phase it was scheduled for. */
+    private var phase = SpeechPhase.Idle
     /** Labs › Keyboard › Hox key on the left, as [placeHexKey] last laid the strip out. */
     private var hexKeyLeft = false
     private var reveal: ValueAnimator? = null
@@ -146,6 +148,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     // a hold's own finger-up finishes the dictation it started.
     private var held = false
     private var tracking = false
+    private var trackingPointer = MotionEvent.INVALID_POINTER_ID
     private var originX = 0f
     private var originY = 0f
     private val slide = 10 * density
@@ -242,15 +245,15 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_clipboard)?.mutate()?.apply {
                 setTint(ink); setBounds(0, 0, dp(16), dp(16))
             }, null, null, null)
-            setOnClickListener { host.flushRollover(); copy?.let { ClipboardOffer.clear(context); copy = null; ime.pasteCopied(it); update() } }
+            setOnClickListener { host.flushRollover(); copy?.let { ClipboardOffer.clear(context, durable = false); copy = null; ime.pasteCopied(it); update() } }
         }
         copyClose.apply {
             isFocusable = true; contentDescription = context.getString(R.string.keyboard_note_dismiss)
             addView(icon(R.drawable.ic_cancel), LayoutParams(dp(16), dp(16), Gravity.CENTER))
-            setOnClickListener { copy?.let { ClipboardOffer.clear(context); copy = null; update() } }
+            setOnClickListener { copy?.let { ClipboardOffer.clear(context, durable = false); copy = null; update() } }
         }
         copyImage.apply {
-            setOnClickListener { host.flushRollover(); copy?.let { ClipboardOffer.clear(context); copy = null; ime.pasteCopied(it); update() } }
+            setOnClickListener { host.flushRollover(); copy?.let { ClipboardOffer.clear(context, durable = false); copy = null; ime.pasteCopied(it); update() } }
         }
         copyRow.addView(copyImage, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)))
         // The chip is as wide as its words (at most 220 dp, and no wider than fits about the strip's middle), with its ✕ right beside it: a short copy is a short chip.
@@ -362,30 +365,48 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 host.flushRollover()
-                held = false; tracking = true; originX = e.x; originY = e.y; v.isPressed = true
+                held = false; tracking = true; trackingPointer = e.getPointerId(e.actionIndex)
+                originX = e.x; originY = e.y; v.isPressed = true
                 if (!recording) postDelayed(hold, 350)
             }
+            // A second finger neither re-arms the hold nor cancels it: the finger that went down owns the key.
+            MotionEvent.ACTION_POINTER_DOWN -> Unit
             MotionEvent.ACTION_MOVE -> if (tracking) {
-                if (recording) {
-                    val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
-                    if (e.x < -slop || e.x > v.width + slop || e.y < -slop || e.y > v.height + slop) {
+                val idx = e.findPointerIndex(trackingPointer)
+                if (idx >= 0) {
+                    val x = e.getX(idx); val y = e.getY(idx)
+                    if (recording) {
+                        val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                        if (x < -slop || x > v.width + slop || y < -slop || y > v.height + slop) {
+                            tracking = false; v.isPressed = false
+                        }
+                    } else if (!held && hypot(originX - x, originY - y) > slide) {
+                        removeCallbacks(hold); host.openMenu()
                         tracking = false; v.isPressed = false
                     }
-                } else if (!held && hypot(originX - e.x, originY - e.y) > slide) {
-                    removeCallbacks(hold); host.openMenu()
-                    tracking = false; v.isPressed = false
+                }
+            }
+            // The finger that armed the key lifted while another stays down: the hold dies with it (no
+            // recording starts after its finger left), no tap is read into a two-finger gesture, and a
+            // recording the hold started finishes as on a plain lift.
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (e.getPointerId(e.actionIndex) == trackingPointer) {
+                    trackingPointer = MotionEvent.INVALID_POINTER_ID
+                    removeCallbacks(hold); v.isPressed = false
+                    if (held) ime.finishSpeech()
+                    held = false; tracking = false
                 }
             }
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(hold); v.isPressed = false
                 if (held) ime.finishSpeech() else if (tracking) v.performClick()
-                held = false; tracking = false
+                held = false; tracking = false; trackingPointer = MotionEvent.INVALID_POINTER_ID
             }
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(hold)
                 // A cancelled hold that discards plays Labs › Dictation sounds' cancel sound, as ✕ does: it is a discard.
                 if (held) { if (DictationField.cancelledHoldFinishes(ime.isInputViewShown && isShown)) ime.finishSpeech() else ime.cancelSpeech() }
-                held = false; tracking = false; v.isPressed = false
+                held = false; tracking = false; trackingPointer = MotionEvent.INVALID_POINTER_ID; v.isPressed = false
             }
         }
         return true
@@ -456,6 +477,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     }
     /** Undo dictation shows in the slots' place, or goes. */
     fun undo(shown: Boolean) { undoing = shown; update() }
+    /** Whether Undo dictation is held now, even while a note or notice has the line. */
+    val showingUndo get() = undoing
+    /** The dictation's note in the hint line, or null when the line holds the idle hint. */
+    val shownNote get() = hint.takeIf { noting }
     /** The notice showing now, if any. */
     val shownNotice get() = notice
     /** Shows [notice] (or none) in the hint's place until typing starts, a tap or its ✕. */
@@ -567,19 +592,22 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         // Beside a note, Undo is its ↶ alone, named for TalkBack, so the note can be read whole (on two lines if it
         // needs them) at 360 dp and large text; once the note goes, the chip has its words again.
         val look = undoLook(shared)
+        // A dictation's note gets the two lines even without Undo beside it: a failed dictation inserts no text,
+        // and its instruction must not be cut to one line.
+        val noteLines = if (spoken) 2 else look.noteLines
         if (undoChip.text.isEmpty() == look.label) {
             undoChip.text = if (look.label) context.getString(R.string.keyboard_undo_dictation) else ""
             undoChip.contentDescription = if (look.label) null else context.getString(R.string.keyboard_undo_dictation)
             undoChip.compoundDrawablePadding = if (look.label) dp(6) else 0
             undoChip.setPadding(dp(if (look.label) 12 else 13), 0, dp(if (look.label) 14 else 13), 0)
         }
-        if (statusText.maxLines != look.noteLines) {
+        if (statusText.maxLines != noteLines) {
             // Two lines of 14 dp fit the strip's 44 dp only set close together, and Chinese's taller lines only a little
             // smaller: the note shrinks, down to 10 dp, only as far as it must. In dp as the strip's other words.
-            statusText.maxLines = look.noteLines
-            statusText.includeFontPadding = look.noteLines == 1
-            statusText.setLineSpacing(0f, if (look.noteLines == 1) 1f else 0.85f)
-            if (look.noteLines == 1) {
+            statusText.maxLines = noteLines
+            statusText.includeFontPadding = noteLines == 1
+            statusText.setLineSpacing(0f, if (noteLines == 1) 1f else 0.85f)
+            if (noteLines == 1) {
                 statusText.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE)
                 statusText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
             } else statusText.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, TypedValue.COMPLEX_UNIT_DIP)
@@ -668,6 +696,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
      * dictation is running. */
     fun status(phase: SpeechPhase, hint: String, menuVisible: Boolean, note: Boolean = false) {
         this.hint = hint
+        this.phase = phase
         noting = note && phase == SpeechPhase.Idle
         val wasIdle = idleRow.visibility == VISIBLE
         idle = phase == SpeechPhase.Idle
@@ -681,13 +710,14 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             processing -> R.string.keyboard_transcribing
             else -> R.string.keyboard_finish_dictation
         })
-        // Set just after the bar shows, so the live region announces it.
+        // Set just after the bar shows, so the live region announces it. Only for the phase it was scheduled
+        // for: a new dictation started within the delay must not hear the old phase's word.
         val state = context.getString(if (processing) R.string.keyboard_transcribing else R.string.keyboard_recording)
-        if (idle) scope.contentDescription = null else scope.postDelayed({ if (!this.idle) scope.contentDescription = state }, 200)
+        if (idle) scope.contentDescription = null else scope.postDelayed({ if (this.phase == phase) scope.contentDescription = state }, 200)
         if (idle || phase == SpeechPhase.Opening) scope.clear()
     }
     /** Before [status]: this phase's hint and whether it is idle, so the caller can close the menu first. */
-    fun prepare(phase: SpeechPhase, hint: String) { this.hint = hint; idle = phase == SpeechPhase.Idle }
+    fun prepare(phase: SpeechPhase, hint: String) { this.hint = hint; this.phase = phase; idle = phase == SpeechPhase.Idle }
     fun setLevel(value: Float) = scope.push(value)
 
     /** Idle: suggestions and the Hox mark. Dictating: the mark is ✓ and the well grows out of it, leftwards (or
@@ -722,7 +752,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
 
     fun cancelGestures() {
         removeCallbacks(hold)
-        held = false; tracking = false
+        held = false; tracking = false; trackingPointer = MotionEvent.INVALID_POINTER_ID
         hexKey.isPressed = false
     }
 
@@ -761,7 +791,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         addView(icon(res), LayoutParams(dp(19), dp(19), Gravity.CENTER))
         setOnClickListener { host.flushRollover(); action() }
     }
-    private fun icon(res: Int) = ImageView(context).apply { setImageResource(res); imageTintList = ColorStateList.valueOf(ink) }
+    private fun icon(res: Int) = ImageView(context).apply {
+        setImageResource(res); imageTintList = ColorStateList.valueOf(ink)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     /** A chip's pill is 30 dp in a strip that is itself shorter than 48 dp: its touch target grows to the strip's
      * full height, the most the strip allows. The delegate follows the chip as its width changes with the text. */
     private fun fullHeightTouch(parent: View, target: View) {
@@ -781,6 +814,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         val picture = ImageView(context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = shape(color(R.color.sheet), dp(7).toFloat()); clipToOutline = true; foreground = thumbnailEdge()
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         init {
             gravity = Gravity.CENTER_VERTICAL; isFocusable = true

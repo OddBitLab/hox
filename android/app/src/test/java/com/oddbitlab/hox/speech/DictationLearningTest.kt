@@ -105,17 +105,18 @@ class DictationLearningTest {
         assertTrue(DictationFixes.learned(listOf(record("cloud", "Claude", count = 3), record("cloud", "crowd"))).isEmpty())
     }
 
-    @Test fun anUntouchedDictationContradictsAFixThatWouldHaveChangedIt() {
+    @Test fun anUntouchedDictationIsWeakEvidenceAgainstAFix() {
         val fix = DictationEdits.classify("see you there", "See you there.", "See you their.")!!
         assertEquals(listOf(pair("there", "there", "their")), fix.pairs)
         var records = DictationFixes.merge(emptyList(), fix, 1)
 
-        // Someone who mostly says "there" right and left it alone says the fix was wrong.
+        // Someone who mostly says "there" right and left it alone weakens the fix, without erasing it.
         val untouched = DictationEdits.classify("they went there", "They went there.", "They went there.")!!
         assertEquals(DictationOutcome.Kept, untouched.outcome)
         assertEquals(listOf(listOf("they", "went", "there")), untouched.keptHeard)
         records = DictationFixes.merge(records, untouched, 2)
-        assertEquals(1, records.single().contradictions)
+        assertEquals(0, records.single().contradictions)
+        assertEquals(1, records.single().kept)
 
         records = DictationFixes.merge(records, fix, 3)
         assertEquals(2, records.single().count)
@@ -128,8 +129,10 @@ class DictationLearningTest {
     }
 
     @Test fun mergingMatchesTheMeantSideRegardlessOfCase() {
-        var records = DictationFixes.merge(emptyList(), edited(pair("cloud", "cloud", "Claude")), 1)
-        records = DictationFixes.merge(records, edited(pair("cloud", "cloud", "claude")), 2)
+        // Mid-sentence the latest spelling wins; a capital that only marks the sentence start is protected
+        // separately (a sentence-initial case-only correction must not lowercase a taught name).
+        var records = DictationFixes.merge(emptyList(), edited(pair("cloud", "cloud", "Claude").around("met", "noon")), 1)
+        records = DictationFixes.merge(records, edited(pair("cloud", "cloud", "claude").around("met", "noon")), 2)
         assertEquals(1, records.size)
         assertEquals(2, records.single().count)
         assertEquals("the latest spelling wins", "claude", records.single().meant)
@@ -153,7 +156,7 @@ class DictationLearningTest {
     @Test fun aFixSwitchedOffInSettingsTakesNoContradictions() {
         val fix = record("there", "their", count = 2)
         val kept = edited(kept = listOf(listOf("there")), words = 4)
-        assertEquals(1, DictationFixes.merge(listOf(fix), kept, 1).single().contradictions)
+        assertEquals(1, DictationFixes.merge(listOf(fix), kept, 1).single().kept)
         // Off, the fix keeps its counts and stays listed, so untouched dictations never retire it.
         val off = DictationFixes.merge(listOf(fix), kept, 1, setOf(fix.id))
         assertEquals(0, off.single().contradictions)
@@ -180,7 +183,7 @@ class DictationLearningTest {
 
         // You corrected a dictation and left the heard words alone in it.
         val kept = DictationFixes.merge(records, edited(kept = listOf(listOf("the", "cloud", "is", "grey"))), 5)
-        assertEquals(1, kept.first().contradictions)
+        assertEquals(1, kept.first().kept)
     }
 
     @Test fun theStoreKeepsAtMostAThousandRecordsAndDropsTheLeastUsed() {
@@ -197,8 +200,11 @@ class DictationLearningTest {
     @Test fun fixesApplyToWholeWordsOnlyAndFollowCase() {
         val text = DictationFixes.apply(listOf(cloud), "cloud is great. Cloud rocks, cloudy day, cloud-based, CLOUD")
         assertEquals("Claude is great. Claude rocks, cloudy day, cloud-based, CLAUDE", text)
+        // An ordinary word fixed twice applies where its taught neighbours say so, not everywhere.
+        val their = DictationFix("their", "there", 2, 0, solo = 0,
+            near = mapOf("<" to 2, ">car" to 1, "<and" to 1, ">dog" to 1, ">cat" to 1))
         assertEquals("There car and there dog, THERE cat",
-            DictationFixes.apply(listOf(DictationFix("their", "there", 2, 0)), "Their car and their dog, THEIR cat"))
+            DictationFixes.apply(listOf(their), "Their car and their dog, THEIR cat"))
     }
 
     @Test fun fixesNeverTouchAddressesPathsOrTags() {
@@ -208,7 +214,8 @@ class DictationLearningTest {
     }
 
     @Test fun learnedWordsAreHintsNotForcedSpellings() {
-        val fix = DictationFix("their", "there", 2, 0)
+        // Taught next to "went", so it applies there and not as a global rewrite of the ordinary word.
+        val fix = DictationFix("their", "there", 2, 0, solo = 0, near = mapOf("<went" to 2))
         val hints = recognitionHints(listOf("iPhone"), listOf(fix), learning = true, translated = false)
         assertEquals(listOf("iPhone", "there"), hints)
         assertEquals(listOf("iPhone"), forcedSpellings(listOf("iPhone"), listOf(fix), learning = true, translated = false))
@@ -224,7 +231,7 @@ class DictationLearningTest {
     }
 
     @Test fun hintsFallBackToVocabularyWhenOffAndOnlyTermsWhenTranslated() {
-        val fix = DictationFix("their", "there", 2, 0)
+        val fix = DictationFix("their", "there", 2, 0, solo = 0)
         assertEquals(listOf("iPhone"), recognitionHints(listOf("iPhone"), listOf(fix), learning = false, translated = false))
         assertEquals(listOf("iPhone"), recognitionHints(listOf("iPhone"), listOf(fix), learning = true, translated = true))
         val off = SpeechOptions(Style.Verbatim, DictationLanguage.English, false, false, vocabulary = listOf("iPhone"))

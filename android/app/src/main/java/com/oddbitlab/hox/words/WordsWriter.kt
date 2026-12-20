@@ -17,6 +17,13 @@ internal object WordsWriter {
     const val FILE_NAME = "hex-words.hexwords"
     const val MIME_TYPE = "application/vnd.anomaly.hex-words+json"
 
+    /** Each share gets its own file name, so a second share never rewrites the file a first share's recipient
+     * (Mail, Drive, which read the URI lazily) is still going to read. The counter keeps two shares in the same
+     * millisecond distinct too. */
+    private val shareCounter = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+
+    internal fun nextShareFileName() = "hex-words-${shareCounter.incrementAndGet()}.hexwords"
+
     fun phone(appVersion: String, terms: List<String>, replacements: List<WordReplacement>, learned: List<LearnedFix>,
               includeLearned: Boolean): WordsWritten {
         val notExported = ArrayList<WordsSkip>()

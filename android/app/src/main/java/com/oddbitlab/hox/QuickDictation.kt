@@ -34,9 +34,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.oddbitlab.hox.keyboard.hexClip
@@ -219,6 +224,14 @@ class QuickDictationActivity : ComponentActivity(), OfflineScreen {
 @androidx.compose.runtime.Composable
 private fun QuickSheet(phase: SpeechPhase, note: String?, copied: Boolean, micNeedsSettings: Boolean,
                        dismiss: () -> Unit, primary: () -> Unit, settings: () -> Unit) {
+    // TalkBack hears the dictation move: the button is a polite live region whose state description
+    // carries the keyboard's phase word or the note, and the status line is a live region too.
+    val dictationState = when {
+        note != null -> note
+        phase == SpeechPhase.Opening || phase == SpeechPhase.Listening -> stringResource(R.string.keyboard_recording)
+        phase == SpeechPhase.Transcribing -> stringResource(R.string.keyboard_transcribing)
+        else -> ""
+    }
     val none = remember { MutableInteractionSource() }
     // A tap outside the sheet closes it, as Back does.
     Box(Modifier.fillMaxSize().clickable(none, null, onClick = dismiss).safeDrawingPadding().padding(12.dp),
@@ -231,14 +244,21 @@ private fun QuickSheet(phase: SpeechPhase, note: String?, copied: Boolean, micNe
                     phase == SpeechPhase.Opening || phase == SpeechPhase.Listening -> stringResource(R.string.quick_hint)
                     else -> null
                 }
-                if (line != null) Label(line, muted = note == null, size = 15, lines = 3, mod = Modifier.padding(horizontal = 4.dp))
+                if (line != null) Label(line, muted = note == null, size = 15, lines = 3,
+                    mod = Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
                 if (copied && note != null) Label(stringResource(R.string.quick_copied), muted = true, size = 14,
                     lines = 2, mod = Modifier.padding(horizontal = 4.dp))
                 // Home's Dictate bar: the main action, and ✕ beside it.
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colorResource(R.color.ink))
                     .height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f).fillMaxHeight().clickable(phase != SpeechPhase.Transcribing, role = Role.Button,
-                        onClick = primary), contentAlignment = Alignment.Center) {
+                    Box(Modifier.weight(1f).fillMaxHeight()
+                        .clickable(phase != SpeechPhase.Transcribing, role = Role.Button, onClick = primary)
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            if (dictationState.isNotEmpty()) stateDescription = dictationState
+                        }
+                        .testTag("quick-dictate-button"),
+                        contentAlignment = Alignment.Center) {
                         Label(stringResource(when (phase) {
                             SpeechPhase.Idle -> R.string.home_dictate
                             SpeechPhase.Transcribing -> R.string.home_transcribing

@@ -173,4 +173,39 @@ class ModelLinkDownloadTest {
         assertEquals(LinkDownloadResult.Problem(LinkProblem.Connection), result)
         assertEquals(1, http.requests.size)
     }
+
+    @Test fun aCompletePartLeftByACancelRestartsFromZeroWhenTheServerAnswers416() {
+        val bytes = modelBytes()
+        // A cancel after the last chunk (or process death before the install) leaves the complete file as the part.
+        val downloader = ModelLinkDownload(FakeHttp())
+        downloader.partFile(context, link).apply { parentFile?.mkdirs() }.writeBytes(bytes)
+        ModelLinkDownload.sizeFile(context.noBackupFilesDir, link.url).apply { parentFile?.mkdirs() }
+            .writeText(bytes.size.toString())
+        val http = FakeHttp()
+        http.queued += FakeResponse(416)            // the range request for the already-complete part
+        http.queued += FakeResponse(200, bytes)     // the restart from byte zero
+        val result = ModelLinkDownload(http).download(context, link)
+        val done = result as? LinkDownloadResult.Downloaded ?: run { fail("restart failed: $result"); return }
+        assertEquals(bytes.size.toLong(), done.size)
+        assertEquals(sha256(bytes), done.sha256)
+        assertEquals("the second attempt starts from byte zero, not from the same finished range",
+            listOf(url to bytes.size.toLong(), url to 0L), http.requests)
+        assertFalse("the remembered size goes with the discarded part",
+            ModelLinkDownload.sizeFile(context.noBackupFilesDir, link.url).exists())
+    }
+
+    @Test fun aPartLongerThanTheRemoteFileRestartsFromZero() {
+        val oldBytes = modelBytes(extra = 2 * 1024)
+        val newBytes = modelBytes(extra = 512)
+        val downloader = ModelLinkDownload(FakeHttp())
+        downloader.partFile(context, link).apply { parentFile?.mkdirs() }.writeBytes(oldBytes)
+        val http = FakeHttp()
+        http.queued += FakeResponse(416)            // the remote file shrank: nothing left at the part's length
+        http.queued += FakeResponse(200, newBytes)
+        val result = ModelLinkDownload(http).download(context, link)
+        val done = result as? LinkDownloadResult.Downloaded ?: run { fail("restart failed: $result"); return }
+        assertEquals(newBytes.size.toLong(), done.size)
+        assertEquals(sha256(newBytes), done.sha256)
+        assertEquals(listOf(url to oldBytes.size.toLong(), url to 0L), http.requests)
+    }
 }

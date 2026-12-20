@@ -4,11 +4,14 @@ import android.content.SharedPreferences
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import java.io.File
+import java.security.MessageDigest
+import java.util.Base64
 import com.oddbitlab.hox.speech.Spoken
 import com.oddbitlab.hox.typing.AdaptiveTouch
 import com.oddbitlab.hox.typing.KeyGrid
 import com.oddbitlab.hox.typing.KeyPoint
 import com.oddbitlab.hox.typing.KeyRect
+import com.oddbitlab.hox.typing.PersonalWords
 import com.oddbitlab.hox.typing.SpatialDecoder
 import com.oddbitlab.hox.typing.Suggestion
 import com.oddbitlab.hox.typing.TouchPlane
@@ -64,13 +67,17 @@ class KeyboardAuditFixesTest {
         var lagBeforeReadOnCommit: Boolean = false,
     ) : KeyboardTextTarget {
         val text = StringBuilder(initial)
-        var cursorStart = selStart
-        var cursorEnd = selEnd
+        // The editor's own cursor, always valid; the engine may know nothing of it (initialSelStart -1).
+        var cursorStart = selStart.coerceIn(0, initial.length)
+        var cursorEnd = selEnd.coerceIn(0, initial.length)
+        /** False: getTextBeforeCursor answers null, as a WebView or canvas bridge may. */
+        var readsBefore = true
         var staleSnapshotBefore: String? = null
         val selections = ArrayList<Pair<Int, Int>>()
         override val connected = true
 
-        override fun before(length: Int): String {
+        override fun before(length: Int): String? {
+            if (!readsBefore) return null
             val snap = staleSnapshotBefore
             if (snap != null) return snap.takeLast(length)
             return text.substring(0, cursorStart).takeLast(length)
@@ -83,7 +90,7 @@ class KeyboardAuditFixesTest {
             if (cursorStart == cursorEnd) "" else text.substring(minOf(cursorStart, cursorEnd), maxOf(cursorStart, cursorEnd))
 
         override fun capsMode(mask: Int): Int {
-            val beforeText = before(64)
+            val beforeText = before(64) ?: ""
             return if (beforeText.isEmpty() || beforeText.endsWith(". ") || beforeText.endsWith("\n")) mask else 0
         }
 
@@ -128,7 +135,6 @@ class KeyboardAuditFixesTest {
         }
 
         override fun performEditorAction(id: Int) = true
-        override fun defaultEditorAction() = true
         override fun sendKey(code: Int) {}
 
         fun flushHostBefore() {
@@ -394,6 +400,57 @@ class KeyboardAuditFixesTest {
         assertEquals("say teh. teh!", h.editor.text.toString())
     }
 
+    @Test fun periodDoesNotDamageAddressesDomainsOrFilenamesWhileKeepingSentenceCapitals() {
+        fun typeChars(h: Harness, text: String) {
+            for (ch in text) when {
+                ch.isLetter() -> h.tap(ch.toString())
+                ch == ' ' -> h.engine.space()
+                else -> h.engine.type(ch.toString())
+            }
+        }
+        val email = Harness("email ")
+        typeChars(email, "alice.smith@example.com")
+        assertEquals("email alice.smith@example.com", email.editor.text.toString())
+
+        val domain = Harness("visit ")
+        typeChars(domain, "github.com")
+        assertEquals("visit github.com", domain.editor.text.toString())
+
+        val file = Harness("open ")
+        typeChars(file, "paris.txt")
+        assertEquals("open paris.txt", file.editor.text.toString())
+
+        val typoFile = Harness("open ")
+        typeChars(typoFile, "teh.txt")
+        assertEquals("open teh.txt", typoFile.editor.text.toString())
+
+        // A message sent with the app's own button right after the full stop has its capital already.
+        val sentenceSent = Harness("I met ")
+        typeChars(sentenceSent, "alice.")
+        assertEquals("I met Alice.", sentenceSent.editor.text.toString())
+
+        val sentenceSpace = Harness("I met ")
+        typeChars(sentenceSpace, "alice. ")
+        assertEquals("I met Alice. ", sentenceSpace.editor.text.toString())
+
+        val sentenceEnter = Harness("I met ")
+        typeChars(sentenceEnter, "alice.")
+        sentenceEnter.engine.enter()
+        assertEquals("I met Alice.", sentenceEnter.editor.text.toString())
+
+        val sentenceNewLine = Harness("I met ")
+        sentenceNewLine.engine.startInput(EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            initialSelStart = 6
+            initialSelEnd = 6
+        })
+        sentenceNewLine.engine.configureTyping()
+        typeChars(sentenceNewLine, "alice.")
+        sentenceNewLine.engine.enter()
+        assertEquals("I met Alice.\n", sentenceNewLine.editor.text.toString())
+    }
+
     @Test fun explicitApostropheKeepsContractionTrackingWhilePreservingFrenchElisions() {
         val en = Harness("we ")
         en.tap("don")
@@ -442,6 +499,37 @@ class KeyboardAuditFixesTest {
         assertNotNull(sw.engine.beginSwipe())
         sw.engine.endSwipe(listOf("iphone", "phone"))
         assertEquals("iPhone", sw.editor.text.toString())
+    }
+
+    private fun legacyPairKey(language: String, original: String, replacement: String): String {
+        val bytes = (language + "\u0000" + original.lowercase(java.util.Locale.ROOT).replace('\u2019', '\'') + "\u0000" +
+            replacement.lowercase(java.util.Locale.ROOT).replace('\u2019', '\'')).toByteArray()
+        return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes))
+    }
+
+    @Test fun blockedPairKeyIsCachedButTheStoredKeyFormatAndRejectionsStayTheSame() {
+        val prefs = MemoryPrefs()
+        val typing = TypingPreferences(prefs)
+        val key = legacyPairKey("en", "teh", "the")
+        assertFalse(typing.blocked("en", "teh", "the"))
+        typing.undo("en", "teh", "the")
+        assertFalse("one rejection is not blocked yet", typing.blocked("en", "teh", "the"))
+        typing.undo("en", "teh", "the")
+        assertTrue("the cached pair still reads the updated count", typing.blocked("en", "teh", "the"))
+        assertEquals("old blocked entries keep matching", 2, prefs.getInt(key, 0))
+
+        // Curly apostrophes and case share the historical hash, with or without a cached triple for that spelling.
+        val curlyKey = legacyPairKey("en", "Don\u2019t", "DONT")
+        typing.undo("en", "Don\u2019t", "DONT")
+        typing.undo("en", "don't", "dont")
+        assertEquals(2, prefs.getInt(curlyKey, 0))
+        assertTrue(typing.blocked("en", "DON\u2019T", "dont"))
+
+        val cacheField = TypingPreferences::class.java.getDeclaredField("pairCache")
+        cacheField.isAccessible = true
+        val cache = cacheField.get(typing) as Map<*, *>
+        for (i in 0 until 100) typing.blocked("en", "word$i", "fix$i")
+        assertTrue("the pair cache stays bounded", cache.isNotEmpty() && cache.size <= 64)
     }
 
     @Test fun enterTeachesAdaptiveTouchBeforeResettingWord() {
@@ -501,5 +589,261 @@ class KeyboardAuditFixesTest {
         h.engine.type(".")
         h.engine.space()
         assertEquals("cant. you do ", h.typed("you", "do").lowercase())
+    }
+
+    @Test fun unreadyPrimaryLanguageUsesStandInUntilPrepared() {
+        var ready = false
+        val loaded = mutableListOf<String>()
+        val prepared = mutableListOf<String>()
+        val prefs = TypingPreferences(MemoryPrefs()).apply { localCurrency = false }
+        val editor = FakeEditor("", 0, 0)
+        val surface = RecordingSurface()
+        val engine = KeyboardEngine(
+            target = editor,
+            feedback = prefs,
+            layoutLanguage = { Spoken.German },
+            typingLanguage = { "de" },
+            loadDecoder = { lang -> loaded += lang; SpatialDecoder(model(lang)) },
+            clock = { 1_000L },
+            main = null,
+            isLanguageReady = { it == "en" || ready },
+            prepareLanguage = { prepared += it },
+        ).also {
+            it.surface = surface
+            it.startInput(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT })
+            it.configureTyping()
+        }
+        assertEquals(listOf("en"), loaded)
+        assertEquals(listOf("de"), prepared)
+
+        // While "de" is not ready, English must not autocorrect German text.
+        val grid = layoutGrid("de")
+        for (ch in "dont") {
+            val p = grid.centres.getValue(ch)
+            engine.letter(ch.toString(), p.x, p.y, grid)
+        }
+        engine.space()
+        assertEquals("dont ", editor.text.toString())
+
+        // Once extraction finishes, reconfiguring loads "de".
+        ready = true
+        engine.configureTyping(keepWord = true)
+        assertTrue("de" in loaded)
+    }
+
+    @Test fun unreadySecondLanguageDefersPairingUntilPrepared() {
+        var ready = false
+        val loaded = mutableListOf<String>()
+        val prepared = mutableListOf<String>()
+        val prefs = TypingPreferences(MemoryPrefs()).apply {
+            localCurrency = false
+            secondLanguage = Spoken.German
+        }
+        val engine = KeyboardEngine(
+            target = FakeEditor("", 0, 0),
+            feedback = prefs,
+            layoutLanguage = { Spoken.English },
+            typingLanguage = { "en" },
+            loadDecoder = { lang -> loaded += lang; SpatialDecoder(model(lang)) },
+            clock = { 1_000L },
+            main = null,
+            isLanguageReady = { it == "en" || ready },
+            prepareLanguage = { prepared += it },
+        ).also {
+            it.surface = RecordingSurface()
+            it.startInput(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT })
+            it.configureTyping()
+        }
+        assertEquals(listOf("en"), loaded)
+        assertEquals(listOf("de"), prepared)
+
+        ready = true
+        engine.configureTyping(keepWord = true)
+        assertEquals(listOf("en", "de"), loaded)
+    }
+
+    @Test fun enterDoesNotExpandATextShortcutInAnAddressField() {
+        val grid = layoutGrid()
+        fun shortcutted(inputType: Int): Pair<KeyboardEngine, FakeEditor> {
+            val prefs = TypingPreferences(MemoryPrefs()).apply { localCurrency = false }
+            val editor = FakeEditor("")
+            val engine = KeyboardEngine(
+                target = editor,
+                feedback = prefs,
+                layoutLanguage = { Spoken.English },
+                typingLanguage = { "en" },
+                loadDecoder = { SpatialDecoder(model(it)) },
+                readPersonal = { m -> PersonalWords(m, emptyList(), mapOf("myem" to "my@email.com")) },
+                clock = { 1_000L },
+                main = null,
+            ).also { it.surface = RecordingSurface() }
+            engine.startInput(EditorInfo().apply {
+                this.inputType = inputType
+                initialSelStart = 0
+                initialSelEnd = 0
+            })
+            engine.configureTyping()
+            return engine to editor
+        }
+        fun typeMyem(engine: KeyboardEngine) {
+            for (ch in "myem") {
+                val p = grid.centres.getValue(ch)
+                engine.letter(ch.toString(), p.x, p.y, grid)
+            }
+        }
+        val uri = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        // Enter in a web address field keeps the shortcut as typed.
+        val (enterUri, enterEditor) = shortcutted(uri)
+        typeMyem(enterUri)
+        enterUri.enter()
+        assertEquals("myem", enterEditor.text.toString())
+        // Space and marks already keep it.
+        val (spaceUri, spaceEditor) = shortcutted(uri)
+        typeMyem(spaceUri)
+        spaceUri.space()
+        assertEquals("myem ", spaceEditor.text.toString())
+        val (markUri, markEditor) = shortcutted(uri)
+        typeMyem(markUri)
+        markUri.type(".")
+        assertEquals("myem.", markEditor.text.toString())
+        // A normal field still expands the shortcut on Enter.
+        val (enterPlain, plainEditor) = shortcutted(InputType.TYPE_CLASS_TEXT)
+        typeMyem(enterPlain)
+        enterPlain.enter()
+        assertEquals("my@email.com", plainEditor.text.toString())
+    }
+
+    @Test fun deleteWhatHoxLearnedClearsATwiceRejectedCorrection() {
+        val h = Harness("say ")
+        // Reject "teh" -> "the" twice, as the rejection-memory test does.
+        h.tap("teh")
+        h.engine.type(".")
+        assertEquals("say the.", h.editor.text.toString())
+        h.engine.delete()
+        h.engine.type(".")
+        h.engine.type(" ")
+        h.tap("teh")
+        h.engine.type(",")
+        assertEquals("say teh. the,", h.editor.text.toString())
+        h.engine.delete()
+        assertTrue(h.prefs.blocked("en", "teh", "the"))
+        h.engine.type("!")
+        assertEquals("say teh. teh!", h.editor.text.toString())
+        // "Delete what Hox learned" clears what the typing preferences hold for it.
+        h.prefs.forgetFastTapsGain()
+        h.prefs.forgetRefusedCorrections()
+        assertFalse("a twice-refused correction must come back after Delete what Hox learned",
+            h.prefs.blocked("en", "teh", "the"))
+        // And the correction fires again on a freshly typed word.
+        h.engine.type(" ")
+        h.tap("teh")
+        h.engine.type(" ")
+        assertEquals("say teh. teh! the ", h.editor.text.toString())
+    }
+
+    @Test fun aPickHeldMidTextDeletesAndSpacesLikeARealEditor() {
+        // "hello  world" with the cursor between the spaces: type, pick, and the picked word holds its
+        // space because one already follows the cursor.
+        val h = Harness("hello  world", selStart = 6, selEnd = 6)
+        h.tap("beau")
+        h.engine.pickSuggestion("beautiful")
+        assertEquals("hello beautiful world", h.editor.text.toString())
+        // Delete removes a character (it used to do nothing), and the held space stays for the next word.
+        h.engine.delete()
+        assertEquals("hello beautifu world", h.editor.text.toString())
+        h.tap("x")
+        assertEquals("hello beautifu x world", h.editor.text.toString())
+        // A space press puts the held space in where it can be seen, and a quick second press is the
+        // double-space period, keeping the one space that already follows the cursor.
+        val s = Harness("hello  world", selStart = 6, selEnd = 6)
+        s.tap("beau")
+        s.engine.pickSuggestion("beautiful")
+        s.engine.space()
+        assertEquals("hello beautiful  world", s.editor.text.toString())
+        s.now += 150
+        s.engine.space()
+        assertEquals("hello beautiful. world", s.editor.text.toString())
+        s.tap("x")
+        assertEquals("hello beautiful. x world", s.editor.text.toString())
+    }
+
+    @Test fun aNumberRowDigitDoesNotEatATappedShift() {
+        val h = Harness("say ")
+        h.tap("a")                                   // consume the field-start auto-capital
+        h.engine.shiftDown(); h.engine.shiftUp()     // one tap: one capital wanted
+        assertTrue(h.engine.uppercase)
+        h.engine.type("1")                           // what the number row's digit key calls
+        assertTrue("a digit neither changes shift nor is changed by it", h.engine.uppercase)
+        h.tap("b")
+        assertEquals("say a1B", h.editor.text.toString())
+        assertFalse(h.engine.uppercase)
+    }
+
+    @Test fun shiftDeleteShiftWithinTheDoubleTapWindowDoesNotLockCaps() {
+        val h = Harness("abc def", selStart = 7, selEnd = 7)
+        h.tap("x")                                   // a letter, so the field-start capital is consumed
+        h.now += 500
+        h.engine.shiftDown(); h.engine.shiftUp()     // tap 1
+        assertTrue(h.engine.uppercase)
+        val t0 = h.now
+        val cursor = h.editor.cursorStart
+        h.engine.delete()                            // backspace: types no character
+        h.engine.updateSelection(cursor, cursor, cursor - 1, cursor - 1) // the editor's report
+        h.now = t0 + 250
+        h.engine.shiftDown(); h.engine.shiftUp()     // tap 2, inside the 300 ms window
+        h.tap("y")
+        h.tap("z")
+        // The second tap is a fresh one-shot shift, not caps lock: only its own letter is capital.
+        assertEquals("abc defYz", h.editor.text.toString())
+        assertFalse(h.engine.uppercase)
+    }
+
+    @Test fun aDictationLandedMidWordLeavesCleanTypingState() {
+        // A kept dictation tapped while a word is half-typed reaches insertDictation without
+        // clearForDictation(), which beginSpeech makes on a dictation's own path.
+        val h = Harness("say ")
+        h.tap("hel")
+        assertTrue(h.engine.insertDictation("dictated text.", "en"))
+        assertEquals("say hel dictated text.", h.editor.text.toString())
+        // The strip no longer offers the half-typed word.
+        assertTrue(h.surface.lastShown.all { it == null || !it.text.startsWith("hel") })
+        // And the next letters start fresh instead of joining the stale token into a word the field
+        // does not hold (the field text itself stays correct either way).
+        h.tap("lo")
+        assertEquals("say hel dictated text.lo", h.editor.text.toString())
+        assertTrue(h.surface.lastShown.none { it?.kind == Suggestion.Kind.Typed && it.text.startsWith("hel") })
+        // Typing still works normally after it: a space, then a fresh tracked word.
+        h.engine.space()
+        h.tap("lo")
+        assertEquals("say hel dictated text.lo lo", h.editor.text.toString())
+        assertTrue(h.surface.lastShown.any { it?.kind == Suggestion.Kind.Typed && it.text.equals("lo", ignoreCase = true) })
+    }
+
+    @Test fun anEditorThatNeverReportsItsCursorDropsTheWordTheAppEmptied() {
+        val h = Harness("", selStart = -1, selEnd = -1)
+        h.tap("teh")
+        assertEquals("Teh", h.editor.text.toString())
+        // The app's Send empties the field and reports the new selection; the engine never knew its cursor.
+        h.editor.text.setLength(0)
+        h.editor.cursorStart = 0; h.editor.cursorEnd = 0
+        h.engine.updateSelection(3, 3, 0, 0)
+        assertTrue("the stale word's chips leave the strip",
+            h.surface.lastShown.all { it == null || !it.text.startsWith("Teh") })
+        h.tap("hi")
+        assertEquals("Hi", h.editor.text.toString())
+        assertTrue(h.surface.lastShown.any { it?.kind == Suggestion.Kind.Typed && it.text == "Hi" })
+        assertTrue(h.surface.lastShown.none { it?.text?.startsWith("Teh") == true })
+    }
+
+    @Test fun aDictationInAnEditorThatGivesNoTextBeforeTheCursorKeepsItsSpace() {
+        val h = Harness("Hello", selStart = 5, selEnd = 5)
+        h.editor.readsBefore = false
+        assertTrue(h.engine.insertDictation("world", "en"))
+        assertEquals("Hello world", h.editor.text.toString())
+        // An empty field never starts with a space.
+        val empty = Harness("", selStart = 0, selEnd = 0)
+        empty.editor.readsBefore = false
+        assertTrue(empty.engine.insertDictation("world", "en"))
+        assertEquals("world", empty.editor.text.toString())
     }
 }

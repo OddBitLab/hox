@@ -1,0 +1,48 @@
+Politique de confidentialité Hox
+Dernière mise à jour : 20 décembre 2026
+
+Hox est un clavier vocal de The OddBit Lab, sans comptes, publicité ni pistage. Ce document dit ce que Hox garde sur votre téléphone, ce qui n'en sort jamais, et ses requêtes internet. Hox est basé sur Hex, le clavier open source dont il vient, sous licence MIT.
+
+Votre voix reste sur le téléphone
+Hox transforme la parole en texte sur le téléphone lui-même. Le micro n'est utilisé que pendant la dictée ; l'audio est traité en mémoire, jamais enregistré, sans transcription gardée. Ce que vous écrivez et copiez n'est jamais envoyé, rien ne part automatiquement : ni rapports de plantage, ni diagnostics.
+
+Ce que Hox garde sur le téléphone
+Tout ceci reste dans le stockage privé de Hox, exclu des sauvegardes Android et des transferts vers un nouveau téléphone. Effacer les données de Hox ou le désinstaller le supprime, sauf la liste de mots d'Android, plus bas.
+
+Vos réglages sont gardés jusqu'à ce que vous les changiez.
+
+L'historique du presse-papiers (Clavier › Presse-papiers) garde vos copies tant que Hox est votre clavier : jusqu'à 20 textes et 10 images, chacun gardé pour la durée que vous choisissez, une heure sauf si vous la changez, puis supprimé sauf si vous l'épinglez. Les images sont des fichiers, au plus 10 Mo chacune et 50 Mo au total. Hox ignore les copies marquées sensibles par une appli, les siennes, et ce qui est copié clavier ouvert dans un champ de mot de passe ou dans un onglet privé qui demande aux claviers de ne rien apprendre ; clavier fermé, une copie est gardée comme les autres. Jamais envoyées. Désactiver le réglage ou Effacer l'historique sur cette page les supprime toutes.
+
+Apprendre de mes corrections (page Dictée) garde les paires de mots corrigées après une dictée, avec leur compte et les mots juste avant et juste après chaque correction, sur ce téléphone. Les corrections refusées sont des comptes contre un haché de la paire, pas les mots. Le toucher adaptatif garde une moyenne de l'endroit où vos doigts touchent chaque touche, jamais les lettres ni l'ordre. Mes mots › Tout oublier de ce qui a été appris supprime tout ceci.
+
+Les noms, termes et remplacements écrits sur la page Mes mots, la signature et les emoji épinglés restent sur le téléphone jusqu'à ce que vous les changiez.
+
+Dictionnaire personnel. Un mot inconnu gardé tel quel rejoint la liste d'Android, lisible par d'autres claviers, que désinstaller Hox ne supprime pas. Vous les supprimez dans les réglages d'Android ; la ligne Dictionnaire personnel de Mes mots les ouvre.
+
+Les modèles vocaux téléchargés (Whisper small, modèle anglais plus rapide, Mox, ou un modèle importé) restent jusqu'à leur suppression sur la page Dictée › Modèle vocal.
+
+L'offre de capture (Proposer une nouvelle capture, page Presse-papiers) lit votre dernière capture pour la proposer au-dessus des touches. Hox ne garde que son numéro et un repère de temps, jamais l'image, et ne la propose jamais dans un champ de mot de passe.
+
+Le journal des problèmes garde les 500 derniers événements : heures, raisons, faits techniques, jamais ce que vous avez dicté, écrit, copié ou corrigé. Signaler un problème (À propos et aide) le montre ; Effacer le supprime. Un rapport partagé reste dans le cache une semaine.
+
+Les petits fichiers du cache (fichier de mots ouvert ou exporté, mise à jour téléchargée) sont supprimés après un jour ou une semaine.
+
+Les seules requêtes réseau
+Hors cette liste, Hox ne fait aucune requête. Chaque requête montre au serveur votre adresse IP, comme tout site web, et rien sur ce que vous écrivez ou dites.
+
+Vérification des mises à jour. À l'ouverture de Hox, au plus une fois par jour et jamais sur un réseau qui facture les données, Hox lit https://oddbitlab.com/update.json et son fichier de signature ; si cela échoue, les deux mêmes fichiers depuis https://github.com/OddBitLab/hox/releases/latest/download/update.json. Vérifier dans À propos et aide le lance aussi. La requête porte la version de l'appli, rien d'autre.
+
+Mise à jour de l'appli, seulement sur votre geste Télécharger : le fichier vient de l'adresse de la mise à jour signée, sur oddbitlab.com, github.com ou huggingface.co, parfois livré par objects.githubusercontent.com ou release-assets.githubusercontent.com.
+
+Téléchargements de modèles, sur votre geste Télécharger ou pendant l'installation : huggingface.co sert le modèle Whisper small (190 Mo), le modèle anglais plus rapide (135 Mo) et Mox (253 Mo), parfois via ses hôtes de livraison cdn.hf.co et cas-bridge.xethub.hf.co. Les mises à jour de modèles offertes par le fichier signé passent par les mêmes hôtes. Ces requêtes portent un nom Hox fixe (pour Mox, aussi la version), jamais le modèle de votre téléphone.
+
+Un lien de modèle que vous collez peut pointer vers toute adresse https ; un lien Google Drive est téléchargé depuis drive.usercontent.google.com, toujours sur votre geste. Si l'installateur refuse une mise à jour, Le télécharger depuis le site ouvre https://oddbitlab.com/hox/ dans votre navigateur.
+
+Permissions, et pourquoi
+Micro : la dictée, seulement pendant que vous dictez. Demandé dans l'installation ou à votre première dictée.
+Photos : seulement pour l'offre de capture, demandées quand vous l'activez.
+Installer des applis inconnues : pour remettre une mise à jour à l'installateur d'Android, qui montre toujours sa confirmation.
+Internet : les requêtes ci-dessus. État du réseau : pour savoir si le réseau facture les données, afin qu'un téléchargement attende le Wi-Fi ; Android ne révèle pas le nom du réseau. Réglages audio : pendant la dictée, Hox demande à Android de couper le son des autres applis et remarque les appels. Vibration : la vibration des touches choisie. Ces quatre-là sont accordées à l'installation, sans dialogue.
+
+Contact
+L'éditeur est The OddBit Lab. Pour toute question de confidentialité, écrivez à hello@oddbitlab.com.

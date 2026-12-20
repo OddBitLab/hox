@@ -3,8 +3,6 @@ package com.oddbitlab.hox.keyboard
 import android.graphics.Color
 import kotlin.math.roundToInt
 
-internal const val ACCENT_INK = 0xFF001511.toInt()
-
 internal fun withAlpha(color: Int, alpha: Float) =
     Color.argb((alpha * 255).roundToInt(), Color.red(color), Color.green(color), Color.blue(color))
 

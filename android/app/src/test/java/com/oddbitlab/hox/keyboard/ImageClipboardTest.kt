@@ -17,15 +17,15 @@ class ImageClipboardTest {
         CopiedImage(file, mime, fromScreenshot = fromScreenshot)
     private fun copied(image: CopiedImage, at: Long, pinned: Boolean = false) = CopiedText("", at, pinned, image)
     private fun keeps(mime: String? = "image/png", bytes: Long = 100, sensitive: Boolean = false, own: Boolean = false,
-                      secure: Boolean = false) =
-        ClipboardRules.keepsImage(mime, bytes, sensitive, own, secure)
+                      privateField: Boolean = false) =
+        ClipboardRules.keepsImage(mime, bytes, sensitive, own, privateField)
 
     @Test fun aPlainImageCopyIsKept() = assertTrue(keeps())
 
     @Test fun imageCopiesFollowTextsSkipRules() {
         assertFalse(keeps(sensitive = true))
         assertFalse(keeps(own = true))
-        assertFalse(keeps(secure = true))
+        assertFalse(keeps(privateField = true))
     }
 
     @Test fun onlyConcreteImageTypesAreKept() {

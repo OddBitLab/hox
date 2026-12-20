@@ -34,6 +34,8 @@ import com.oddbitlab.hox.inter
 internal sealed interface ModelLinkUiState {
     data object Empty : ModelLinkUiState
     data object Invalid : ModelLinkUiState
+    /** A download was refused because another transfer is still running: answered, never ignored in silence. */
+    data object Busy : ModelLinkUiState
     data class WaitingForWifi(val totalBytes: Long?) : ModelLinkUiState
     data class Downloading(val copiedBytes: Long, val totalBytes: Long?) : ModelLinkUiState
     data object PrivateFile : ModelLinkUiState
@@ -79,6 +81,8 @@ internal fun ModelLinkSheet(
         when (state) {
             ModelLinkUiState.Empty -> Unit
             ModelLinkUiState.Invalid -> MessageCard(stringResource(R.string.link_invalid_title), stringResource(R.string.link_invalid_detail))
+            ModelLinkUiState.Busy -> MessageCard(stringResource(R.string.model_problem_busy_title),
+                stringResource(R.string.model_problem_busy_detail))
             is ModelLinkUiState.WaitingForWifi -> {
                 MessageCard(stringResource(R.string.link_mobile_title),
                     state.totalBytes?.let { stringResource(R.string.link_mobile_detail, it / 1_000_000f) } ?: stringResource(R.string.link_mobile_detail_unknown)) {
@@ -120,18 +124,26 @@ internal fun ModelLinkSheet(
     }
 }
 
-@Composable private fun linkProblemTitle(problem: ModelJobProblem) = stringResource(when (problem) {
+@Composable private fun linkProblemTitle(problem: ModelJobProblem) = stringResource(linkProblemTitleRes(problem))
+
+internal fun linkProblemTitleRes(problem: ModelJobProblem) = when (problem) {
     ModelJobProblem.PrivateFile -> R.string.link_private_title
     ModelJobProblem.WrongArchitecture -> R.string.model_problem_wrong_title
     ModelJobProblem.Space -> R.string.model_problem_space_title
     ModelJobProblem.TooLarge -> R.string.link_too_large_title
+    ModelJobProblem.OldProcessor -> R.string.model_problem_old_processor_title
     else -> R.string.link_problem_title
-})
+}
 
 @Composable private fun linkProblemDetail(state: ModelLinkUiState.Failed) = when (state.problem) {
-    ModelJobProblem.PrivateFile -> stringResource(R.string.link_private_detail)
-    ModelJobProblem.WrongArchitecture -> stringResource(R.string.model_problem_wrong_detail)
     ModelJobProblem.Space -> stringResource(R.string.model_problem_space_detail, (state.neededBytes ?: 0L) / 1_000_000f)
-    ModelJobProblem.TooLarge -> stringResource(R.string.link_too_large_detail)
-    else -> stringResource(R.string.link_problem_detail)
+    else -> stringResource(linkProblemDetailRes(state.problem))
+}
+
+internal fun linkProblemDetailRes(problem: ModelJobProblem) = when (problem) {
+    ModelJobProblem.PrivateFile -> R.string.link_private_detail
+    ModelJobProblem.WrongArchitecture -> R.string.model_problem_wrong_detail
+    ModelJobProblem.TooLarge -> R.string.link_too_large_detail
+    ModelJobProblem.OldProcessor -> R.string.custom_model_old_processor
+    else -> R.string.link_problem_detail
 }

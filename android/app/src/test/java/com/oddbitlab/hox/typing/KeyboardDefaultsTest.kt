@@ -15,7 +15,6 @@ class KeyboardDefaultsTest {
             TypingPreferences.CLIPBOARD_HISTORY, TypingPreferences.OFFER_COPIED, TypingPreferences.OFFER_SCREENSHOT,
             TypingPreferences.PASSWORD_MANAGER_SUGGESTIONS)
         keys.forEach { assertTrue("$it default", TypingPreferences.defaultOn(it)) }
-        assertTrue(TypingPreferences.HOX_ON)
     }
 
     @Test fun unrelatedLabsStayOutsideTheDefaultOnSet() {

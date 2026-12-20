@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,9 +51,10 @@ import java.io.IOException
 @Composable
 internal fun WordReplacementsPage(speech: SpeechPreferences, store: WordsStore, revision: Int) {
     val list = remember(revision) { speech.wordReplacements }
-    var heard by remember { mutableStateOf("") }
-    var write by remember { mutableStateOf("") }
-    var problem by remember { mutableStateOf<WordReplacements.Problem?>(null) }
+    // Drafts survive a rotation or a process reclaim: a half-typed pair is not lost with no warning.
+    var heard by rememberSaveable { mutableStateOf("") }
+    var write by rememberSaveable { mutableStateOf("") }
+    var problem by rememberSaveable { mutableStateOf<WordReplacements.Problem?>(null) }
     Label(stringResource(R.string.words_replacements_intro), muted = true, size = 14)
     Card {
         Field(heard, stringResource(R.string.words_heard_hint)) { heard = it; problem = null }
@@ -111,8 +113,8 @@ private fun problemText(problem: WordReplacements.Problem) = when (problem) {
 @Composable
 internal fun WordsFilePage(speech: SpeechPreferences, store: WordsStore, revision: Int) {
     val context = LocalContext.current
-    var includeLearned by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf<String?>(null) }
+    var includeLearned by rememberSaveable { mutableStateOf(false) }
+    var status by rememberSaveable { mutableStateOf<String?>(null) }
     val learnedInUse = remember(revision) { learned(context, speech).any { it.inUse } }
     val canUndo = remember(revision) { store.canUndo }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -176,30 +178,16 @@ private fun write(context: Context, speech: SpeechPreferences, includeLearned: B
 }
 
 /** Writes the file atomically in Hox's cache (write, then rename) and offers it through the FileProvider. */
-private fun share(context: Context, written: WordsWritten) {
+internal fun share(context: Context, written: WordsWritten) {
     val folder = File(context.cacheDir, "words-out").apply { mkdirs() }
-    val part = File(folder, WordsWriter.FILE_NAME + ".part")
+    val name = WordsWriter.nextShareFileName()
+    val part = File(folder, "$name.part")
     part.writeBytes(written.bytes)
-    val file = File(folder, WordsWriter.FILE_NAME)
+    val file = File(folder, name)
     if (!part.renameTo(file)) throw IOException()
     val uri: Uri = FileProvider.getUriForFile(context, context.packageName + ".words", file)
     val send = Intent(Intent.ACTION_SEND).setType(WordsWriter.MIME_TYPE).putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = ClipData.newRawUri(null, uri)
     context.startActivity(Intent.createChooser(send, null))
-}
-
-/** Custom vocabulary's own rows for Word replacements, the words file and the last import's Undo. */
-@Composable
-internal fun WordsRows(speech: SpeechPreferences, store: WordsStore, revision: Int, on: Boolean,
-                       replacements: () -> Unit, file: () -> Unit) {
-    val count = remember(revision) { speech.wordReplacements.size }
-    val canUndo = remember(revision) { store.canUndo }
-    if (on) {
-        Rule(); Entry(stringResource(R.string.words_replacements),
-            if (count == 0) stringResource(R.string.words_replacements_none)
-            else pluralStringResource(R.plurals.words_replacement_count, count, count), action = replacements)
-        Rule(); Entry(stringResource(R.string.words_file), stringResource(R.string.words_file_detail), action = file)
-    }
-    if (canUndo) { Rule(); Entry(stringResource(R.string.words_undo_last), value = "", action = { store.undo() }) }
 }

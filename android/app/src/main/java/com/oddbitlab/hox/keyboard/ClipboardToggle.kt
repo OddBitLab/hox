@@ -52,7 +52,10 @@ internal class ClipboardToggleView(context: Context, initiallyOn: Boolean, priva
                 info.className = "android.widget.Switch"; info.isCheckable = true; info.isChecked = visualOn
             }
         })
-        addView(View(context).apply { background = trackShape }, LayoutParams(dp(44f), dp(24f), Gravity.CENTER))
+        addView(View(context).apply {
+            background = trackShape
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LayoutParams(dp(44f), dp(24f), Gravity.CENTER))
         thumb = View(context).apply {
             background = thumbShape
             elevation = dp(1f).toFloat()
@@ -95,4 +98,3 @@ internal class ClipboardToggleView(context: Context, initiallyOn: Boolean, priva
 
     private companion object { const val COMMIT_MS = 140L }
 }
-

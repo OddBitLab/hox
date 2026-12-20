@@ -21,7 +21,9 @@ class ResourceTranslationsTest {
         val res = File("src/main/res")
         assertTrue("test must run with android/app as its working directory", res.isDirectory)
         val required = keysIn(File(res, "values")).filter { pattern.containsMatchIn(it) }
-        assertTrue("the pattern must match the clipboard strings", required.size >= 80)
+        // 65 keys match after the new settings layout removed the clipboard-in-password-fields and
+        // diagnostics strings; the floor only guards the pattern against silently matching nothing.
+        assertTrue("the pattern must match the clipboard strings", required.size >= 60)
         val missing = linkedMapOf<String, MutableList<String>>()
         for (language in languages) {
             val have = keysIn(File(res, "values-$language"))

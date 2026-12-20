@@ -2,6 +2,7 @@
     <!-- The keyboard's own strings, apart from the app's so each can change without the other. Translated into
          Simplified Chinese (values-zh-rCN); see strings.xml for the other languages. -->
     <string name="keyboard_hint_hold">Hold Hox to talk</string>
+    <string name="keyboard_hint_no_model">No speech model yet. Open Hox to download one.</string>
     <string name="keyboard_hint_password">Dictation off in password fields</string>
     <string name="keyboard_hint_microphone">Allow the microphone in Hox</string>
     <!-- Labs › Keyboard › Hardware keyboard: the strip without keys while a Bluetooth or USB keyboard is attached. -->
@@ -11,17 +12,22 @@
     <string name="voice_only_listening">Listening…</string>
     <string name="voice_only_unavailable">Dictation can’t start here</string>
     <string name="voice_only_back">Back to your keyboard</string>
+    <string name="voice_only_kept">Dictation waiting. Tap ✓ to insert it</string>
+    <string name="voice_only_doubtful">Not sure I heard you. Tap ✓ to insert it</string>
     <!-- Labs › Keyboard › Voice bar from the Hox menu's bar. -->
     <string name="voice_bar_hint">Tap Hox to talk</string>
     <string name="voice_bar_show_keyboard">Show keyboard</string>
     <string name="voice_bar_kept">Dictation waiting. Show keyboard to insert it</string>
+    <string name="voice_bar_doubtful">Not sure I heard you. Show keyboard to insert it</string>
     <!-- Dictation's notes, the same sentences MicCapture sends (HoxKeyboard.speechNote). -->
     <string name="keyboard_note_microphone">Microphone unavailable. Try again.</string>
     <string name="keyboard_note_transcribe">Couldn’t transcribe. Try again.</string>
+    <string name="keyboard_note_not_inserted">Couldn’t insert dictation</string>
     <string name="keyboard_note_no_speech">No speech heard</string>
     <!-- The recorder gave only exact zeros (MicCapture.Silenced): a Mode or the microphone switch muted it. -->
-    <string name="keyboard_note_mic_muted">The phone muted the microphone. Check its Modes and microphone access</string>
+    <string name="keyboard_note_mic_muted">The phone muted the microphone. Check its microphone access and any mode that silences it</string>
     <string name="keyboard_note_model">Speech model unavailable</string>
+    <string name="keyboard_note_dictation_busy">Another dictation is still running</string>
     <!-- A recording reached its 1-minute limit: its text is inserted with this note. -->
     <string name="keyboard_note_minute">Recording stopped at its limit</string>
     <!-- A swipe while a dictation language without a typing model is dictated (no layout pinned) types nothing: the
@@ -34,6 +40,12 @@
     <!-- Labs › Faster English dictation: a shortage of memory sent an English dictation to the standard model. At most
          once a day. -->
     <string name="keyboard_note_low_memory">Low on memory: used standard dictation.</string>
+    <!-- A voice editing command ("delete the last word"…) in a field Hox can't edit: a password, a field
+         that won't give its text, or a field that went away while the command was spoken. Nothing was deleted. -->
+    <string name="keyboard_note_voice_edit_blocked">Can’t edit the text in this field.</string>
+    <!-- A voice editing command that was understood but had nothing to do (an empty field, nothing left to
+         delete or undo). Shown once for that command, in the same note style. -->
+    <string name="keyboard_note_voice_edit_nothing">Nothing to delete here.</string>
     <string name="keyboard_cancel_dictation">Cancel dictation</string>
     <string name="keyboard_finish_dictation">Finish dictation</string>
     <string name="keyboard_undo_dictation">Undo dictation</string>
@@ -41,6 +53,9 @@
          a tap types it at the cursor; the words are never shown. Its ✕ for TalkBack. -->
     <string name="keyboard_kept">Insert dictation</string>
     <string name="keyboard_kept_discard">Discard dictation</string>
+    <!-- The strip's offer of a dictation the doubt rule flags (speech/Doubt.kt): Hox is not sure it heard a
+         person, so the text is offered rather than typed. A tap types it at the cursor; the words are never shown. -->
+    <string name="keyboard_doubtful">Not sure I heard you. Tap to insert</string>
     <string name="keyboard_pane">Hox keyboard, %1$s</string>
     <string name="keyboard_shift_on">Shift enabled</string>
     <string name="keyboard_caps_lock_on">Caps lock enabled</string>
@@ -99,7 +114,6 @@
     <string name="keyboard_symbols">Symbols</string>
     <string name="keyboard_pause">Pause</string>
     <string name="keyboard_wait">Wait</string>
-    <string name="keyboard_caps_lock">Caps lock</string>
     <string name="keyboard_shift">Shift</string>
     <string name="keyboard_delete">Delete</string>
     <string name="keyboard_action_done">Done</string>
@@ -110,13 +124,10 @@
     <string name="keyboard_action_send">Send</string>
     <string name="keyboard_menu_style">Style</string>
     <string name="keyboard_menu_language">Language</string>
-    <string name="keyboard_menu_next_dictation">Next dictation</string>
     <string name="keyboard_menu_feedback">Typing feedback</string>
     <string name="keyboard_menu_accents">More characters</string>
     <string name="keyboard_menu_clipboard">Clipboard</string>
     <string name="keyboard_paste_copied">Paste “%1$s”</string>
-    <string name="keyboard_menu_volume">Volume</string>
-    <string name="keyboard_clipboard_hint">Tap to paste, hold to pin or delete</string>
     <string name="keyboard_clipboard_pin">Pin</string>
     <string name="keyboard_clipboard_unpin">Unpin</string>
     <string name="keyboard_clipboard_pinned">Pinned</string>
@@ -127,28 +138,18 @@
     <string name="keyboard_image_copied">Image copied, paste it with a long press</string>
     <string name="keyboard_back">Back</string>
     <string name="keyboard_clipboard_off">Turn it on to keep copied text and images here.</string>
-    <string name="keyboard_clipboard_empty">Copied text and images show here. Pin to keep them.</string>
-    <string name="keyboard_clipboard_pinned_section">Pinned</string>
-    <string name="keyboard_clipboard_recent_section">Recent</string>
     <string name="keyboard_clipboard_image">Copied image</string>
     <string name="keyboard_clipboard_copy">Copy</string>
     <string name="keyboard_clipboard_history_switch">Clipboard history</string>
     <string name="keyboard_clipboard_delete_all">Clear history</string>
-    <string name="keyboard_clipboard_footer">Unpinned items are deleted after 1 hour</string>
     <string name="keyboard_clipboard_empty_title">Copied text and images show here</string>
     <string name="keyboard_clipboard_empty_detail">Copy something and it shows up here</string>
     <string name="keyboard_clipboard_off_title">Clipboard history is off</string>
     <string name="keyboard_clipboard_turn_on">Turn on</string>
-    <string name="keyboard_clipboard_selected">Selected</string>
     <plurals name="keyboard_clipboard_items">
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>
     </plurals>
-    <string name="keyboard_clipboard_filter_all">All</string>
-    <string name="keyboard_clipboard_filter_text">Text</string>
-    <string name="keyboard_clipboard_filter_images">Images</string>
-    <string name="keyboard_clipboard_filter_pinned">Pinned</string>
-    <string name="keyboard_clipboard_search_hint">Search</string>
     <string name="keyboard_clipboard_screenshot_permission">Allow Hox to offer screenshots</string>
     <string name="keyboard_clipboard_screenshot_partial">Only selected photos are shared. Allow all photos so Hox can see screenshots.</string>
     <string name="keyboard_clipboard_grant">Grant</string>
@@ -176,11 +177,8 @@
         <item quantity="other">Remove %1$d items? Pinned items stay.</item>
     </plurals>
     <string name="keyboard_menu_automatic">Automatic</string>
-    <string name="keyboard_paste_english">Paste in English</string>
-    <string name="keyboard_paste_spoken">Paste as spoken</string>
     <string name="keyboard_menu_clean">Clean up what I say</string>
     <string name="keyboard_menu_clean_unavailable">Not for this language</string>
-    <string name="keyboard_menu_translate">Translate what I say</string>
     <string name="keyboard_menu_popups">Key pop-ups</string>
     <string name="keyboard_menu_haptics">Key haptics</string>
     <string name="keyboard_on">On</string>
@@ -189,7 +187,7 @@
     <string name="keyboard_menu_arrow" translatable="false">›</string>
     <string name="keyboard_menu_more_value" translatable="false">"%1$s  ›"</string>
     <!-- Hox's settings › Keyboard. -->
-    <string name="settings_auto_capitalisation">Auto-capitalization</string>
+    <string name="settings_auto_capitalisation">Capitals at sentence start</string>
     <string name="settings_auto_capitalisation_detail">Capitalizes the start of sentences</string>
     <string name="keyboard_screenshot_offer">Paste recent screenshot</string>
     <string name="keyboard_screenshot">Screenshot</string>

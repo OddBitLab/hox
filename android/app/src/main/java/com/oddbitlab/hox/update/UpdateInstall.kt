@@ -22,13 +22,15 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra(Intent.EXTRA_INTENT)
         }
-        UpdateCenter.installSessionStatus(
-            context.applicationContext,
-            intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1),
-            intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE),
-            intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE),
-            confirmation,
-        )
+        val sessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+        // Restoring the card after a failed install hashes the downloaded APK: off the main thread, with
+        // goAsync keeping the process alive until the worker finishes.
+        val result = goAsync()
+        UpdateCenter.installSessionStatusFromBroadcast(context, sessionId, status, message, confirmation) {
+            result.finish()
+        }
     }
 }
 

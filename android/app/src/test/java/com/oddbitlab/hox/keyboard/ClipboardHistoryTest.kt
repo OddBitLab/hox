@@ -2,9 +2,11 @@ package com.oddbitlab.hox.keyboard
 
 import android.content.ClipDescription
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -20,8 +22,8 @@ import org.junit.Test
 class ClipboardHistoryTest {
     private val hour = ClipboardRules.LIFETIME_MS
     private fun keeps(text: String? = "a copy", isText: Boolean = true, sensitive: Boolean = false, own: Boolean = false,
-                      secureField: Boolean = false) =
-        ClipboardRules.keeps(text, isText, sensitive, own, secureField)
+                      privateField: Boolean = false) =
+        ClipboardRules.keeps(text, isText, sensitive, own, privateField)
     /** A description's extras as the store reads them: one boolean per key. */
     private fun extras(vararg set: String): (String) -> Boolean = { it in set }
 
@@ -43,7 +45,19 @@ class ClipboardHistoryTest {
         assertFalse(ClipboardRules.sensitive(extras(ClipboardRules.OWN)))
     }
 
-    @Test fun aCopyMadeWhileAPasswordFieldIsOpenIsNotKept() = assertFalse(keeps(secureField = true))
+    @Test fun aCopyMadeWhileAPrivateFieldIsOpenIsNotKept() = assertFalse(keeps(privateField = true))
+
+    @Test fun aCopyIsAttributedToAPrivateFieldShownNowOrAMomentAgo() {
+        val now = 100_000L
+        val window = ClipboardRules.PRIVATE_FIELD_WINDOW_MS
+        assertTrue(ClipboardRules.privateFieldCopy(shownPrivate = true, lastPrivateAt = 0L, now = now))
+        assertTrue(ClipboardRules.privateFieldCopy(shownPrivate = false, lastPrivateAt = now - 1, now = now))
+        assertTrue(ClipboardRules.privateFieldCopy(shownPrivate = false, lastPrivateAt = now - window + 1, now = now))
+        assertFalse(ClipboardRules.privateFieldCopy(shownPrivate = false, lastPrivateAt = now - window, now = now))
+        assertFalse(ClipboardRules.privateFieldCopy(shownPrivate = false, lastPrivateAt = 0L, now = now))
+        // A clock set back leaves the moment in the future: not attributed, as the other time rules here treat it.
+        assertFalse(ClipboardRules.privateFieldCopy(shownPrivate = false, lastPrivateAt = now + 1, now = now))
+    }
 
     @Test fun aClipThatIsNotTextIsNotKept() = assertFalse(keeps(isText = false))
 
@@ -170,6 +184,85 @@ class ClipboardHistoryTest {
         assertEquals("first\nsecond\nthird", ClipboardRules.preview("  first\n\n\n  second\nthird \n"))
     }
 
+    // The chosen keep time (Settings › Clipboard › Keep copied items).
+
+    @Test fun theDefaultLifetimeIsOneHour() {
+        assertEquals(ClipboardRules.LIFETIME_MS, ClipboardKeep.OneHour.lifetimeMs)
+        val items = listOf(CopiedText("old", 0), CopiedText("new", ClipboardRules.LIFETIME_MS / 2))
+        assertEquals(ClipboardRules.current(items, ClipboardRules.LIFETIME_MS - 1),
+            ClipboardRules.current(items, ClipboardRules.LIFETIME_MS - 1, ClipboardRules.LIFETIME_MS))
+        assertEquals(ClipboardRules.nextExpiry(items, 0),
+            ClipboardRules.nextExpiry(items, 0, ClipboardRules.LIFETIME_MS))
+    }
+
+    @Test fun anUnknownStoredNumberMeansOneHour() {
+        assertEquals(ClipboardKeep.OneHour, ClipboardKeep.of(60))
+        assertEquals(ClipboardKeep.OneHour, ClipboardKeep.of(7))
+        assertEquals(ClipboardKeep.OneHour, ClipboardKeep.of(-5))
+        assertEquals(ClipboardKeep.TenMinutes, ClipboardKeep.of(10))
+        assertEquals(ClipboardKeep.SixHours, ClipboardKeep.of(360))
+        assertEquals(ClipboardKeep.OneDay, ClipboardKeep.of(1440))
+        assertEquals(ClipboardKeep.OneWeek, ClipboardKeep.of(10080))
+        assertEquals(ClipboardKeep.ThirtyDays, ClipboardKeep.of(43200))
+        assertEquals(ClipboardKeep.UntilDeleted, ClipboardKeep.of(0))
+    }
+
+    @Test fun everyTimedChoiceKeepsAnItemUntilItsTimeAndNotAfter() {
+        for (keep in ClipboardKeep.entries.filter { it.minutes > 0 }) {
+            val lifetime = keep.lifetimeMs
+            val items = listOf(CopiedText("item", 1_000))
+            assertEquals("kept one millisecond before its time: $keep", listOf("item"),
+                ClipboardRules.current(items, 1_000 + lifetime - 1, lifetime).map { it.text })
+            assertEquals("gone at its time: $keep", emptyList<String>(),
+                ClipboardRules.current(items, 1_000 + lifetime, lifetime).map { it.text })
+            assertEquals("the timer is set for its time: $keep",
+                1_000L + lifetime, ClipboardRules.nextExpiry(items, 1_000, lifetime))
+            assertNull("no timer once it is due: $keep",
+                ClipboardRules.nextExpiry(items, 1_000 + lifetime, lifetime))
+        }
+    }
+
+    @Test fun untilDeletedKeepsEverythingEvenAfterTenYearsAndNeverSetsATimer() {
+        val tenYears = 10L * 365 * 24 * 60 * 60 * 1000
+        val items = listOf(CopiedText("old", 0), CopiedText("pin", 0, pinned = true))
+        assertEquals(listOf("pin", "old"),
+            ClipboardRules.current(items, tenYears, ClipboardKeep.UntilDeleted.lifetimeMs).map { it.text })
+        assertNull(ClipboardRules.nextExpiry(items, tenYears, ClipboardKeep.UntilDeleted.lifetimeMs))
+        assertNull(ClipboardRules.nextExpiry(items, 0, ClipboardKeep.UntilDeleted.lifetimeMs))
+    }
+
+    @Test fun aClockSetBackDropsAFutureItemForEveryTimedChoiceButNotUntilDeleted() {
+        for (keep in ClipboardKeep.entries.filter { it.minutes > 0 }) {
+            assertEquals("a timed choice drops a future-dated item: $keep", emptyList<String>(),
+                ClipboardRules.current(listOf(CopiedText("later", 5_000)), 1_000, keep.lifetimeMs).map { it.text })
+        }
+        assertEquals(listOf("later"),
+            ClipboardRules.current(listOf(CopiedText("later", 5_000)), 1_000,
+                ClipboardKeep.UntilDeleted.lifetimeMs).map { it.text })
+    }
+
+    @Test fun aPinnedItemStaysWithEveryChoice() {
+        val farFuture = 30L * 365 * 24 * 60 * 60 * 1000
+        val items = listOf(CopiedText("pin", 0, pinned = true), CopiedText("old", 0))
+        for (keep in ClipboardKeep.entries.filter { it.minutes > 0 }) {
+            assertEquals("the pin stays and the unpinned item goes: $keep", listOf("pin"),
+                ClipboardRules.current(items, farFuture, keep.lifetimeMs).map { it.text })
+        }
+        assertEquals(listOf("pin", "old"),
+            ClipboardRules.current(items, farFuture, ClipboardKeep.UntilDeleted.lifetimeMs).map { it.text })
+    }
+
+    @Test fun theScreenshotLookBackStaysAnHourButNeverExceedsTheChosenTime() {
+        assertEquals(ClipboardRules.LIFETIME_MS,
+            ClipboardRules.screenshotLookBackMs(ClipboardKeep.OneHour.lifetimeMs))
+        assertEquals(ClipboardKeep.TenMinutes.lifetimeMs,
+            ClipboardRules.screenshotLookBackMs(ClipboardKeep.TenMinutes.lifetimeMs))
+        assertEquals(ClipboardRules.LIFETIME_MS,
+            ClipboardRules.screenshotLookBackMs(ClipboardKeep.SixHours.lifetimeMs))
+        assertEquals(ClipboardRules.LIFETIME_MS,
+            ClipboardRules.screenshotLookBackMs(ClipboardKeep.UntilDeleted.lifetimeMs))
+    }
+
     @Test fun persistenceRunsOffTheCallerThreadCoalescesBurstsAndHonorsDelete() {
         val dir = Files.createTempDirectory("hex-clipboard-persist").toFile()
         val executor = Executors.newSingleThreadExecutor { Thread(it, "test-clipboard-writer").apply { isDaemon = true } }
@@ -242,6 +335,141 @@ class ClipboardHistoryTest {
 
             assertEquals(listOf("write:hold", "delete"), log.toList())
             assertFalse(target.exists())
+        } finally {
+            executor.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aCopyEventDoesNotWaitForABlockedDiskWrite() {
+        val dir = Files.createTempDirectory("hex-clipboard-blocked").toFile()
+        val executor = Executors.newSingleThreadExecutor { Thread(it, "test-clipboard-blocked").apply { isDaemon = true } }
+        val historyStarted = CountDownLatch(1)
+        val releaseHistory = CountDownLatch(1)
+        try {
+            val history = File(dir, "clipboard-history.json")
+            val offer = File(dir, "clipboard-offer.json")
+            val events = Collections.synchronizedList(ArrayList<String>())
+            val persistence = ClipboardPersistence<String>(
+                executor = executor,
+                write = { file, snapshot ->
+                    if (snapshot == "history") {
+                        historyStarted.countDown()
+                        assertTrue(releaseHistory.await(5, TimeUnit.SECONDS))
+                    }
+                    file.writeText(snapshot)
+                    events.add(snapshot)
+                },
+            )
+            val copyDone = CountDownLatch(1)
+            Thread({
+                persistence.save(history, "history")
+                persistence.save(offer, "offer")
+                copyDone.countDown()
+            }, "test-copy-event").apply { isDaemon = true; start() }
+
+            assertTrue("the copy path waited for the blocked disk write", copyDone.await(2, TimeUnit.SECONDS))
+            assertTrue(historyStarted.await(2, TimeUnit.SECONDS))
+            assertTrue("nothing is written while the history write is blocked", events.isEmpty())
+            releaseHistory.countDown()
+            executor.submit {}.get(5, TimeUnit.SECONDS)
+            assertEquals(listOf("history", "offer"), events.toList())
+        } finally {
+            releaseHistory.countDown()
+            executor.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun queuedWritesKeepHistoryBeforeTheOfferReference() {
+        val dir = Files.createTempDirectory("hex-clipboard-order").toFile()
+        try {
+            val history = File(dir, "clipboard-history.json")
+            val offer = File(dir, "clipboard-offer.json")
+            val tasks = ArrayList<Runnable>()
+            val events = ArrayList<String>()
+            val persistence = ClipboardPersistence<String>(
+                executor = Executor { runnable -> tasks.add(runnable); Unit },
+                write = { _, snapshot -> events.add("write:$snapshot") },
+                remove = { file -> events.add("delete:${file.name}") },
+            )
+            // A pending offer delete from an earlier paste must not overtake a newer history-then-offer pair.
+            persistence.delete(offer)
+            persistence.save(history, "history")
+            persistence.save(offer, "offer")
+            assertTrue("the caller returned before any disk work ran", events.isEmpty())
+            while (tasks.isNotEmpty()) tasks.removeAt(0).run()
+            assertEquals(listOf("write:history", "write:offer"), events)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aFailedHistoryWriteSuppressesAnOfferWriteInALaterDrain() {
+        val dir = Files.createTempDirectory("hex-clipboard-history-fail").toFile()
+        val executor = Executors.newSingleThreadExecutor { Thread(it, "test-clipboard-fail").apply { isDaemon = true } }
+        try {
+            val history = File(dir, "clipboard-history.json")
+            val offer = File(dir, "clipboard-offer.json")
+            val events = Collections.synchronizedList(ArrayList<String>())
+            val persistence = ClipboardPersistence<String>(
+                executor = executor,
+                write = { file, snapshot ->
+                    if (file == history) throw IOException("disk full")
+                    file.writeText(snapshot)
+                    events.add("write:${file.name}:$snapshot")
+                },
+                remove = { file ->
+                    file.delete()
+                    events.add("delete:${file.name}")
+                },
+                isOffer = { it.name == "clipboard-offer.json" },
+            )
+            persistence.save(history, "history")
+            persistence.flush()
+            offer.writeText("stale offer")
+            persistence.save(offer, "offer")
+            persistence.flush()
+            assertFalse("an offer write after a failed history write is not written", offer.exists())
+            assertTrue("no offer write reached the disk", events.none { it.startsWith("write:${offer.name}") })
+            assertTrue("the stale offer was removed", events.contains("delete:${offer.name}"))
+        } finally {
+            executor.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aThrowingHistoryDeleteDoesNotClearAFailedHistoryWrite() {
+        val dir = Files.createTempDirectory("hex-clipboard-history-delete-fail").toFile()
+        val executor = Executors.newSingleThreadExecutor { Thread(it, "test-clipboard-delete-fail").apply { isDaemon = true } }
+        try {
+            val history = File(dir, "clipboard-history.json")
+            val offer = File(dir, "clipboard-offer.json")
+            val events = Collections.synchronizedList(ArrayList<String>())
+            val persistence = ClipboardPersistence<String>(
+                executor = executor,
+                write = { file, snapshot ->
+                    if (file == history) throw IOException("disk full")
+                    file.writeText(snapshot)
+                    events.add("write:${file.name}:$snapshot")
+                },
+                remove = { file ->
+                    if (file == history) throw IOException("delete failed")
+                    file.delete()
+                    events.add("delete:${file.name}")
+                },
+                isOffer = { it.name == "clipboard-offer.json" },
+            )
+            persistence.save(history, "history")
+            persistence.flush()
+            persistence.delete(history)
+            persistence.flush()
+            offer.writeText("stale offer")
+            persistence.save(offer, "offer")
+            persistence.flush()
+            assertFalse("a throwing history delete must not clear the failed history write", offer.exists())
+            assertTrue("no offer write reached the disk", events.none { it.startsWith("write:${offer.name}") })
+            assertTrue("the stale offer was removed", events.contains("delete:${offer.name}"))
         } finally {
             executor.shutdownNow()
             dir.deleteRecursively()

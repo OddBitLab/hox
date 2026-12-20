@@ -9,7 +9,13 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.PersistableBundle
+import android.os.SystemClock
+import android.provider.Settings
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,8 +75,63 @@ class ClipboardDiagnosticsTest {
         assertEquals(listOf("two", "one"), ClipboardDiagnostics.events(context).map { it.detail })
     }
 
+    @Test fun concurrentFirstLoadParsesOnceAndKeepsARecordMadeDuringIt() {
+        val loadedRing = ClipboardDiagnostics::class.java.getDeclaredField("loadedRing")
+        loadedRing.isAccessible = true
+        loadedRing.set(ClipboardDiagnostics, null)
+        val parses = AtomicInteger(0)
+        val inParse = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val recordStarted = CountDownLatch(1)
+        val failures = AtomicReference<Throwable?>(null)
+        ClipboardDiagnostics.readHookForTest = {
+            parses.incrementAndGet()
+            inParse.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        val loader1 = Thread {
+            try { ClipboardDiagnostics.events(context) } catch (t: Throwable) { failures.compareAndSet(null, t) }
+        }
+        val loader2 = Thread {
+            secondStarted.countDown()
+            try { ClipboardDiagnostics.events(context) } catch (t: Throwable) { failures.compareAndSet(null, t) }
+        }
+        val recorder = Thread {
+            recordStarted.countDown()
+            try {
+                ClipboardDiagnostics.record(context, "copy", "recorded_during_load", at = 1_000, mirrorProblem = false)
+            } catch (t: Throwable) { failures.compareAndSet(null, t) }
+        }
+        try {
+            loader1.start()
+            assertTrue("first load should reach the parse hook", inParse.await(5, TimeUnit.SECONDS))
+            loader2.start()
+            recorder.start()
+            assertTrue(secondStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(recordStarted.await(5, TimeUnit.SECONDS))
+            // Let both waiting threads reach the holder's lock while the load is still paused.
+            Thread.sleep(50)
+            release.countDown()
+            loader1.join(5_000)
+            loader2.join(5_000)
+            recorder.join(5_000)
+        } finally {
+            release.countDown()
+            ClipboardDiagnostics.readHookForTest = null
+            loader1.join(5_000)
+            loader2.join(5_000)
+            recorder.join(5_000)
+        }
+        assertTrue("worker failed: ${failures.get()}", failures.get() == null)
+        assertEquals(1, parses.get())
+        val events = ClipboardDiagnostics.events(context)
+        assertTrue("recorded event kept: $events",
+            events.any { it.detail == "recorded_during_load" && it.at == 1_000L })
+    }
+
     @Test fun noDescriptionIsLogged() {
-        ClipboardHistory.copied(context, null, { null }, secureField = false)
+        ClipboardHistory.copied(context, null, { null }, privateField = false)
         assertLatest("no description")
     }
 
@@ -81,7 +142,7 @@ class ClipboardDiagnosticsTest {
         assertLatest("timestamp<=seen", "timestamp=1000", "seen=1000")
     }
 
-    @Test fun sensitiveOwnAndSecureFieldSkipsAreLogged() {
+    @Test fun sensitiveOwnAndPrivateFieldSkipsAreLogged() {
         sensitive().let {
             ClipboardHistory.copied(context, it, { ClipData.newPlainText("x", "secret") }, false)
             assertLatest("sensitive")
@@ -90,8 +151,8 @@ class ClipboardDiagnosticsTest {
             ClipboardHistory.copied(context, it, { ClipData.newPlainText("x", "secret") }, false)
             assertLatest("own")
         }
-        ClipboardHistory.copied(context, description(), { ClipData.newPlainText("x", "secret") }, secureField = true)
-        assertLatest("secureField")
+        ClipboardHistory.copied(context, description(), { ClipData.newPlainText("x", "secret") }, privateField = true)
+        assertLatest("privateField")
     }
 
     @Test fun aNewerSkippedCopyEndsTheOlderCopysOffer() {
@@ -221,6 +282,7 @@ class ClipboardDiagnosticsTest {
         ClipboardDiagnostics.record(context, "screenshot", "second", at = 2_000)
         val report = clipboardReport(context)
         assertTrue(report.contains("clipboardHistory=true"))
+        assertTrue(report.contains("clipboardKeep=OneHour"))
         assertTrue(report.contains("offerCopied=true"))
         assertTrue(report.contains("offerScreenshot=true"))
         assertTrue(report.contains("keyboardTools=true"))
@@ -228,6 +290,49 @@ class ClipboardDiagnosticsTest {
         assertTrue(report.contains("default IME="))
         assertTrue(report.indexOf(": second") < report.indexOf(": first"))
         assertTrue(report.contains(ClipboardDiagnostics.localTime(2_000)))
+    }
+
+    private fun expireDefaultImeCache() {
+        val field = ClipboardDiagnostics::class.java.getDeclaredField("defaultImeAt")
+        field.isAccessible = true
+        field.setLong(ClipboardDiagnostics, SystemClock.elapsedRealtime() - 2_001L)
+    }
+
+    @Test fun defaultImeIsCachedForABurstAndPicksUpAChangeAfterTheWindow() {
+        val resolver = context.contentResolver
+        val key = Settings.Secure.DEFAULT_INPUT_METHOD
+        val original = Settings.Secure.getString(resolver, key)
+        try {
+            Settings.Secure.putString(resolver, key, "${context.packageName}/.keyboard.HexKeyboard")
+            assertTrue(ClipboardDiagnostics.defaultIme(context))
+            Settings.Secure.putString(resolver, key, "com.example.other/.OtherKeyboard")
+            assertTrue("the burst keeps the first answer", ClipboardDiagnostics.defaultIme(context))
+            expireDefaultImeCache()
+            assertFalse("a change is picked up after the window", ClipboardDiagnostics.defaultIme(context))
+            Settings.Secure.putString(resolver, key, "${context.packageName}/com.oddbitlab.hox.keyboard.HexKeyboard")
+            expireDefaultImeCache()
+            assertTrue(ClipboardDiagnostics.defaultIme(context))
+        } finally {
+            Settings.Secure.putString(resolver, key, original)
+            ClipboardDiagnostics.clearForTest(context)
+        }
+    }
+
+    @Test fun freshDefaultImeBypassesTheBurstCacheForReports() {
+        val resolver = context.contentResolver
+        val key = Settings.Secure.DEFAULT_INPUT_METHOD
+        val original = Settings.Secure.getString(resolver, key)
+        try {
+            Settings.Secure.putString(resolver, key, "${context.packageName}/.keyboard.HexKeyboard")
+            assertTrue(ClipboardDiagnostics.defaultIme(context))
+            Settings.Secure.putString(resolver, key, "com.example.other/.OtherKeyboard")
+            assertTrue("the burst keeps the first answer", ClipboardDiagnostics.defaultIme(context))
+            assertFalse("fresh bypasses the burst cache", ClipboardDiagnostics.defaultIme(context, fresh = true))
+            assertFalse("the fresh answer also replaces the cached one", ClipboardDiagnostics.defaultIme(context))
+        } finally {
+            Settings.Secure.putString(resolver, key, original)
+            ClipboardDiagnostics.clearForTest(context)
+        }
     }
 
     @Test fun theCopiedDiagnosticsReportIncludesTheClipboardSection() {

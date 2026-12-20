@@ -2,6 +2,7 @@ package com.oddbitlab.hox.speech
 
 import android.content.Context
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,12 +28,13 @@ class CustomLanguagePreferencesTest {
         assertFalse(preferences.options(null).automatic)
     }
 
-    @Test fun automaticWithTheListeningLabOffIsStillAutomatic() {
+    @Test fun automaticAlwaysListensWhateverWasStored() {
         val preferences = SpeechPreferences(context)
         preferences.language = null
-        preferences.listenForLanguage = false
+        preferences.listenForLanguage = false // a stored off: the switch went away, listening stays on
         val options = preferences.options(null)
         assertTrue(options.automatic)
-        assertTrue(options.candidates.isEmpty())
+        assertEquals(preferences.automaticCandidates, options.candidates)
+        assertTrue(options.candidates.isNotEmpty())
     }
 }

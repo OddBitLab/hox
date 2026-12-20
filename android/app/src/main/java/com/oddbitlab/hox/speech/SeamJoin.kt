@@ -94,7 +94,8 @@ internal object SeamJoin {
         '\u300f', '\u300b', '\u2014')
     private const val ENDS = ".?!\u3002\uff1f\uff01\u2026:;\uff1a\uff1b"
     private val NOT_WORD = Regex("[^\\p{L}\\p{N}]")
-    private fun words(text: String) = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.toSet()
+    private val SPACES = Regex("\\s+")
+    private fun words(text: String) = text.split(SPACES).filter { it.isNotEmpty() }.toSet()
 
     /** Days, months, languages and products that keep their capital at the start of a piece. */
     private val PROPER = words("""

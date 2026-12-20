@@ -24,6 +24,12 @@ internal object HardwareFixes {
     private const val UNKNOWN_COST = 22.0
     /** One of your own words scores as a moderately common one, as the decoder scores it. */
     private const val USER_WORD_COST = 11.0
+    /** What a space left out between two words costs, about what a missed space tap costs. */
+    private const val SPLIT_COST = 5.5
+    /** Short words only split off when they are common enough to be a word of their own ("il", "to"). */
+    private const val SHORT_WORD_FREQUENCY = 60
+    /** Neither half of a split is a single letter: a stray initial is not a missed space. */
+    private const val SPLIT_SHORTEST = 2
 
     /** What [typed] should become, or null to leave it exactly as typed. [typed] is the word as typed, lowercased
      * (the model's spellings are lowercase; casing comes back in [TypingWord]); [before] is the text before it, so the
@@ -53,7 +59,28 @@ internal object HardwareFixes {
             if (cost < bestCost) { bestCost = cost; best = candidate }
         }
         val typedCost = UNKNOWN_COST * LM_WEIGHT
-        return best?.takeIf { bestCost <= typedCost - MARGIN }
+        val single = best?.takeIf { bestCost <= typedCost - MARGIN }
+        var split: String? = null
+        var splitCost = Double.MAX_VALUE
+        for (cut in SPLIT_SHORTEST..typed.length - SPLIT_SHORTEST) {
+            val leftText = typed.substring(0, cut)
+            val rightText = typed.substring(cut)
+            val left = model.index(leftText)
+            if (left < 0 || (leftText.length < 3 && model.frequencyCost(left) > SHORT_WORD_FREQUENCY)) continue
+            val right = model.index(rightText)
+            if (right < 0 || (rightText.length < 3 && model.frequencyCost(right) > SHORT_WORD_FREQUENCY)) continue
+            if (model.neverSuggest.blocks(left, swears, previous) ||
+                model.neverSuggest.blocksFollowing(right, swears, left)) continue
+            val spaced = leftText + " " + rightText
+            if (blocked(spaced)) continue
+            val cost = SPLIT_COST + LM_WEIGHT * (model.languageCost(previous, left) + model.languageCost(left, right))
+            if (cost < splitCost) {
+                splitCost = cost
+                split = spaced
+            }
+        }
+        val chosenSplit = split?.takeIf { splitCost <= typedCost - MARGIN }
+        return if (chosenSplit != null && (single == null || splitCost < bestCost)) chosenSplit else single
     }
 
     /** Every spelling one edit from [typed], the first letter kept: a letter and its neighbour swapped (the first two

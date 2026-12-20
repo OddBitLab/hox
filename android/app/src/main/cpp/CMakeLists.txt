@@ -38,7 +38,7 @@ FetchContent_MakeAvailable(whisper_cpp)
 add_library(hexspeech SHARED hexspeech.cpp gtcrn_model.c gtcrn_stream.cpp hexdenoise.cpp)
 target_compile_features(hexspeech PRIVATE cxx_std_17)
 target_link_libraries(hexspeech PRIVATE whisper android log)
-target_link_options(hexspeech PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+target_link_options(hexspeech PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--pack-dyn-relocs=android+relr -Wl,--icf=safe)
 add_custom_command(TARGET hexspeech POST_BUILD VERBATIM
     COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIB=$<TARGET_FILE:hexspeech> -P ${CMAKE_CURRENT_LIST_DIR}/check-imports.cmake)
 
@@ -60,26 +60,43 @@ set(HEXENGLISH_FLAGS "-fvisibility=hidden -ffunction-sections -fdata-sections")
 # between graphs and stops inside a graph when aborted, the encoder's convolutions run in small pieces that fit the
 # cache, and ggml takes several f32 dot products at a time. The next three speed up cohere_v2 without changing its
 # interface: x86 repack kernels (inert on ARM), fused encoder attention/RoPE plus folded BatchNorm, and a faster CPU
-# decoder. The thirteenth adds the optional session CPU-mask entry point used by the JNI layer.
+# decoder. The thirteenth adds the optional session CPU-mask entry point used by the JNI layer. The fifteenth speeds up
+# ARM64 CPU inference (NEON Q8_0 activation packing, NEON sigmoid, L1-tiled FlashAttention, NEON conv0 + Q8_0 repacked
+# pointwise pre-encode convs, in-place encoder elementwise ops, and threadpool pause between runs). The sixteenth,
+# applied last, changes no result either: the ordinary cohere_v2 greedy decode also reports the raw-softmax
+# log-probability of the end-of-text token at the first decode step (one read of the same logits row the first
+# token was chosen from, before any boost, block or language re-pick, the lowest over the run's pieces), which
+# hexenglish.cpp hands to Kotlin for the doubt rule that offers a dictation Hox is not sure it heard instead of
+# typing it.
+set(HEXENGLISH_PATCHES
+    "ggml-no-debugger.patch"
+    "transcribe-parakeet-only.patch"
+    "transcribe-q3k-linear-types.patch"
+    "transcribe-cohere-v2-boost.patch"
+    "transcribe-cpu-repack.patch"
+    "transcribe-cohere-v2-optional-ts.patch"
+    "transcribe-cohere-v2-language-pick.patch"
+    "transcribe-cohere-v2-one-pass.patch"
+    "transcribe-cohere-v2-faster-cpu.patch"
+    "transcribe-avx2-fast-q4_0-repack.patch"
+    "transcribe-cohere-v2-enc-flash-rope-bnfold.patch"
+    "transcribe-cohere-v2-dec-fast-cpu.patch"
+    "transcribe-session-cpu-mask.patch"
+    "transcribe-no-bin-models.patch"
+    "transcribe-cohere-v2-arm-neon-speed.patch"
+    "transcribe-cohere-v2-greedy-logprob.patch")
+string(JOIN "," HEXENGLISH_PATCHES_CSV ${HEXENGLISH_PATCHES})
 macro(hexenglish_transcribe_project project_name arm_arch)
     ExternalProject_Add(${project_name}
         URL https://codeload.github.com/anomalyco/transcribe.cpp/tar.gz/5c01a045f55ba0068b61f1a82a2628aa7bf8919f
         URL_HASH SHA256=911004bff25115288278e336c072498d53fc09841a85b2a1e02545fd85eb8bda
         TLS_VERIFY ON
         DOWNLOAD_EXTRACT_TIMESTAMP ON
-        PATCH_COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/ggml-no-debugger.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-parakeet-only.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-q3k-linear-types.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-cohere-v2-boost.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-cpu-repack.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-cohere-v2-optional-ts.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-cohere-v2-language-pick.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-cohere-v2-one-pass.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-cohere-v2-faster-cpu.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-avx2-fast-q4_0-repack.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-cohere-v2-enc-flash-rope-bnfold.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-cohere-v2-dec-fast-cpu.patch
-            COMMAND ${PATCH_EXECUTABLE} -p1 -N -t -F0 -i ${CMAKE_CURRENT_LIST_DIR}/transcribe-session-cpu-mask.patch
+        PATCH_COMMAND ${CMAKE_COMMAND}
+            -DPATCH_EXE=${PATCH_EXECUTABLE}
+            -DPATCH_DIR=${CMAKE_CURRENT_LIST_DIR}
+            -DPATCHES=${HEXENGLISH_PATCHES_CSV}
+            -P ${CMAKE_CURRENT_LIST_DIR}/apply-patches.cmake
         CMAKE_ARGS -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE} -DANDROID_ABI=${ANDROID_ABI}
             -DANDROID_PLATFORM=${ANDROID_PLATFORM} -DANDROID_STL=${ANDROID_STL}
             -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=${ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES}
@@ -109,7 +126,7 @@ target_include_directories(hexenglish PRIVATE ${HEXENGLISH_SOURCE_DIR}/include)
 target_link_libraries(hexenglish PRIVATE -Wl,--start-group ${HEXENGLISH_BINARY_DIR}/src/libtranscribe.a
     ${HEXENGLISH_BINARY_DIR}/ggml/src/libggml.a ${HEXENGLISH_BINARY_DIR}/ggml/src/libggml-cpu.a
     ${HEXENGLISH_BINARY_DIR}/ggml/src/libggml-base.a -Wl,--end-group android log)
-target_link_options(hexenglish PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+target_link_options(hexenglish PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--pack-dyn-relocs=android+relr -Wl,--icf=safe)
 add_custom_command(TARGET hexenglish POST_BUILD VERBATIM
     COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIB=$<TARGET_FILE:hexenglish> -P ${CMAKE_CURRENT_LIST_DIR}/check-imports.cmake)
 
@@ -120,6 +137,6 @@ target_include_directories(hexenglish_i8mm PRIVATE ${HEXENGLISH_I8MM_SOURCE_DIR}
 target_link_libraries(hexenglish_i8mm PRIVATE -Wl,--start-group ${HEXENGLISH_I8MM_BINARY_DIR}/src/libtranscribe.a
     ${HEXENGLISH_I8MM_BINARY_DIR}/ggml/src/libggml.a ${HEXENGLISH_I8MM_BINARY_DIR}/ggml/src/libggml-cpu.a
     ${HEXENGLISH_I8MM_BINARY_DIR}/ggml/src/libggml-base.a -Wl,--end-group android log)
-target_link_options(hexenglish_i8mm PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+target_link_options(hexenglish_i8mm PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--pack-dyn-relocs=android+relr -Wl,--icf=safe)
 add_custom_command(TARGET hexenglish_i8mm POST_BUILD VERBATIM
     COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DLIB=$<TARGET_FILE:hexenglish_i8mm> -P ${CMAKE_CURRENT_LIST_DIR}/check-imports.cmake)

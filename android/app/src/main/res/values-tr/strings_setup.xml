@@ -6,7 +6,6 @@
     <string name="setup_welcome_notice">Hox ücretsiz ve açık kaynaklıdır, olduğu gibi ve garantisiz sunulur. Kendi sorumluluğunuzda kullanırsınız. The OddBit Lab telefonunuza, verilerinize veya metinlerinize gelebilecek bir zarar ya da kayıptan sorumlu değildir. Önemli bir metni göndermeden önce her zaman kontrol edin.</string>
     <string name="setup_accept_notice">Anladım, devam et</string>
     <string name="setup_continue">Devam et</string>
-    <string name="setup_finish">Kurulumu bitir</string>
     <string name="setup_finish_short">Bitir</string>
     <string name="setup_not_now">Şimdi değil</string>
     <string name="setup_skip_action">Atla</string>
@@ -27,6 +26,7 @@
     <string name="setup_keyboard_enable_action">Klavye ayarlarını aç</string>
     <string name="setup_keyboard_choose_action">Klavye seç</string>
     <string name="setup_keyboard_ready">Hox klavyesi hazır</string>
+    <string name="setup_item_done">Tamamlandı: %1$s</string>
     <string name="setup_layout_title">Klavye düzeni</string>
     <string name="setup_layout_detail">Bir düzen seçin veya Otomatik kalsın.</string>
     <string name="setup_layout_automatic_detail">Dilinizi izler</string>
@@ -64,6 +64,7 @@
     <string name="setup_voice_title">Deneyin</string>
     <string name="setup_voice_detail">Kutuya dokunun, Hox tuşunu basılı tutun, birkaç söz söyleyin ve bırakın.</string>
     <string name="setup_try_hint_mic">Buraya dokunun, Hox tuşunu basılı tutun ve konuşun</string>
+    <string name="setup_try_needs_model">Dikte için önce bir konuşma modeli gerekir.</string>
     <string name="setup_try_success">Çalıştı. Hox’u her uygulamada kullanabilirsiniz.</string>
     <string name="setup_try_choose_keyboard">Hox klavyesini seçin</string>
 </resources>

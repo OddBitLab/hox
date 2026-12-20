@@ -7,11 +7,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EnterPressTest {
-    /** An editor that records what Enter did: [default] is whether Android ran the field's standard action. */
-    private class Editor(val default: Boolean = false, val labelled: Boolean = true) : KeyboardTextTarget {
+    /** An editor that records what Enter did: [labelled] is whether it accepts an action performed on it. */
+    private class Editor(val labelled: Boolean = true) : KeyboardTextTarget {
         val actions = ArrayList<Int>()
         val keys = ArrayList<Int>()
-        var defaults = 0
         override val connected = true
         override fun before(length: Int) = ""
         override fun after(length: Int) = ""
@@ -24,7 +23,6 @@ class EnterPressTest {
         override fun endBatch() {}
         override fun setSelection(start: Int, end: Int) = true
         override fun performEditorAction(id: Int): Boolean { actions.add(id); return labelled }
-        override fun defaultEditorAction(): Boolean { defaults++; return default }
         override fun sendKey(code: Int) { keys.add(code) }
     }
     private val text = InputType.TYPE_CLASS_TEXT
@@ -46,15 +44,14 @@ class EnterPressTest {
     }
 
     @Test fun aFieldWithAnActionRunsIt() {
-        val search = Editor(default = true)
+        val search = Editor()
         assertEquals(EnterPress.Action, EnterPress.run(search, text, EditorInfo.IME_ACTION_SEARCH, null, 0))
-        assertEquals(1, search.defaults)
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEARCH), search.actions)
         assertEquals(emptyList<Int>(), search.keys)
         // The editor's own label runs its own action id, before the standard one.
         val chat = Editor()
         assertEquals(EnterPress.Action, EnterPress.run(chat, multiLine, EditorInfo.IME_ACTION_SEND, "Post", 42))
         assertEquals(listOf(42), chat.actions)
-        assertEquals(0, chat.defaults)
         // A label in a field that asks for no Enter action is not run.
         val noted = Editor()
         assertEquals(EnterPress.LineBreak, EnterPress.run(noted, multiLine, EditorInfo.IME_FLAG_NO_ENTER_ACTION, "Post", 42))

@@ -8,8 +8,9 @@ import com.oddbitlab.hox.speech.CustomModels
 import com.oddbitlab.hox.speech.GgufProbe
 import com.oddbitlab.hox.speech.ImportedModel
 import com.oddbitlab.hox.speech.ModelSourceDetails
+import com.oddbitlab.hox.speech.parakeetSupported
 
-internal enum class OpenedFileProblem { ReadFailed, NotReadable, WrongArchitecture }
+internal enum class OpenedFileProblem { ReadFailed, NotReadable, WrongArchitecture, OldProcessor }
 
 internal sealed interface OpenedFileProbe {
     data object Words : OpenedFileProbe
@@ -49,6 +50,7 @@ internal object OpenedFileReader {
                 when (val found = probe) {
                     is GgufProbe.Found -> {
                         if (found.info.architecture != "cohere_v2") OpenedFileProbe.Problem(OpenedFileProblem.WrongArchitecture)
+                        else if (!parakeetSupported()) OpenedFileProbe.Problem(OpenedFileProblem.OldProcessor)
                         else OpenedFileProbe.Model(details, found.info,
                             CustomModels.matching(context, found.info.variant, details.size, details.name))
                     }

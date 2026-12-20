@@ -22,9 +22,12 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class MicCapturePiecesTest {
-    private class Fake(val pieces: Boolean = true, val pieceText: (Int) -> String? = { "Part $it." }) : Recognizer {
+    private class Fake(val pieces: Boolean = true, val failure: Throwable? = null,
+                       val pieceFailure: Throwable? = null,
+                       val pieceText: (Int) -> String? = { "Part $it." }) : Recognizer {
         val whole: MutableList<ShortArray> = Collections.synchronizedList(mutableListOf())
         val parts: MutableList<ShortArray> = Collections.synchronizedList(mutableListOf())
+        @Volatile var pieceCalls = 0
         val aborted: MutableList<Long> = Collections.synchronizedList(mutableListOf())
         /** Held, a piece's decode waits for it. */
         @Volatile var hold: CountDownLatch? = null
@@ -32,11 +35,14 @@ class MicCapturePiecesTest {
         @Volatile private var spent: SpeechModel.Spent? = null
         override fun pieceModel(options: SpeechOptions) = if (pieces) "mox" else null
         override fun decode(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard {
+            failure?.let { throw it }
             whole += pcm.copyOf(count)
             spent = SpeechModel.Spent(job, System.nanoTime(), System.nanoTime(), 0, null, false)
             return Heard("All of it.")
         }
         override fun decodePiece(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard? {
+            pieceCalls++
+            pieceFailure?.let { throw it }
             parts += pcm.copyOf(count)
             val n = parts.size
             started.countDown()
@@ -72,12 +78,14 @@ class MicCapturePiecesTest {
         ShadowAudioRecord.setSourceProvider { source }
     }
 
-    private fun capture(recognizer: Recognizer, speculate: Boolean = false): MicCapture {
+    private fun capture(recognizer: Recognizer, speculate: Boolean = false,
+                        allocatePcm: (Int) -> ShortArray = { ShortArray(it) }): MicCapture {
         val app = RuntimeEnvironment.getApplication()
         SpeechPreferences(app).noiseReduction = false
         return MicCapture(app, recognizer, DictationPlace.Home,
             update = { _, _ -> }, meter = {}, insert = { text, _, _, _ -> texts += text },
-            power = { SpeculationPower(!speculate, false, 100, true) }).also { capture = it }
+            power = { SpeculationPower(!speculate, false, 100, true) },
+            allocatePcm = allocatePcm).also { capture = it }
     }
 
     private fun until(what: String, done: () -> Boolean) {
@@ -163,5 +171,59 @@ class MicCapturePiecesTest {
         assertEquals("All of it.", texts.single().trim())
         assertArrayEquals(today(next), fake.whole.single())
         assertEquals(1, fake.parts.size)
+    }
+
+    @Test fun aRecordingThatRunsOutOfMemoryStillGivesTheModelWhatItHeard() {
+        val fake = Fake(pieces = false)
+        var allocations = 0
+        // Past the first chunk, so the next growth is the allocation that runs out.
+        microphone(Utterance().say(32_000, 0).pcm())
+        capture(fake, allocatePcm = {
+            if (++allocations > 1) throw OutOfMemoryError("no room")
+            ShortArray(it)
+        }).start(options)
+        until("text") { texts.isNotEmpty() }
+        assertEquals("All of it.", texts.single().trim())
+        assertEquals(1, fake.whole.size)
+        assertEquals(PCM_CHUNK_SECONDS * 16_000, fake.whole.single().size)
+    }
+
+    @Test fun aRecordingThatOutgrowsItsFirstChunkLosesNoSamples() {
+        // Past the first chunk, so the recording has to grow once and keep everything it read.
+        val pcm = Utterance().say(32_000, 0).pcm()
+        val fake = Fake(pieces = false)
+        microphone(pcm)
+        capture(fake).start(options)
+        until("text") { texts.isNotEmpty() }
+        assertArrayEquals(today(pcm), fake.whole.single())
+    }
+
+    @Test fun aRecordingThatCannotReserveItsFirstChunkEndsWithAMicrophoneNote() {
+        val fake = Fake(pieces = false)
+        microphone(Utterance().say(1_500, 400).pcm())
+        capture(fake, allocatePcm = { throw OutOfMemoryError("no room") }).start(options)
+        until("idle") { capture!!.phase == SpeechPhase.Idle }
+        assertTrue(texts.isEmpty())
+        assertTrue(fake.whole.isEmpty())
+        assertTrue(fake.parts.isEmpty())
+    }
+
+    @Test fun aDecodeThatRunsOutOfMemoryEndsCleanly() {
+        val fake = Fake(pieces = false, failure = OutOfMemoryError("no model memory"))
+        microphone(Utterance().say(1_500, 400).pcm())
+        capture(fake).start(options)
+        until("idle") { capture!!.phase == SpeechPhase.Idle }
+        assertTrue(texts.isEmpty())
+    }
+
+    @Test fun aPieceThatRunsOutOfMemoryStillTranscribesTheWholeRecording() {
+        val fake = Fake(pieceFailure = OutOfMemoryError("no piece memory"))
+        microphone(Utterance().say(6_000, 900).say(7_000, 900).say(2_000, 300).pcm())
+        capture(fake).start(options)
+        until("text") { texts.isNotEmpty() }
+        assertEquals("All of it.", texts.single().trim())
+        assertEquals(1, fake.whole.size)
+        assertTrue(fake.parts.isEmpty())
+        assertTrue(fake.pieceCalls > 0)
     }
 }

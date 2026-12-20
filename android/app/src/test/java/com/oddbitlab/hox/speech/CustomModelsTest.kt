@@ -69,13 +69,53 @@ class CustomModelsTest {
 
     @Test fun aKnownSizeIsCheckedBeforeTheStreamOpens() {
         var opened = false
-        val result = CustomModels.importStream(context, ModelSourceDetails("huge.gguf", 5_000_000_000_000L)) {
+        // The limit lifted, so this size meets the free-space precheck rather than the 4 GB ceiling.
+        val result = CustomModels.importStream(context, ModelSourceDetails("huge.gguf", 5_000_000_000_000L),
+            limit = Long.MAX_VALUE) {
             opened = true
             ByteArrayInputStream(gguf("cohere_v2", "nano"))
         }
         assertEquals(ImportProblem.Space, (result as ImportResult.Problem).why)
         assertTrue((result as ImportResult.Problem).neededBytes!! > 5_000_000_000_000L)
         assertFalse(opened)
+    }
+
+    @Test fun aKnownSizeOverTheDownloadLimitIsRefusedBeforeTheStreamOpens() {
+        var opened = false
+        val result = CustomModels.importStream(context, ModelSourceDetails("huge.gguf", ModelLinkDownload.LIMIT + 1)) {
+            opened = true
+            ByteArrayInputStream(gguf("cohere_v2", "nano"))
+        }
+        assertEquals(ImportResult.Problem(ImportProblem.TooLarge), result)
+        assertFalse("a file over the link downloads' 4 GB limit must be refused before its stream opens", opened)
+    }
+
+    @Test fun aStreamWithoutAKnownSizeStopsAtTheLimitAndDeletesItsPart() {
+        val limit = 64 * 1024L
+        val header = gguf("cohere_v2", "nano")
+        var read = 0L
+        val endless = object : InputStream() {
+            private var served = 0
+            override fun read(): Int = throw UnsupportedOperationException()
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val fromHeader = minOf(length, header.size - served)
+                if (fromHeader > 0) {
+                    System.arraycopy(header, served, buffer, offset, fromHeader)
+                    served += fromHeader
+                    read += fromHeader
+                    return fromHeader
+                }
+                java.util.Arrays.fill(buffer, offset, offset + length, 0x5A.toByte())
+                read += length
+                return length
+            }
+        }
+        val result = CustomModels.importStream(context, ModelSourceDetails("endless.gguf", null), limit = limit) { endless }
+        assertEquals(ImportResult.Problem(ImportProblem.TooLarge), result)
+        assertTrue("read $read bytes before stopping at the $limit limit", read < 2 * 1024 * 1024)
+        val parts = File(context.noBackupFilesDir, "custom-models").listFiles().orEmpty()
+            .filter { it.name.startsWith("uri-import-") && it.name.endsWith(".part") }
+        assertEquals(emptyList<File>(), parts)
     }
 
     @Test fun cancellingACopyDeletesItsPartFile() {

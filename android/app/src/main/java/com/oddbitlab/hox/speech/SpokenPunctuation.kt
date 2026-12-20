@@ -13,7 +13,10 @@ internal object SpokenPunctuation {
     fun format(text: String, language: String?): String {
         val table = table(language) ?: return text
         if (text.isEmpty()) return text
-        return Writer(tokenize(text), table).write()
+        // A spelled-out French address joins before the mark names are read, so its "point"s and
+        // "arobase" never reach the period and colon commands.
+        val prepared = if (table === french) joinSpelledAddresses(text) else text
+        return Writer(tokenize(prepared), table).write()
     }
 
     private val diacritics = Regex("\\p{Mn}+")
@@ -31,6 +34,81 @@ internal object SpokenPunctuation {
     }
     private fun extends(cp: Int) = Character.getType(cp).let {
         it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt()
+    }
+
+    /** A word of a spelled-out address, with its place in the text. */
+    private class AddressWord(val text: String, val start: Int, val end: Int) {
+        val folded = fold(text)
+    }
+
+    /** Labels of a spelled-out address: ASCII letters and digits, hyphens only inside. */
+    private fun isAddressLabel(word: String) = word.isNotEmpty() && word.length <= 63 && word.first() != '-' &&
+        word.last() != '-' && word.all { it.code < 128 && (it.isLetterOrDigit() || it == '-') }
+
+    /** Mark names that can never be a domain label, so a dictated "… point final" does not join. */
+    private val addressStopWords by lazy { french.commands.flatMap { it.words }.toSet() }
+
+    /** A spelled-out French e-mail address joins into one word: "jean point dupont arobase gmail point com"
+     * becomes "jean.dupont@gmail.com". Only a whole address shape joins — labels around "arobase" joined by
+     * "point", the domain at least two labels ending in a letters-only top label, plain spaces between the
+     * words, no mark name among the domain labels — so ordinary prose with "point" keeps its words. */
+    private fun joinSpelledAddresses(text: String): String {
+        val words = mutableListOf<AddressWord>()
+        var i = 0
+        while (i < text.length) {
+            if (text[i].isLetterOrDigit() || text[i] == '-') {
+                val start = i
+                while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '-')) i++
+                words += AddressWord(text.substring(start, i), start, i)
+            } else i++
+        }
+        if (words.none { it.folded == "arobase" }) return text
+        fun spaces(a: AddressWord, b: AddressWord) = text.substring(a.end, b.start).all { it == ' ' || it == '\t' }
+        val edits = mutableListOf<Triple<Int, Int, String>>()
+        var consumedUntil = -1
+        for (at in words.indices) {
+            val arobase = words[at]
+            if (arobase.folded != "arobase" || arobase.start <= consumedUntil) continue
+            // The domain: a label, then "point label" pairs; at least two labels, the last letters-only.
+            val domain = mutableListOf<AddressWord>()
+            var j = at + 1
+            if (j >= words.size || !spaces(arobase, words[j]) || !isAddressLabel(words[j].text)) continue
+            domain += words[j]
+            while (j + 2 < words.size && words[j + 1].folded == "point" && spaces(words[j], words[j + 1]) &&
+                spaces(words[j + 1], words[j + 2]) && isAddressLabel(words[j + 2].text)) {
+                domain += words[j + 2]
+                j += 2
+            }
+            val top = domain.last().text
+            if (domain.size < 2 || top.length < 2 || !top.all { it.isLetter() } ||
+                domain.any { it.folded in addressStopWords }) continue
+            // The local part: labels joined by "point" immediately to the left of "arobase".
+            val local = mutableListOf<AddressWord>()
+            var k = at - 1
+            if (k < 0 || !spaces(words[k], arobase) || !isAddressLabel(words[k].text)) continue
+            local += words[k]
+            while (k >= 2 && words[k - 1].folded == "point" && spaces(words[k - 2], words[k - 1]) &&
+                spaces(words[k - 1], words[k]) && isAddressLabel(words[k - 2].text) && words[k - 2].start > consumedUntil) {
+                local.add(0, words[k - 2])
+                k -= 2
+            }
+            // A lone word before "arobase" joins only when it is not an ordinary word: "contact arobase
+            // mairie point fr" is an address, "mets un arobase ici" is not.
+            if (local.size == 1 && (local[0].text.length < 2 || SpokenText.commonWord(local[0].folded, "fr"))) continue
+            if (local.first().start <= consumedUntil) continue
+            val address = (local.joinToString(".") { it.text } + "@" + domain.joinToString(".") { it.text })
+                .lowercase(Locale.ROOT)
+            edits += Triple(local.first().start, domain.last().end, address)
+            consumedUntil = domain.last().end
+        }
+        if (edits.isEmpty()) return text
+        val out = StringBuilder(text.length)
+        var copied = 0
+        for ((start, end, replacement) in edits) {
+            out.append(text, copied, start).append(replacement)
+            copied = end
+        }
+        return out.append(text, copied, text.length).toString()
     }
 
     /** Alternating words (letters, digits, apostrophes) and the separators between them. A
@@ -66,15 +144,42 @@ internal object SpokenPunctuation {
         val out = StringBuilder()
         var capitalizeNext = false
         var lowercaseNext = false
+        var literalGuillemets = 0
+        var literalCurly = 0
+        var literalStraight = false
+
+        private val inLiteralQuote get() = literalGuillemets > 0 || literalCurly > 0 || literalStraight
+
+        private fun scanLiteralQuotes(text: String) {
+            for (c in text) when {
+                c == '«' -> literalGuillemets++
+                c == '»' -> literalGuillemets = maxOf(0, literalGuillemets - 1)
+                c == '"' -> literalStraight = !literalStraight
+                table.open == '„' && c == '„' -> literalCurly++
+                table.open == '„' && c == '“' -> literalCurly = maxOf(0, literalCurly - 1)
+                table.open != '„' && c == '“' -> literalCurly++
+                table.open != '„' && c == '”' -> literalCurly = maxOf(0, literalCurly - 1)
+            }
+        }
 
         fun write(): String {
             var index = 0
             while (index < tokens.size) {
-                val found = if (tokens[index].isWord) command(index) else null
+                if (!tokens[index].isWord) {
+                    scanLiteralQuotes(tokens[index].text)
+                    emit(tokens[index]); index++; continue
+                }
+                val found = if (inLiteralQuote) null else command(index)
                 if (found == null) { emit(tokens[index]); index++; continue }
                 val (command, end) = found
                 // A name kept as said stays whole: "a dos puntos" never loses its "puntos".
-                index = if (allows(command, index, end)) apply(command, end) else { for (i in index until end) emit(tokens[i]); end }
+                index = if (allows(command, index, end)) apply(command, end) else {
+                    for (i in index until end) {
+                        if (!tokens[i].isWord) scanLiteralQuotes(tokens[i].text)
+                        emit(tokens[i])
+                    }
+                    end
+                }
             }
             return out.toString()
         }
@@ -154,11 +259,15 @@ internal object SpokenPunctuation {
             if (after.firstOrNull().let { it == '-' || it == '/' }) return false
             if (family != Family.Hyphen && before.lastOrNull().let { it == '-' || it == '/' }) return false
 
-            // A name: "I'll text Dash later", "George Smiley".
+            // A name: "I'll text Dash later", "George Smiley", "I met Comma and Period's owner".
             if (table.capitalizesSentences && tokens[index].text.first().isUpperCase() && previous != null) {
                 if (family == Family.Dash && before.none { it in ".!?" }) return false
                 if (family == Family.Smiley && previous.text.first().isUpperCase()) return false
+                if ((family == Family.Comma || family == Family.Period) && nextDirect && before.none { it in ".!?,;:" }) return false
             }
+
+            // "45 dollar sign per square meter" names the unit rather than prefixing the next word.
+            if (family == Family.Dollar && previous != null && number(previous)) return false
 
             var opens = false
             var closes = false
@@ -193,8 +302,10 @@ internal object SpokenPunctuation {
 
             if (nextDirect) {
                 val word = next!!.folded
-                if (word in table.followers || table.familyFollowers[family]?.contains(word) == true ||
-                    table.followerPrefixes.any { word.startsWith(it) }) return false
+                if (table.familyFollowers[family]?.contains(word) == true) return false
+                // "Du lait virgule du pain": only a full stop's or a colon's French name takes "de" or "est".
+                if (!(family == Family.Comma && table.commaBeforeFollowers) &&
+                    (word in table.followers || table.followerPrefixes.any { word.startsWith(it) })) return false
             }
 
             when (mark) {
@@ -209,13 +320,24 @@ internal object SpokenPunctuation {
             if (command.needsFollowing && next == null) return false
             if (command.strict) {
                 val atLineEnd = next == null
-                val pauseAfter = after.firstOrNull { it != ' ' && it != '\t' }?.let { it in pauseMarks || it in closers } ?: false
+                val pauseMark = after.firstOrNull { it != ' ' && it != '\t' }
+                val pauseAfter = pauseMark?.let { it in pauseMarks || it in closers } ?: false
                 val startsClause = nextDirect && next!!.let { n ->
                     n.folded in table.starters || table.starterPrefixes.any { n.folded.startsWith(it) } ||
                         (table.capitalizesSentences && n.text.first().isUpperCase())
                 }
                 val anotherCommand = next != null && command(end + 1) != null
-                if (!(atLineEnd || pauseAfter || startsClause || anotherCommand)) return false
+                // A colon name may be a score or a count: "il a marqué deux points et gagné" keeps its words. It is the
+                // mark before a command or the model's own colon, at the end of a line after a word that announces
+                // something ("voici la liste deux points"), or before a pronoun unless a counting verb comes before it
+                // ("il a dit deux points je viens").
+                val colonLeads = previous != null && if (atLineEnd) previous.folded in table.colonLeadIns
+                    else previous.folded !in table.colonCounters && nextDirect &&
+                        (next!!.folded in table.colonSpeakers || next.folded.startsWith("j'"))
+                val placed = if (family == Family.Colon && table.colonOnCommandEvidence)
+                    anotherCommand || pauseMark == ':' || colonLeads
+                    else atLineEnd || pauseAfter || startsClause || anotherCommand
+                if (!placed) return false
             }
             return true
         }
@@ -240,6 +362,7 @@ internal object SpokenPunctuation {
         /** Writes the command's mark and returns where reading goes on. */
         private fun apply(command: Command, end: Int): Int {
             val after = if (end < tokens.size) tokens[end].text else ""
+            scanLiteralQuotes(after)
             val resume = if (end < tokens.size) end + 1 else end
             val wordAfter = end + 1 < tokens.size
             fun rest(set: String) = after.dropWhile { it in set }
@@ -342,6 +465,7 @@ internal object SpokenPunctuation {
         familyBlockers: Map<Family, String> = emptyMap(),
         followers: String,
         familyFollowers: Map<Family, String> = emptyMap(),
+        val commaBeforeFollowers: Boolean = false,
         followerPrefixes: String = "",
         starters: String,
         starterPrefixes: String = "",
@@ -350,6 +474,14 @@ internal object SpokenPunctuation {
         val capitalizesSentences: Boolean = true,
         val adjectivesBeforeNouns: Boolean = false,
         val possessives: Boolean = false,
+        /** A colon name needs more evidence than a bare clause start: "deux points" as a score stays words. */
+        val colonOnCommandEvidence: Boolean = false,
+        /** Words that count points, so the name after them is never the mark: "marqué deux points". */
+        colonCounters: String = "",
+        /** Pronouns that open the words a colon introduces: "il a dit deux points je viens". */
+        colonSpeakers: String = "",
+        /** Words that announce what follows, so a colon's name ending the line after one is the mark. */
+        colonLeadIns: String = "",
     ) {
         val commands = commands.sortedByDescending { it.words.size }
         val blockers = words(blockers).toSet()
@@ -359,6 +491,9 @@ internal object SpokenPunctuation {
         val followers = words(followers).toSet()
         val familyFollowers = familyFollowers.mapValues { words(it.value).toSet() }
         val followerPrefixes = words(followerPrefixes)
+        val colonCounters = words(colonCounters).toSet()
+        val colonSpeakers = words(colonSpeakers).toSet()
+        val colonLeadIns = words(colonLeadIns).toSet()
         val starters = words(starters).toSet()
         val starterPrefixes = words(starterPrefixes)
     }
@@ -422,7 +557,7 @@ internal object SpokenPunctuation {
             blockers = "a an the this that these those my your his her its our their no every each any some another " +
                 "what which whose one of big huge giant little small large tiny red black blue green white yellow gold " +
                 "golden silver bold bright extra missing stray misplaced single double triple final last first second " +
-                "third next same whole entire upside inverted mad quick em en more fewer less",
+                "third next same whole entire upside inverted mad quick em en more fewer less word phrase literal",
             numbers = "zero one two three four five six seven eight nine ten",
             prepositions = "in on at to for with by from about into than like without per",
             prepositionsEndSentences = true,
@@ -458,7 +593,7 @@ internal object SpokenPunctuation {
                 Family.Ellipsis to "in after key sign symbol usage",
                 Family.Dash to "for to cam cams board button light lights through across into out off away over around " +
                     "home back past down up in on mat",
-                Family.Hyphen to "in after between key sign symbol usage",
+                Family.Hyphen to "in after between key sign symbol usage and or",
                 Family.Apostrophe to "in after key sign symbol usage",
                 Family.At to "key symbol",
                 Family.Hashtag to "on in for and or to",
@@ -549,12 +684,12 @@ internal object SpokenPunctuation {
                 c("point virgule", Attach(";"), Family.Semicolon),
                 c("point d'interrogation", Attach("?"), Family.Question, Placement.Strict),
                 c("point d'exclamation", Attach("!"), Family.Exclamation, Placement.Strict),
-                c("points de suspension", Attach("…"), Family.Ellipsis),
+                c("points de suspension", Attach("…"), Family.Ellipsis, Placement.Strict),
                 c("point final", Attach("."), Family.Period),
                 c("point à la ligne", LineEnd(".", "\n"), Family.Period),
                 c("point", Attach("."), Family.Period, Placement.Strict),
                 c("virgule", Attach(","), Family.Comma),
-                c("deux points", Attach(":"), Family.Colon, Placement.StrictFollowing),
+                c("deux points", Attach(":"), Family.Colon, Placement.Strict),
                 c("ouvrir les guillemets", Open("«"), Family.Quote),
                 c("ouvrez les guillemets", Open("«"), Family.Quote),
                 c("ouvrir guillemets", Open("«"), Family.Quote),
@@ -586,18 +721,35 @@ internal object SpokenPunctuation {
                 c("hashtag", Prefix("#"), Family.Hashtag),
             ),
             blockers = "le la les l' un une des du de d' ce cet cette ces mon ma mes ton ta tes son sa ses notre nos " +
-                "votre vos leur leurs aucun aucune chaque quel quelle quelque au aux bon mauvais dernier premier seul " +
-                "petit grand gros même d'un d'une qu'un qu'une l'un",
-            numbers = "zéro un deux trois quatre cinq six sept huit neuf dix",
+                "votre vos leur leurs aucun aucune chaque quel quelle quelque au aux bon mauvais dernier premier " +
+                "prochain prochaine seul " +
+                "petit grand gros même d'un d'une qu'un qu'une l'un ni deuxième second seconde troisième quatrième " +
+                "cinquième sixième septième huitième neuvième dixième mot phrase tapé taper écris écrire ou",
+            numbers = "zéro un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize " +
+                "vingt trente quarante cinquante soixante cent mille",
             prepositions = "à en sur par pour avec sans dans entre vers chez",
             followers = "de du des est était sont important importante essentiel principal central faible fort commun " +
                 "précis crucial culminant clé mort noir chaud flottante décimale",
+            familyFollowers = mapOf(Family.Colon to "à", Family.Comma to "flottante décimale", Family.Ellipsis to "à"),
+            commaBeforeFollowers = true,
             followerPrefixes = "d'",
             starters = "je tu il elle on nous vous ils elles ce ça et mais ou donc alors puis parce merci bonjour " +
                 "bonsoir salut coucou oui non à bisous bises si quand comment pourquoi où qui que voilà ok cordialement " +
                 "bonne bonnes d'accord désolé désolée",
             starterPrefixes = "j' c' qu' n' s' m' t'",
             open = '«', close = '»',
+            colonOnCommandEvidence = true,
+            colonCounters = "ai as a avons avez ont avais avait avions aviez avaient aura aurai auront eu eus avoir " +
+                "marque marques marquent marqué marqués marquer marquait gagne gagnes gagnent gagné gagnés gagner " +
+                "perd perds perdent perdu perdus perdre inscrit inscrits inscrire mis met mettre pris prend prends " +
+                "prendre vaut valent valait valoir fait font faire reste restent restait rester manque manquent " +
+                "manquait manquer ajoute ajouté ajouter enlève enlevé enlever retire retiré retirer donne donné " +
+                "donner rapporte rapporté rapporter compte compter obtenu obtenir récupéré récupérer aborder abordé " +
+                "voir vu soulever soulevé soulevé évoquer évoqué traiter traité clarifier préciser retenir retenu " +
+                "noter noté discuter présenter souligner expliquer régler c'est encore plus moins et y",
+            colonSpeakers = "je tu il elle on nous vous ils elles",
+            colonLeadIns = "liste listes suivant suivante suivants suivantes voici voilà exemple savoir dit dis disait " +
+                "écrit écris répond répondu demande demandé ajouté conclu précisé objet question réponse résultat conclusion",
         )
     }
 

@@ -221,6 +221,23 @@ class CopyFromAnotherAppTest {
         assertEquals(View.GONE, view(openField("example.second", recreateInputView = true), "copyRow").visibility)
     }
 
+    @Test fun anOfferWhoseHistoryRowIsMissingOnDiskIsDroppedOnReload() {
+        copy(ClipData.newPlainText("Notes", "row that disappears"))
+        ShadowLooper.idleMainLooper()
+        ClipboardHistory.flush()
+        val context = RuntimeEnvironment.getApplication()
+        val history = File(context.noBackupFilesDir, "clipboard-history.json")
+        val offer = File(context.noBackupFilesDir, "clipboard-offer.json")
+        assertTrue("history written", history.isFile)
+        assertTrue("offer written after history", offer.isFile)
+        assertTrue(history.delete())
+        simulateProcessRestart()
+
+        assertNull(ClipboardOffer.current(ime))
+        ClipboardHistory.flush()
+        assertFalse("a dangling offer reference is removed", offer.exists())
+    }
+
     /** Android dates a copy with the wall clock; under Robolectric the framework reads a fake clock that starts at
      * 1970, so it is set to the real time first, as on a phone. */
     private fun copy(clip: ClipData) {

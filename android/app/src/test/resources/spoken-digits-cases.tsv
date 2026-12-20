@@ -1,0 +1,1065 @@
+# lang	kind	input	expected (negatives: expected == input, column omitted)
+fr	positive	ça coûte vingt-trois euros.	ça coûte 23 euros.
+fr	positive	ça coûte cinq euros.	ça coûte 5 euros.
+fr	positive	il a payé douze euros.	il a payé 12 euros.
+fr	positive	le billet coûte quinze euros.	le billet coûte 15 euros.
+fr	positive	j'ai dépensé trente-cinq euros.	j'ai dépensé 35 euros.
+fr	positive	ça fait quatre-vingts euros.	ça fait 80 euros.
+fr	positive	il doit cent euros.	il doit 100 euros.
+fr	positive	elle a payé cent cinquante euros.	elle a payé 150 euros.
+fr	positive	le repas coûte deux cents euros.	le repas coûte 200 euros.
+fr	positive	ça coûte mille euros.	ça coûte 1000 euros.
+fr	positive	il a gagné soixante-dix euros.	il a gagné 70 euros.
+fr	positive	elle a reçu quatre-vingt-onze euros.	elle a reçu 91 euros.
+fr	positive	ça coûte septante euros.	ça coûte 70 euros.
+fr	positive	il a payé nonante euros.	il a payé 90 euros.
+fr	positive	ça fait un euro.	ça fait 1 euro.
+fr	positive	il a donné deux dollars.	il a donné 2 dollars.
+fr	positive	le café coûte cinquante dollars.	le café coûte 50 dollars.
+fr	positive	elle a payé vingt-cinq centimes.	elle a payé 25 centimes.
+fr	positive	vingt pour cent des voix.	20 pour cent des voix.
+fr	positive	une hausse de quinze pour cent.	une hausse de 15 pour cent.
+fr	positive	à quatre-vingt-dix pour cent.	à 90 pour cent.
+fr	positive	il reste dix pour cent.	il reste 10 pour cent.
+fr	positive	une réduction de vingt-cinq %.	une réduction de 25 %.
+fr	positive	à cinquante %.	à 50 %.
+fr	positive	ça coûte deux virgule vingt-cinq euros.	ça coûte 2,25 euros.
+fr	positive	vingt-trois euros cinquante centimes.	23 euros 50 centimes.
+fr	positive	le stylo coûte trois euros.	le stylo coûte 3 euros.
+fr	positive	elle a sept euros.	elle a 7 euros.
+fr	positive	soixante-quinze pour cent.	75 pour cent.
+fr	positive	quatre-vingt-treize euros.	93 euros.
+fr	positive	septante et un euros.	71 euros.
+fr	positive	rendez-vous à quinze heures trente.	rendez-vous à 15 h 30.
+fr	positive	le train part à six heures et demie.	le train part à 6 h 30.
+fr	positive	à vingt-trois heures quinze.	à 23 h 15.
+fr	positive	il est sept heures cinq.	il est 7 h 05.
+fr	positive	à dix-huit heures quarante-cinq.	à 18 h 45.
+fr	positive	une heure et demie.	1 h 30.
+fr	positive	à trois heures et quart.	à 3 h 15.
+fr	positive	quatre heures vingt.	4 h 20.
+fr	positive	vingt heures trente.	20 h 30.
+fr	positive	à vingt et une heures trente.	à 21 h 30.
+fr	positive	le film finit à vingt-deux heures cinquante.	le film finit à 22 h 50.
+fr	positive	à onze heures quarante.	à 11 h 40.
+fr	positive	à dix heures dix.	à 10 h 10.
+fr	positive	à treize heures trente-cinq.	à 13 h 35.
+fr	positive	le vingt-trois décembre.	le 23 décembre.
+fr	positive	le premier mai.	le 1er mai.
+fr	positive	le quatorze juillet.	le 14 juillet.
+fr	positive	nous sommes le deux novembre.	nous sommes le 2 novembre.
+fr	positive	le trente et un décembre.	le 31 décembre.
+fr	positive	le cinq mai.	le 5 mai.
+fr	positive	le huit mars.	le 8 mars.
+fr	positive	c'était le vingt septembre.	c'était le 20 septembre.
+fr	positive	le dix avril.	le 10 avril.
+fr	positive	le vingt-huit février.	le 28 février.
+fr	positive	le seize juin.	le 16 juin.
+fr	positive	le douze août.	le 12 août.
+fr	positive	la réunion est le trois juin.	la réunion est le 3 juin.
+fr	positive	à vingt kilomètres.	à 20 kilomètres.
+fr	positive	il pèse quatre-vingts kilos.	il pèse 80 kilos.
+fr	positive	il fait trente degrés.	il fait 30 degrés.
+fr	positive	dans vingt minutes.	dans 20 minutes.
+fr	positive	dans cinq minutes.	dans 5 minutes.
+fr	positive	à deux cents mètres.	à 200 mètres.
+fr	positive	à cent cinquante kilomètres.	à 150 kilomètres.
+fr	positive	une bouteille de deux litres.	une bouteille de 2 litres.
+fr	positive	à trois centimètres.	à 3 centimètres.
+fr	positive	il fait moins cinq degrés.	il fait moins 5 degrés.
+fr	positive	vingt grammes de farine.	20 grammes de farine.
+fr	positive	soixante-dix kilomètres à l'heure.	70 kilomètres à l'heure.
+fr	positive	il a trente ans.	il a 30 ans.
+fr	positive	elle a vingt-cinq ans.	elle a 25 ans.
+fr	positive	dans deux ans.	dans 2 ans.
+fr	positive	il y a cinq ans.	il y a 5 ans.
+fr	positive	pendant trente secondes.	pendant 30 secondes.
+fr	positive	à cinq cents mètres.	à 500 mètres.
+fr	positive	il reste un kilomètre.	il reste 1 kilomètre.
+fr	positive	à dix degrés.	à 10 degrés.
+fr	positive	pendant vingt jours.	pendant 20 jours.
+fr	positive	en trois jours.	en 3 jours.
+fr	positive	à cinq kilometres.	à 5 kilometres.
+fr	positive	le colis pèse vingt kilos.	le colis pèse 20 kilos.
+fr	positive	à mille mètres d'altitude.	à 1000 mètres d'altitude.
+fr	positive	une avance de dix minutes.	une avance de 10 minutes.
+fr	positive	huit jours de marche.	8 jours de marche.
+fr	positive	soixante-dix-sept kilomètres.	77 kilomètres.
+fr	positive	il a soixante-dix ans.	il a 70 ans.
+fr	positive	il a quatre-vingts ans.	il a 80 ans.
+fr	positive	mon numéro est le zéro six douze trente-quatre cinquante-six soixante-dix.	mon numéro est le 06 12 34 56 70.
+fr	positive	voici mon numéro zéro sept soixante-huit quatre-vingt-dix onze cinquante-quatre.	voici mon numéro 07 68 90 11 54.
+fr	positive	appelez le zéro six vingt et un trente-trois quarante-cinq cinquante-six.	appelez le 06 21 33 45 56.
+fr	positive	mon téléphone zéro six douze trente-quatre cinquante-six soixante-dix.	mon téléphone 06 12 34 56 70.
+fr	positive	c'est le zéro six douze trente-quatre cinquante-six soixante-dix-huit.	c'est le 06 12 34 56 78.
+fr	positive	à la page vingt-trois.	à la page 23.
+fr	positive	au chapitre trois.	au chapitre 3.
+fr	positive	le numéro sept.	le numéro 7.
+fr	positive	à la page cent.	à la page 100.
+fr	positive	chapitre douze.	chapitre 12.
+fr	positive	numéro quarante-deux.	numéro 42.
+fr	positive	page cinq.	page 5.
+fr	positive	la page vingt et une.	la page 21.
+fr	positive	au chapitre vingt.	au chapitre 20.
+fr	positive	numéro trois.	numéro 3.
+fr	positive	il y avait vingt-trois personnes.	il y avait 23 personnes.
+fr	positive	nous sommes douze.	nous sommes 12.
+fr	positive	j'ai lu quinze pages.	j'ai lu 15 pages.
+fr	positive	sur vingt-cinq copies.	sur 25 copies.
+fr	positive	elle a invité trente personnes.	elle a invité 30 personnes.
+fr	positive	il a compté jusqu'à cent.	il a compté jusqu'à 100.
+fr	positive	quarante personnes sont venues.	40 personnes sont venues.
+fr	positive	Vingt personnes sont venues.	20 personnes sont venues.
+fr	positive	il y en a eu trente.	il y en a eu 30.
+fr	positive	sur les dix candidats.	sur les 10 candidats.
+fr	positive	les douze apôtres.	les 12 apôtres.
+fr	positive	il a traversé vingt frontières.	il a traversé 20 frontières.
+fr	positive	nous étions quinze.	nous étions 15.
+fr	positive	il en reste vingt.	il en reste 20.
+fr	positive	environ cinquante personnes.	environ 50 personnes.
+fr	positive	plus de soixante-dix personnes.	plus de 70 personnes.
+fr	positive	vingt-cinq étudiants.	25 étudiants.
+fr	positive	trente-deux équipes.	32 équipes.
+fr	positive	les cinquante états.	les 50 états.
+fr	positive	dans dix-neuf pays.	dans 19 pays.
+fr	positive	deux mille personnes.	2000 personnes.
+fr	positive	cent personnes.	100 personnes.
+fr	positive	de vingt à trente ans.	de 20 à 30 ans.
+fr	positive	de seize à vingt ans.	de 16 à 20 ans.
+fr	positive	elle a lu cent pages.	elle a lu 100 pages.
+fr	positive	les vingt places.	les 20 places.
+fr	positive	il reste dix pommes.	il reste 10 pommes.
+fr	positive	nous avons reçu trente lettres.	nous avons reçu 30 lettres.
+fr	positive	quatre-vingt-onze personnes.	91 personnes.
+fr	positive	quatre-vingt-dix-neuf euros.	99 euros.
+fr	positive	huitante personnes.	80 personnes.
+fr	positive	nonante-cinq personnes.	95 personnes.
+fr	positive	il a 23 ans et vingt jours.	il a 23 ans et 20 jours.
+fr	positive	à trois virgule cinq kilomètres.	à 3,5 kilomètres.
+fr	positive	trente-cinq virgule deux degrés.	35,2 degrés.
+fr	positive	à dix virgule cinq pour cent.	à 10,5 pour cent.
+fr	positive	il pèse quatre-vingts virgule trois kilos.	il pèse 80,3 kilos.
+fr	positive	à zéro virgule cinq litre.	à 0,5 litre.
+fr	positive	quinze virgule zéro cinq kilomètres.	15,05 kilomètres.
+fr	positive	à deux virgule cinq mètres.	à 2,5 mètres.
+fr	positive	la hausse est de trois virgule deux pour cent.	la hausse est de 3,2 pour cent.
+fr	positive	en mille neuf cent quatre-vingt-dix.	en 1990.
+fr	positive	en deux mille vingt-trois.	en 2023.
+fr	positive	l'an deux mille vingt-quatre.	l'an 2024.
+fr	positive	un ami de vingt ans.	un ami de 20 ans.
+fr	positive	une amie de deux ans.	une amie de 2 ans.
+fr	positive	mon numéro est le vingt.	mon numéro est le 20.
+fr	positive	il reste un kilo.	il reste 1 kilo.
+en	positive	it costs twenty-three dollars.	it costs 23 dollars.
+en	positive	it costs five euros.	it costs 5 euros.
+en	positive	he paid twelve dollars.	he paid 12 dollars.
+en	positive	the ticket costs fifteen dollars.	the ticket costs 15 dollars.
+en	positive	I spent thirty-five dollars.	I spent 35 dollars.
+en	positive	it makes eighty dollars.	it makes 80 dollars.
+en	positive	he owes one hundred dollars.	he owes 100 dollars.
+en	positive	she paid one hundred and fifty dollars.	she paid 150 dollars.
+en	positive	the meal costs two hundred dollars.	the meal costs 200 dollars.
+en	positive	it costs one thousand dollars.	it costs 1000 dollars.
+en	positive	he earned seventy dollars.	he earned 70 dollars.
+en	positive	she received ninety-one dollars.	she received 91 dollars.
+en	positive	it makes one dollar.	it makes 1 dollar.
+en	positive	he gave two euros.	he gave 2 euros.
+en	positive	the coffee costs fifty dollars.	the coffee costs 50 dollars.
+en	positive	she paid twenty-five cents.	she paid 25 cents.
+en	positive	twenty percent of the vote.	20 percent of the vote.
+en	positive	a rise of fifteen percent.	a rise of 15 percent.
+en	positive	at ninety percent.	at 90 percent.
+en	positive	ten percent remains.	10 percent remains.
+en	positive	a discount of twenty-five %.	a discount of 25 %.
+en	positive	at fifty %.	at 50 %.
+en	positive	it costs two point two five dollars.	it costs 2.25 dollars.
+en	positive	the pen costs three dollars.	the pen costs 3 dollars.
+en	positive	she has seven dollars.	she has 7 dollars.
+en	positive	one hundred percent.	100 percent.
+en	positive	half past six.	6:30.
+en	positive	see you at half past three.	see you at 3:30.
+en	positive	the meeting is at half past ten.	the meeting is at 10:30.
+en	positive	half past twelve.	12:30.
+en	positive	at half past one.	at 1:30.
+en	positive	half past seven in the morning.	7:30 in the morning.
+en	positive	it starts at half past eight.	it starts at 8:30.
+en	positive	half past eleven.	11:30.
+en	positive	December twenty-third.	December 23rd.
+en	positive	the fourth of July.	the 4th of July.
+en	positive	March third.	March 3rd.
+en	positive	on May fifth.	on May 5th.
+en	positive	November twenty-second.	November 22nd.
+en	positive	the first of January.	the 1st of January.
+en	positive	June fifteen.	June 15.
+en	positive	October thirty-first.	October 31st.
+en	positive	the twenty-first of June.	the 21st of June.
+en	positive	April second.	April 2nd.
+en	positive	September eleventh.	September 11th.
+en	positive	August nine.	August 9.
+en	positive	twenty kilometers away.	20 kilometers away.
+en	positive	five miles from here.	5 miles from here.
+en	positive	thirty degrees outside.	30 degrees outside.
+en	positive	in twenty minutes.	in 20 minutes.
+en	positive	in five minutes.	in 5 minutes.
+en	positive	six inches of rain.	6 inches of rain.
+en	positive	two hundred meters.	200 meters.
+en	positive	ten kilograms.	10 kilograms.
+en	positive	fifteen pounds.	15 pounds.
+en	positive	twenty liters.	20 liters.
+en	positive	five gallons.	5 gallons.
+en	positive	ten years later.	10 years later.
+en	positive	she is twenty-five years old.	she is 25 years old.
+en	positive	in two years.	in 2 years.
+en	positive	thirty seconds.	30 seconds.
+en	positive	five seconds.	5 seconds.
+en	positive	one mile.	1 mile.
+en	positive	one kilometer.	1 kilometer.
+en	positive	two degrees colder.	2 degrees colder.
+en	positive	ten ounces.	10 ounces.
+en	positive	five pounds of flour.	5 pounds of flour.
+en	positive	twenty grams.	20 grams.
+en	positive	one hundred and fifty kilometers.	150 kilometers.
+en	positive	three centimeters.	3 centimeters.
+en	positive	in ten days.	in 10 days.
+en	positive	five days ago.	5 days ago.
+en	positive	it weighs twenty kilos.	it weighs 20 kilos.
+en	positive	in two days.	in 2 days.
+en	positive	eight days later.	8 days later.
+en	positive	they march twenty miles.	they march 20 miles.
+en	positive	seventy-seven kilometers.	77 kilometers.
+en	positive	my number is five five five one two three four five six seven.	my number is 555-123-4567.
+en	positive	phone two one two five five five zero one nine eight.	phone 212-555-0198.
+en	positive	call my phone five five five one two three four five six seven.	call my phone 555-123-4567.
+en	positive	number six four six eight one nine two three four five.	number 646-819-2345.
+en	positive	page twenty-three.	page 23.
+en	positive	chapter three.	chapter 3.
+en	positive	number seven.	number 7.
+en	positive	page one hundred.	page 100.
+en	positive	chapter twelve.	chapter 12.
+en	positive	number forty-two.	number 42.
+en	positive	page five.	page 5.
+en	positive	the page twenty one.	the page 21.
+en	positive	chapter twenty.	chapter 20.
+en	positive	number three.	number 3.
+en	positive	there were twenty-three people.	there were 23 people.
+en	positive	we are twelve.	we are 12.
+en	positive	I read fifteen pages.	I read 15 pages.
+en	positive	out of twenty-five copies.	out of 25 copies.
+en	positive	she invited thirty people.	she invited 30 people.
+en	positive	he counted to one hundred.	he counted to 100.
+en	positive	forty people came.	40 people came.
+en	positive	Twenty people came.	20 people came.
+en	positive	there have been thirty.	there have been 30.
+en	positive	out of the ten candidates.	out of the 10 candidates.
+en	positive	the twelve apostles.	the 12 apostles.
+en	positive	he crossed twenty borders.	he crossed 20 borders.
+en	positive	we were fifteen.	we were 15.
+en	positive	it costs twenty.	it costs 20.
+en	positive	about fifty people.	about 50 people.
+en	positive	more than seventy people.	more than 70 people.
+en	positive	twenty-five students.	25 students.
+en	positive	thirty-two teams.	32 teams.
+en	positive	fifty states.	50 states.
+en	positive	in nineteen countries.	in 19 countries.
+en	positive	two thousand people.	2000 people.
+en	positive	one hundred people.	100 people.
+en	positive	from twenty to thirty people.	from 20 to 30 people.
+en	positive	she has twenty-seven.	she has 27.
+en	positive	the twenty companies.	the 20 companies.
+en	positive	they need twenty volunteers.	they need 20 volunteers.
+en	positive	over one hundred people.	over 100 people.
+en	positive	ten times.	10 times.
+en	positive	he has ten phones.	he has 10 phones.
+en	positive	ninety-nine people.	99 people.
+en	positive	eighty people.	80 people.
+en	positive	she is ninety.	she is 90.
+en	positive	one hundred and five people.	105 people.
+en	positive	five point five kilometers.	5.5 kilometers.
+en	positive	thirty-five point two degrees.	35.2 degrees.
+en	positive	ten point five percent.	10.5 percent.
+en	positive	eighty point three kilograms.	80.3 kilograms.
+en	positive	zero point five liters.	0.5 liters.
+en	positive	two point five miles.	2.5 miles.
+en	positive	fifteen point zero five kilometers.	15.05 kilometers.
+en	positive	the rise is three point two percent.	the rise is 3.2 percent.
+en	positive	in two thousand and twenty-three.	in 2023.
+fr	negative	un ami.
+fr	negative	une amie.
+fr	negative	les deux.
+fr	negative	les trois.
+fr	negative	deux espèces.
+fr	negative	trois enfants.
+fr	negative	quatre murs.
+fr	negative	cinq doigts.
+fr	negative	six pieds.
+fr	negative	sept merveilles.
+fr	negative	neuf vies.
+fr	negative	une fois.
+fr	negative	deux fois.
+fr	negative	trois fois.
+fr	negative	un moment.
+fr	negative	une minute.
+fr	negative	une seconde.
+fr	negative	un instant.
+fr	negative	quelques minutes.
+fr	negative	deux semaines.
+fr	negative	trois mois.
+fr	negative	quatre saisons.
+fr	negative	cinq continents.
+fr	negative	six continents.
+fr	negative	sept péchés capitaux.
+fr	negative	huit heures de route.
+fr	negative	neuf mois.
+fr	negative	une bouteille d'eau.
+fr	negative	à deux pas.
+fr	negative	en deux temps.
+fr	negative	d'un seul coup.
+fr	negative	l'un des deux.
+fr	negative	l'une d'elles.
+fr	negative	chacun des deux.
+fr	negative	ni l'un ni l'autre.
+fr	negative	un deux trois.
+fr	negative	les quatre vents.
+fr	negative	aux quatre coins.
+fr	negative	chapitre un.
+fr	negative	numéro un.
+fr	negative	le numéro un des ventes.
+fr	negative	une de plus.
+fr	negative	plus d'un.
+fr	negative	dans un an.
+fr	negative	il y a un an.
+fr	negative	en une seconde.
+fr	negative	pour une fois.
+fr	negative	à deux reprises.
+fr	negative	en trois points.
+fr	negative	sur cinq colonnes.
+fr	negative	les six faces.
+fr	negative	à sept heures.
+fr	negative	à huit heures.
+fr	negative	pendant neuf heures.
+fr	negative	dix heures de vol.
+fr	negative	une vingtaine de personnes.
+fr	negative	une trentaine.
+fr	negative	des dizaines de.
+fr	negative	les deux ou trois.
+fr	negative	un ou deux.
+fr	negative	le premier.
+fr	negative	la première fois.
+fr	negative	au deuxième étage.
+fr	negative	le troisième jour.
+fr	negative	la quatrième dimension.
+fr	negative	au cinquième étage.
+fr	negative	la sixième sensation.
+fr	negative	le septième ciel.
+fr	negative	la huitième merveille.
+fr	negative	au neuvième étage.
+fr	negative	le dixième homme.
+fr	negative	au vingt et unième siècle.
+fr	negative	le vingt-troisième.
+fr	negative	au trentième étage.
+fr	negative	le centième client.
+fr	negative	le millième.
+fr	negative	la seconde guerre mondiale.
+fr	negative	en seconde position.
+fr	negative	au deuxième rang.
+fr	negative	la troisième personne.
+fr	negative	le quatrième mur.
+fr	negative	à la cinquième.
+fr	negative	du premier au dernier.
+fr	negative	le vingt et unième.
+fr	negative	au vingt-deuxième étage.
+fr	negative	la quinzième place.
+fr	negative	le seizième.
+fr	negative	au dix-septième.
+fr	negative	la dix-huitième.
+fr	negative	le dix-neuvième siècle.
+fr	negative	au vingtième siècle.
+fr	negative	le trentième.
+fr	negative	la quarantième.
+fr	negative	le cinquantième.
+fr	negative	au soixante-dixième.
+fr	negative	le quatre-vingtième.
+fr	negative	la centième.
+fr	negative	au millième.
+fr	negative	le vingt-cinquième.
+fr	negative	au trente-troisième.
+fr	negative	mille mercis.
+fr	negative	merci mille fois.
+fr	negative	cent fois.
+fr	negative	des mille et des cents.
+fr	negative	un quatre-quarts.
+fr	negative	le quatre-quarts aux pommes.
+fr	negative	c'était un soixante-huitard.
+fr	negative	les soixante-huitards.
+fr	negative	le département des Deux-Sèvres.
+fr	negative	en Deux-Sèvres.
+fr	negative	j'ai relu Vingt Mille Lieues sous les mers.
+fr	negative	les Mille et Une Nuits.
+fr	negative	j'ai lu Cent Ans de solitude.
+fr	negative	à cent pour cent.
+fr	negative	d'accord à cent pour cent.
+fr	negative	le film Vingt Mille Lieues sous les mers.
+fr	negative	Vingt Mille Lieues sous les mers.
+fr	negative	j'ai lu Quatre-vingt-treize.
+fr	negative	il habite en Deux-Sèvres.
+fr	negative	le train de vingt trente.
+fr	negative	les scores vingt trente quarante.
+fr	negative	onze douze.
+fr	negative	vingt et trente.
+fr	negative	entre dix et douze.
+fr	negative	douze quinze.
+fr	negative	entre seize et vingt ans.
+fr	negative	dix et douze.
+fr	negative	les vingt et trente.
+fr	negative	vingt trente.
+fr	negative	dix moins trois font sept.
+fr	negative	vingt divisé par quatre.
+fr	negative	deux fois trois font six.
+fr	negative	vingt fois trois.
+fr	negative	dix plus cinq font quinze.
+fr	negative	vingt moins dix.
+fr	negative	trente divisé par deux.
+fr	negative	cent moins vingt.
+fr	negative	à dix moins cinq.
+fr	negative	le résultat de vingt plus trente.
+fr	negative	deux tiers des voix.
+fr	negative	les trois quarts.
+fr	negative	une moitié.
+fr	negative	un quart.
+fr	negative	les quatre quarts.
+fr	negative	à deux tiers.
+fr	negative	sur trois quarts.
+fr	negative	d'un quart.
+fr	negative	une part de deux tiers.
+fr	negative	les cinq sixièmes.
+fr	negative	trois virgule cinq.
+fr	negative	cinq virgule cinq.
+fr	negative	deux virgule cinq vingt.
+fr	negative	à trois virgule cinq.
+fr	negative	trois virgule quinze vingt.
+fr	negative	zéro virgule cinq.
+fr	negative	virgule cinq.
+fr	negative	trois virgule.
+fr	negative	zéro six sept.
+fr	negative	zéro six.
+fr	negative	numéro un.
+fr	negative	le numéro un des ventes.
+fr	negative	zéro un deux trois quatre cinq six sept huit neuf.
+fr	negative	appelez le zéro six douze trente-quatre.
+fr	negative	deux heures de route.
+fr	negative	cinq heures de sommeil.
+fr	negative	à quinze heures.
+fr	negative	à dix heures.
+fr	negative	huit heures de route.
+fr	negative	neuf heures de travail.
+fr	negative	dix heures de vol.
+fr	negative	à onze heures.
+fr	negative	quinze heures moins dix.
+fr	negative	à vingt heures moins cinq.
+fr	negative	deux kilos et demi.
+fr	negative	vingt kilos et demi.
+fr	negative	une bouteille et demie.
+fr	negative	un litre et demi.
+fr	negative	trois mètres et demi.
+fr	negative	il a 23 ans.
+fr	negative	le 23 décembre.
+fr	negative	à 15 h 30.
+fr	negative	20 euros.
+fr	negative	page 12.
+fr	negative	ça coûte 23 euros.
+fr	negative	le 06 12 34 56 78.
+fr	negative	à 6 h 30.
+fr	negative	100 personnes.
+fr	negative	le 1er mai.
+fr	negative	23.
+fr	negative	à 3,5 kilomètres.
+fr	negative	le 14 juillet.
+fr	negative	l'an 2000.
+fr	negative	en 1990.
+fr	negative	le 20e siècle.
+fr	negative	au 21e siècle.
+fr	negative	il mesure 1,80 m.
+fr	negative	à 20 km.
+fr	negative	l'heure est à 20 h 30.
+fr	negative	page 23 chapitre 3.
+fr	negative	au chapitre 3 page 20.
+fr	negative	2023 était une bonne année.
+fr	negative	le 06 12 34 56 70.
+fr	negative	à 10,5 pour cent.
+fr	negative	5,5 kilomètres.
+fr	negative	il a 23 ans et 20 jours.
+en	negative	one of them.
+en	negative	the other one.
+en	negative	one more.
+en	negative	if one is not present.
+en	negative	between two points.
+en	negative	two dogs.
+en	negative	three options.
+en	negative	four walls.
+en	negative	five fingers.
+en	negative	six feet.
+en	negative	seven wonders.
+en	negative	nine lives.
+en	negative	one time.
+en	negative	two times.
+en	negative	a second.
+en	negative	wait a second.
+en	negative	second hand.
+en	negative	the second floor.
+en	negative	one moment.
+en	negative	a minute.
+en	negative	one minute.
+en	negative	one hour.
+en	negative	two hours.
+en	negative	one year.
+en	negative	one day.
+en	negative	a thousand thanks.
+en	negative	one in a million.
+en	negative	one in a million dollars.
+en	negative	two thirds of the vote.
+en	negative	one half.
+en	negative	three quarters.
+en	negative	a quarter of the cake.
+en	negative	the first.
+en	negative	the second.
+en	negative	third place.
+en	negative	the fourth wall.
+en	negative	the twenty-first floor.
+en	negative	the twenty first floor.
+en	negative	the hundredth customer.
+en	negative	at the eleventh hour.
+en	negative	the twelfth man.
+en	negative	in second place.
+en	negative	one more thing.
+en	negative	no one.
+en	negative	any one of them.
+en	negative	each one.
+en	negative	one by one.
+en	negative	two by two.
+en	negative	one or two.
+en	negative	two or three.
+en	negative	the one.
+en	negative	this one.
+en	negative	that one.
+en	negative	either one.
+en	negative	neither one.
+en	negative	one another.
+en	negative	between one and two.
+en	negative	from one to two.
+en	negative	one two three.
+en	negative	four five six.
+en	negative	the twenty thirty train.
+en	negative	ten five.
+en	negative	a ten five split.
+en	negative	one two.
+en	negative	may I go?
+en	negative	you may go.
+en	negative	in May.
+en	negative	the fifth floor.
+en	negative	the sixth sense.
+en	negative	the seventh heaven.
+en	negative	the eighth wonder.
+en	negative	the ninth floor.
+en	negative	the tenth man.
+en	negative	the thirteenth floor.
+en	negative	the fourteenth.
+en	negative	the fifteenth.
+en	negative	the sixteenth.
+en	negative	the seventeenth.
+en	negative	the eighteenth.
+en	negative	the nineteenth.
+en	negative	the twentieth.
+en	negative	the thirtieth.
+en	negative	the thousandth.
+en	negative	the twenty-second floor.
+en	negative	the thirty-first.
+en	negative	a million thanks.
+en	negative	one hundred times.
+en	negative	a hundred times.
+en	negative	two thirds.
+en	negative	I like Twenty One Pilots.
+en	negative	I read Fifty Shades of Grey.
+en	negative	at Seven Eleven.
+en	negative	the Seven Eleven store.
+en	negative	the Twenty Thirty train.
+en	negative	ten minus five is five.
+en	negative	twenty divided by four.
+en	negative	two times three equals six.
+en	negative	ten times three.
+en	negative	twenty plus thirty.
+en	negative	ten plus five equals fifteen.
+en	negative	five over two.
+en	negative	ten over five.
+en	negative	twenty minus ten.
+en	negative	two hours later.
+en	negative	five hours.
+en	negative	ten hours of flight.
+en	negative	at five o'clock.
+en	negative	at ten o'clock.
+en	negative	five o'clock in the morning.
+en	negative	half past.
+en	negative	past six.
+en	negative	five five five.
+en	negative	oh five five five.
+en	negative	number one.
+en	negative	we are number one.
+en	negative	zero one two three four five six seven eight nine.
+en	negative	call five five five one two three.
+en	negative	five point five.
+en	negative	three point five.
+en	negative	two point five twenty.
+en	negative	point five.
+en	negative	five point.
+en	negative	zero point five.
+en	negative	between ten and twelve.
+en	negative	twenty and thirty.
+en	negative	ten and twelve.
+en	negative	it costs 23 dollars.
+en	negative	at 6:30.
+en	negative	page 12.
+en	negative	23 people.
+en	negative	the 23rd of December.
+en	negative	555-123-4567.
+en	negative	in 2023.
+en	negative	5.5 kilometers.
+en	negative	10 percent.
+en	negative	I am 25 years old.
+en	negative	chapter 3.
+en	negative	number 7.
+en	negative	6 inches of rain.
+en	negative	20 kilometers.
+en	negative	May 5th.
+en	negative	the 4th of July.
+en	negative	2.25 dollars.
+en	negative	five foot six.
+en	negative	five foot six inches.
+en	negative	six foot two.
+en	negative	she is five foot nine.
+fr	positive	le sac pèse cinq kilos.	le sac pèse 5 kilos.
+fr	positive	à trente-cinq kilomètres à l'heure.	à 35 kilomètres à l'heure.
+fr	positive	elle a dix-huit ans.	elle a 18 ans.
+fr	positive	il a quarante-deux ans.	il a 42 ans.
+fr	positive	dans quinze jours.	dans 15 jours.
+fr	positive	dans douze mois.	dans 12 mois.
+fr	positive	à sept heures trente.	à 7 h 30.
+fr	positive	le dix-neuf novembre.	le 19 novembre.
+fr	positive	page trente.	page 30.
+fr	positive	il a couru vingt-cinq kilomètres.	il a couru 25 kilomètres.
+fr	positive	à quatre-vingt-dix kilomètres.	à 90 kilomètres.
+fr	positive	la température est de vingt et un degrés.	la température est de 21 degrés.
+fr	positive	il reste vingt euros.	il reste 20 euros.
+fr	positive	à cent vingt kilomètres.	à 120 kilomètres.
+fr	positive	dans trente minutes.	dans 30 minutes.
+fr	positive	le train a vingt minutes de retard.	le train a 20 minutes de retard.
+en	positive	the bag weighs five kilos.	the bag weighs 5 kilos.
+en	positive	at thirty-five kilometers an hour.	at 35 kilometers an hour.
+en	positive	she is eighteen years old.	she is 18 years old.
+en	positive	he is forty-two years old.	he is 42 years old.
+en	positive	in fifteen days.	in 15 days.
+en	positive	in twelve months.	in 12 months.
+en	positive	the nineteenth of November.	the 19th of November.
+en	positive	page thirty.	page 30.
+en	positive	he ran twenty-five kilometers.	he ran 25 kilometers.
+en	positive	at ninety kilometers.	at 90 kilometers.
+en	positive	the temperature is twenty-one degrees.	the temperature is 21 degrees.
+en	positive	twenty euros remain.	20 euros remain.
+en	positive	at one hundred and twenty kilometers.	at 120 kilometers.
+en	positive	the score was twenty to thirty.	the score was 20 to 30.
+en	positive	twenty to thirty.	20 to 30.
+en	positive	it costs ninety-nine dollars.	it costs 99 dollars.
+en	positive	a discount of ten percent.	a discount of 10 percent.
+en	positive	in thirteen days.	in 13 days.
+en	positive	she waited ninety seconds.	she waited 90 seconds.
+en	positive	the box weighs two kilos.	the box weighs 2 kilos.
+en	positive	at two hundred and fifty meters.	at 250 meters.
+en	positive	chapter twenty-five.	chapter 25.
+en	positive	number one hundred.	number 100.
+en	positive	we need twelve volunteers.	we need 12 volunteers.
+en	positive	they arrived twenty minutes late.	they arrived 20 minutes late.
+en	positive	it is five degrees colder.	it is 5 degrees colder.
+en	positive	he scored thirty points.	he scored 30 points.
+en	positive	November thirtieth.	November 30th.
+en	positive	in thirty minutes.	in 30 minutes.
+en	positive	the train is twenty minutes late.	the train is 20 minutes late.
+fr	negative	deux chambres.
+fr	negative	trois fenêtres.
+fr	negative	quatre roues.
+fr	negative	cinq lettres.
+fr	negative	six chaises.
+fr	negative	sept tables.
+fr	negative	huit stylos.
+fr	negative	neuf cahiers.
+fr	negative	deux pommes.
+fr	negative	trois poires.
+fr	negative	quatre chats.
+fr	negative	cinq chiens.
+fr	negative	six oiseaux.
+fr	negative	sept arbres.
+fr	negative	huit fleurs.
+fr	negative	neuf livres.
+fr	negative	deux pages.
+fr	negative	les cinq doigts de la main.
+fr	negative	les sept péchés.
+fr	negative	les huit planètes.
+fr	negative	les neuf muses.
+fr	negative	les quatre éléments.
+fr	negative	les cinq sens.
+fr	negative	les six cordes.
+fr	negative	les trois mousquetaires.
+fr	negative	à deux voix.
+fr	negative	en trois actes.
+fr	negative	sur quatre pieds.
+fr	negative	en cinq parties.
+fr	negative	à six reprises.
+fr	negative	de sept à huit.
+fr	negative	une poignée de cerises.
+fr	negative	les deux enfants.
+fr	negative	les trois filles.
+fr	negative	les quatre fils.
+fr	negative	les cinq filles.
+fr	negative	les six fils.
+fr	negative	les sept nains.
+fr	negative	les huit femmes.
+fr	negative	les neuf fils.
+fr	negative	un deux trois quatre.
+fr	negative	aux quatre coins du monde.
+fr	negative	au onzième étage.
+fr	negative	le douzième.
+fr	negative	au treizième.
+fr	negative	la quatorzième.
+fr	negative	le quinzième étage.
+fr	negative	au seizième.
+fr	negative	la dix-septième.
+fr	negative	le dix-huitième.
+fr	negative	au dix-neuvième.
+fr	negative	la vingtième.
+fr	negative	le vingt-et-unième.
+fr	negative	au vingt-deuxième.
+fr	negative	la vingt-troisième.
+fr	negative	le vingt-quatrième.
+fr	negative	au vingt-cinquième.
+fr	negative	la vingt-sixième.
+fr	negative	le vingt-septième.
+fr	negative	au vingt-huitième.
+fr	negative	la vingt-neuvième.
+fr	negative	le trente-deuxième.
+fr	negative	au quarante-deuxième.
+fr	negative	la cinquantième.
+fr	negative	le soixante-dixième étage.
+fr	negative	au quatre-vingt-dixième.
+fr	negative	la centième fois.
+fr	negative	au trente-troisième étage.
+fr	negative	le quarante-cinquième.
+fr	negative	la soixante-quinzième.
+fr	negative	mille et une nuits.
+fr	negative	les Deux-Sèvres.
+fr	negative	Vingt Mille Lieues.
+fr	negative	un soixante-huitard.
+fr	negative	le quatre-quarts.
+fr	negative	des mille et une nuits.
+fr	negative	merci mille fois.
+fr	negative	mille fois merci.
+fr	negative	trente quarante.
+fr	negative	cinquante soixante.
+fr	negative	quinze seize.
+fr	negative	dix-neuf vingt.
+fr	negative	cent deux cents.
+fr	negative	onze douze treize.
+fr	negative	quinze plus quinze.
+fr	negative	trente moins quinze.
+fr	negative	cent divisé par dix.
+fr	negative	deux cents divisé par quatre.
+fr	negative	cinquante fois deux.
+fr	negative	dix fois dix.
+fr	negative	vingt-cinq plus vingt-cinq.
+fr	negative	soixante-dix moins vingt.
+fr	negative	quatre-vingts divisé par deux.
+fr	negative	cent vingt-cinq fois deux.
+fr	negative	trente-cinq moins quinze.
+fr	negative	quatre-vingt-dix plus dix.
+fr	negative	les deux cinquièmes.
+fr	negative	un sixième.
+fr	negative	les trois quarts du gâteau.
+fr	negative	à moitié prix.
+fr	negative	d'un tiers.
+fr	negative	les quatre cinquièmes.
+fr	negative	les deux tiers du gâteau.
+fr	negative	un huitième.
+fr	negative	quatre virgule quatre.
+fr	negative	six virgule six.
+fr	negative	à cinq virgule cinq.
+fr	negative	dix virgule dix vingt.
+fr	negative	virgule.
+fr	negative	un virgule deux.
+fr	negative	huit virgule huit.
+fr	negative	zéro cinq.
+fr	negative	zéro six douze.
+fr	negative	zéro six douze trente-quatre cinquante-six.
+fr	negative	zéro sept soixante-dix.
+fr	negative	le zéro un deux trois.
+fr	negative	à neuf heures.
+fr	negative	à vingt heures.
+fr	negative	six heures de marche.
+fr	negative	sept heures de sommeil.
+fr	negative	quatre heures de vol.
+fr	negative	à dix-neuf heures.
+fr	negative	vingt-trois heures de route.
+fr	negative	à vingt-deux heures.
+fr	negative	trois heures de route.
+fr	negative	cinq kilos et demi.
+fr	negative	deux litres et demi.
+fr	negative	trois cents mètres et demi.
+fr	negative	quatre euros et demi.
+fr	negative	le 30 décembre.
+fr	negative	à 7 h 05.
+fr	negative	50 euros.
+fr	negative	chapitre 12.
+fr	negative	numéro 42.
+fr	negative	il a 80 ans.
+fr	negative	à 77 kilomètres.
+fr	negative	95 personnes.
+fr	negative	en 2024.
+fr	negative	le 28 février.
+fr	negative	à 2,5 mètres.
+fr	negative	15,05 kilomètres.
+fr	negative	06 21 33 45 56.
+fr	negative	page 5.
+fr	negative	le 3 juin.
+fr	negative	100 €.
+fr	negative	le 19 novembre.
+fr	negative	à 21 degrés.
+fr	negative	35 kilomètres.
+fr	negative	120 kilomètres.
+fr	negative	entre vingt et trente.
+fr	negative	vingt-cinq et trente.
+fr	negative	entre dix-huit et vingt-cinq.
+fr	negative	entre quinze et vingt.
+fr	negative	trente et quarante.
+fr	negative	soixante et soixante-dix.
+en	negative	two cats.
+en	negative	three chairs.
+en	negative	four tables.
+en	negative	five pens.
+en	negative	six notebooks.
+en	negative	seven apples.
+en	negative	eight pears.
+en	negative	nine books.
+en	negative	two pages.
+en	negative	three letters.
+en	negative	four windows.
+en	negative	five rooms.
+en	negative	six doors.
+en	negative	seven trees.
+en	negative	eight flowers.
+en	negative	nine birds.
+en	negative	the five senses.
+en	negative	the seven planets.
+en	negative	the nine muses.
+en	negative	the four elements.
+en	negative	the three musketeers.
+en	negative	two cups.
+en	negative	three plates.
+en	negative	four knives.
+en	negative	five forks.
+en	negative	six spoons.
+en	negative	seven keys.
+en	negative	eight locks.
+en	negative	one cup.
+en	negative	one plate.
+en	negative	three weeks.
+en	negative	four months.
+en	negative	five seasons.
+en	negative	six continents.
+en	negative	seven weeks.
+en	negative	eight months.
+en	negative	two children.
+en	negative	three girls.
+en	negative	four boys.
+en	negative	five girls.
+en	negative	six boys.
+en	negative	seven dwarfs.
+en	negative	eight women.
+en	negative	nine sons.
+en	negative	one two three four.
+en	negative	the four corners.
+en	negative	the seven dwarfs.
+en	negative	two slices.
+en	negative	three pieces.
+en	negative	four wheels.
+en	negative	five letters.
+en	negative	six chairs.
+en	negative	the twenty-second floor.
+en	negative	the twenty-third.
+en	negative	the twenty-fourth.
+en	negative	the twenty-fifth.
+en	negative	the twenty-sixth.
+en	negative	the twenty-seventh.
+en	negative	the twenty-eighth.
+en	negative	the twenty-ninth.
+en	negative	the thirty-second.
+en	negative	the forty-second.
+en	negative	the fiftieth.
+en	negative	the seventieth.
+en	negative	the eightieth.
+en	negative	the ninetieth.
+en	negative	the twenty-first century.
+en	negative	in the twenty-first century.
+en	negative	the thirty-first floor.
+en	negative	the fourteenth floor.
+en	negative	the fifteenth floor.
+en	negative	the sixteenth floor.
+en	negative	the seventeenth floor.
+en	negative	the eighteenth floor.
+en	negative	the nineteenth floor.
+en	negative	the eleventh floor.
+en	negative	the twelfth floor.
+en	negative	the thirteenth floor.
+en	negative	the twenty-fifth floor.
+en	negative	the forty-fifth.
+en	negative	the seventy-fifth.
+en	negative	the ninety-fifth.
+en	negative	a million and one.
+en	negative	one in a million chances.
+en	negative	two thirds of the cake.
+en	negative	one half of the pie.
+en	negative	three quarters of the town.
+en	negative	a quarter past.
+en	negative	half a million.
+en	negative	a hundred and one.
+en	negative	the hundred.
+en	negative	hundreds of people.
+en	negative	thousands of people.
+en	negative	millions of people.
+en	negative	dozens of.
+en	negative	a couple of.
+en	negative	she read Fifty Shades of Grey.
+en	negative	thirty forty.
+en	negative	fifty sixty.
+en	negative	fifteen sixteen.
+en	negative	nineteen twenty.
+en	negative	eleven twelve.
+en	negative	thirteen fourteen.
+en	negative	seventeen eighteen.
+en	negative	one hundred two hundred.
+en	negative	sixty seventy.
+en	negative	eighty ninety.
+en	negative	fifteen plus fifteen.
+en	negative	thirty minus fifteen.
+en	negative	one hundred divided by ten.
+en	negative	two hundred divided by four.
+en	negative	fifty times two.
+en	negative	ten times ten.
+en	negative	twenty-five plus twenty-five.
+en	negative	seventy minus twenty.
+en	negative	eighty divided by two.
+en	negative	one hundred and twenty-five times two.
+en	negative	thirty-five minus fifteen.
+en	negative	ninety plus ten.
+en	negative	forty times two.
+en	negative	sixty divided by three.
+en	negative	two fifths.
+en	negative	one sixth.
+en	negative	three quarters of the cake.
+en	negative	at half price.
+en	negative	a third of.
+en	negative	four fifths.
+en	negative	two thirds of the cake.
+en	negative	one eighth.
+en	negative	five sixths.
+en	negative	one tenth.
+en	negative	four point four.
+en	negative	six point six.
+en	negative	at five point five.
+en	negative	ten point ten twenty.
+en	negative	point.
+en	negative	one point two.
+en	negative	eight point eight.
+en	negative	seven point seven.
+en	negative	five five.
+en	negative	oh five.
+en	negative	zero five.
+en	negative	call oh five five five one two three.
+en	negative	zero five six seven.
+en	negative	oh six twelve.
+en	negative	three hours.
+en	negative	four hours.
+en	negative	six hours.
+en	negative	seven hours.
+en	negative	eight hours.
+en	negative	nine hours.
+en	negative	at nine o'clock.
+en	negative	at eleven o'clock.
+en	negative	at twelve o'clock.
+en	negative	twenty hours.
+en	negative	thirteen hours of work.
+en	negative	five hours of sleep.
+en	negative	two and a half.
+en	negative	twenty and a half.
+en	negative	two kilos and a half.
+en	negative	twenty kilos and a half.
+en	negative	five pounds and a half.
+en	negative	one hour and a half.
+en	negative	the 30th of June.
+en	negative	at 7:05.
+en	negative	50 dollars.
+en	negative	chapter 12.
+en	negative	number 42.
+en	negative	she is 80.
+en	negative	at 77 kilometers.
+en	negative	95 people.
+en	negative	in 2024.
+en	negative	February 28th.
+en	negative	at 2.5 meters.
+en	negative	15.05 kilometers.
+en	negative	212-555-0198.
+en	negative	page 5.
+en	negative	June 3rd.
+en	negative	100 %.
+en	negative	10.5 percent.
+en	negative	3.2 percent.
+en	negative	the 19th of November.
+en	negative	21 degrees.
+en	negative	35 kilometers.
+en	negative	120 kilometers.
+en	negative	25 kilograms.
+en	negative	at 90 kilometers.
+en	negative	between twenty and thirty.
+en	negative	twenty-five and thirty.
+en	negative	between eighteen and twenty-five.
+en	negative	fifteen and twenty.
+en	negative	thirty and forty.
+en	negative	sixty and seventy.
+en	negative	ten and twenty.
+en	positive	she is thirty.	she is 30.
+en	positive	the walk is two hundred meters.	the walk is 200 meters.
+en	positive	in twenty seconds.	in 20 seconds.
+en	positive	he paid forty euros.	he paid 40 euros.
+en	negative	two baskets.
+en	negative	three bottles.
+en	negative	four candles.
+en	negative	five desks.
+en	negative	six lamps.
+en	negative	seven shelves.
+en	negative	eight boxes.
+en	negative	nine bags.
+en	negative	the six wives.
+en	negative	the eight reindeer.
+en	negative	two songs.
+en	negative	three poems.
+en	negative	four symphonies.
+en	negative	five novels.
+en	negative	six essays.
+en	negative	seven lectures.
+en	negative	eight seminars.
+en	negative	nine chapters.
+en	negative	two umbrellas.
+fr	positive	il a soixante-huit ans.	il a 68 ans.
+fr	positive	elle a soixante-neuf ans.	elle a 69 ans.
+en	positive	she is sixty-eight years old.	she is 68 years old.
+en	positive	he is sixty-nine.	he is 69.
+fr	negative	le pays des mille lacs.
+fr	negative	mille personnes.
+fr	negative	il en a mille.
+en	negative	the land of a thousand lakes.
+en	negative	a thousand people were there.
+en	negative	several thousand people.

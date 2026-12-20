@@ -168,7 +168,8 @@ internal class SwipeStroke(val pointer: Int) {
 }
 
 /** Reads a swipe's path so far off the main thread, at most every [INTERVAL_MS], for the strip while the finger
- * moves (iPhone: 70 ms). Results for an older swipe are dropped. */
+ * moves (iPhone: 70 ms). Results for an older swipe are dropped. The last decode's exact input and result are
+ * kept so the lift can reuse them instead of re-decoding on the main thread. */
 internal class SwipePreview(private val post: (Runnable) -> Unit) {
     companion object {
         const val INTERVAL_MS = 70L
@@ -178,8 +179,14 @@ internal class SwipePreview(private val post: (Runnable) -> Unit) {
     private var last = 0L
     var generation = 0
         private set
+    /** The last off-thread decode's exact input and readings. Written and read on the main thread only. */
+    private var decoded: Decoded? = null
 
-    fun next() { generation++; last = 0L }
+    /** One off-thread decode's exact input and its ranked readings. */
+    class Decoded(val xs: DoubleArray, val ys: DoubleArray, val ts: DoubleArray, val count: Int,
+                  val previous: String?, val grid: KeyGrid, val words: List<String>)
+
+    fun next() { generation++; last = 0L; decoded = null }
 
     fun schedule(stroke: SwipeStroke, reader: SwipeReader, grid: KeyGrid, previous: String?, show: (List<String>) -> Unit) {
         val now = SystemClock.uptimeMillis()
@@ -189,8 +196,25 @@ internal class SwipePreview(private val post: (Runnable) -> Unit) {
         val xs = stroke.xs.copyOf(n); val ys = stroke.ys.copyOf(n); val ts = stroke.ts.copyOf(n)
         val generation = generation
         worker.execute {
-            val words = reader.ranked(reader.decode(xs, ys, ts, n, grid, previous, 3).candidates)
-            post(Runnable { inFlight = false; if (generation == this.generation) show(words) })
+            // The same limit the lift decodes with, so a reused reading is exactly what the lift would read.
+            val words = reader.ranked(reader.decode(xs, ys, ts, n, grid, previous, 8).candidates)
+            post(Runnable {
+                inFlight = false
+                if (generation == this.generation) {
+                    decoded = Decoded(xs, ys, ts, n, previous, grid, words)
+                    show(words)
+                }
+            })
         }
+    }
+
+    /** The preview's readings for [stroke] when its last off-thread decode read this exact path with the same
+     * word before and grid; null otherwise, and the lift decodes as it always did. */
+    fun reuse(stroke: SwipeStroke, previous: String?, grid: KeyGrid?): List<String>? {
+        val d = decoded ?: return null
+        if (grid == null || d.grid !== grid || d.previous != previous || d.count != stroke.count) return null
+        for (i in 0 until d.count)
+            if (d.xs[i] != stroke.xs[i] || d.ys[i] != stroke.ys[i] || d.ts[i] != stroke.ts[i]) return null
+        return d.words
     }
 }

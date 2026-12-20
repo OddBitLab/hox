@@ -38,4 +38,8 @@ internal object AdaptiveTouchStore {
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    /** Tests: drop the process-wide instance, whose onSave still points at an earlier test's phone, so the
+     * next get(context) reads this test's own preferences file. */
+    fun resetForTest() { shared = null }
 }

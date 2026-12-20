@@ -15,8 +15,31 @@ internal fun insertion(transcript: String, before: Char?, after: Char?): String 
  * below a signed dictation ([standalone]), the line break that puts it there. Its spacing treats that
  * line break as the previous character, so it adds no space in front; the trailing space is unchanged. */
 internal fun dictationInsertion(transcript: String, before: String?, after: Char?, standalone: Boolean): String {
-    val spaced = insertion(transcript, if (standalone) '\n' else before?.lastOrNull(), after)
+    val spaced = insertion(transcript, if (standalone) '\n' else joiningEnd(before), after)
     return if (spaced.isEmpty() || !standalone) spaced else "\n$spaced"
+}
+
+/** The words an apostrophe elides in the languages Hox dictates, as the typing engine knows them: a
+ * dictation right after one joins without a space ("l'" + "heure" -> "l'heure"), while an apostrophe
+ * that closes a word keeps its space ("dogs'" + "house" -> "dogs' house"). */
+private val ELIDED = setOf(
+    "c", "d", "j", "l", "m", "n", "s", "t", "qu", "quelqu", "jusqu", "lorsqu", "puisqu", "quoiqu", "presqu",
+    "v", "un", "all", "dall", "dell", "nell", "sull", "coll", "quest", "quell", "bell", "sant", "tutt",
+    "nessun", "buon")
+
+/** The character [insertion] reads as the text before the cursor: null where the dictation joins what is
+ * there — an elision's apostrophe, or a hyphen with a word character before it — so no space goes in
+ * front. A dash with a space before it is punctuation and keeps its space, as does an apostrophe that
+ * closes a word rather than eliding one. */
+private fun joiningEnd(before: String?): Char? {
+    if (before == null) return null
+    val last = before.lastOrNull() ?: return null
+    if (last == '\'' || last == '\u2019') {
+        if (before.dropLast(1).takeLastWhile { it.isLetter() }.lowercase(java.util.Locale.ROOT) in ELIDED) return null
+    } else if (last == '-' && before.getOrNull(before.length - 2)?.isLetterOrDigit() == true) {
+        return null
+    }
+    return last
 }
 
 /** The field a dictation's text may go into. Every start Hox gets is a new number, a restart included: a browser, a

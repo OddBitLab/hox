@@ -117,26 +117,32 @@ class StripTextTest {
         assertNull(frequency(0))
     }
     @Test fun diagnosticsSayWhatThePhoneDoesWithHaptics() {
-        // A realme on Android 16 that only feels the system's own keyboard-switch vibration.
+        // A realme on Android 16 following the phone's touch feedback and touch sounds.
         assertEquals(listOf(
-            "Hox's Haptics switch: on",
+            "Hox's vibration: on (follows the phone, touch usage)",
             "Keyboard vibration switch: this phone has none (stored value 0)",
             "Touch feedback: on, strength not set; ringer: vibrate only",
-            "So Hox asks the phone to vibrate on a key press: yes",
+            "So Hox asks the phone to vibrate on a key press: yes (follows the phone)",
             "Your phone says it can play: click unknown, tick unknown, strength control no",
+            "Key sound: not set (follows the phone); Touch sounds: not set; ringer: vibrate only",
         ), hapticsLines(HapticsFacts(true, false, "0", "1", "not set", "vibrate", true, "unknown", "unknown", false)))
-        // A phone with the keyboard switch off (a Pixel, or a Galaxy S23 on One UI 9 storing 0): Hex still asks, as
-        // only its own switch stops it; Android then applies touch feedback.
-        val pixel = hapticsLines(HapticsFacts(true, true, "0", "0", "2", "silent", true, "yes", "yes", true))
-        assertEquals("Keyboard vibration switch: off (Hox doesn't follow it)", pixel[1])
-        assertEquals("Touch feedback: off, strength 2; ringer: silent", pixel[2])
-        assertEquals("So Hox asks the phone to vibrate on a key press: yes", pixel[3])
-        val off = hapticsLines(HapticsFacts(false, true, "not set", "1", "not set", "sound", false, "no", "no", false))
-        assertEquals("Hox's Haptics switch: off", off[0])
+        // Turned on in Hox: reports vibrating on its own (media usage) and Hox's own key sound with Touch sounds off.
+        val own = hapticsLines(HapticsFacts(true, true, "0", "0", "2", "silent", true, "yes", "yes", true,
+            own = true, keySound = KeySound.On, touchSounds = "0"))
+        assertEquals("Hox's vibration: on (on its own, media usage)", own[0])
+        assertEquals("Keyboard vibration switch: off (Hox doesn't follow it)", own[1])
+        assertEquals("Touch feedback: off, strength 2; ringer: silent", own[2])
+        assertEquals("So Hox asks the phone to vibrate on a key press: yes (on its own)", own[3])
+        assertEquals("Key sound: on (Hox's own sound); Touch sounds: off; ringer: silent", own[5])
+        // Vibration and key sound explicitly turned off.
+        val off = hapticsLines(HapticsFacts(false, true, "not set", "1", "not set", "sound", false, "no", "no", false,
+            own = false, keySound = KeySound.Off, touchSounds = "1"))
+        assertEquals("Hox's vibration: off", off[0])
         assertEquals("Keyboard vibration switch: not set (Hox doesn't follow it)", off[1])
         assertEquals("Touch feedback: on, strength not set; ringer: sound on", off[2])
-        assertEquals("So Hox asks the phone to vibrate on a key press: no, because Hox's Haptics switch is off", off[3])
+        assertEquals("So Hox asks the phone to vibrate on a key press: no, because Hox's vibration is off", off[3])
         assertEquals("Your phone says it can play: click no, tick no, strength control no (it reports no vibrator)", off[4])
+        assertEquals("Key sound: off; Touch sounds: on; ringer: sound on", off[5])
         assertEquals("Keyboard vibration switch: this phone has none (stored value not set)",
             hapticsLines(HapticsFacts(true, false, "not set", "1", "not set", "sound", true, "yes", "yes", true))[1])
         assertEquals("Taps Hox asked for: 12, stopped by Hox's settings: 0 (since Hox last started)", tapCountLine(12, 0))

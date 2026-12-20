@@ -28,7 +28,7 @@
     <string name="model_problem_not_model_title">不是可读取的模型</string>
     <string name="model_problem_not_model_detail">Hox 可以打开语音模型 (.gguf) 或词语文件 (.hexwords)。</string>
     <string name="model_problem_wrong_title">不是 Hox 语音模型</string>
-    <string name="model_problem_wrong_detail">这是 GGUF 文件，但不是 Hox 可用的 cohere_v2 语音模型。</string>
+    <string name="model_problem_wrong_detail">这是 GGUF 文件，但不是 Hox 可以使用的语音模型。</string>
     <string name="model_problem_space_title">存储空间不足</string>
     <string name="model_problem_space_detail">此模型需要 %1$.0f MB 可用空间。</string>
     <string name="model_problem_read_title">无法读取文件</string>
@@ -36,7 +36,7 @@
     <string name="model_problem_busy_title">另一个模型正在复制</string>
     <string name="model_problem_busy_detail">请等待该复制完成或取消，然后再试此文件。</string>
     <string name="link_page_title">粘贴链接</string>
-    <string name="link_page_detail">粘贴 GGUF 语音模型的 https 地址。可理解 Google Drive 和 Hugging Face 分享链接。</string>
+    <string name="link_page_detail">粘贴 GGUF 语音模型的 https 地址。Hox 可以理解 Google Drive 和 Hugging Face 的分享链接。</string>
     <string name="link_field_hint">https://…</string>
     <string name="link_paste">粘贴</string>
     <string name="link_download">下载</string>
@@ -64,7 +64,7 @@
     </plurals>
     <string name="words_unsupported_title">无法打开此文件</string>
     <string name="speech_models_yours">你的模型</string>
-    <string name="speech_models_builtin">内置</string>
+    <string name="speech_models_builtin">其他模型</string>
     <string name="speech_models_add">添加模型</string>
     <string name="speech_model_custom_detail">%1$d MB · %2$s</string>
     <string name="speech_model_active">当前模型</string>
@@ -75,6 +75,6 @@
     <string name="speech_model_rename_title">重命名模型</string>
     <string name="speech_model_delete_title">删除模型？</string>
     <string name="speech_model_delete_detail">删除 %1$s，释放此手机上的 %2$d MB。</string>
-    <string name="speech_model_delete_active">这是当前模型。听写将使用内置模型。</string>
+    <string name="speech_model_delete_active">这是当前使用的模型。Hox 将改用手机上的其他模型，或提示您下载一个。</string>
     <string name="clipboard_permission_partial_detail">仅分享所选照片。请选择“允许全部”，Hox 才能看到屏幕截图。</string>
 </resources>

@@ -291,6 +291,14 @@ Java_com_oddbitlab_hox_speech_Parakeet_decode(JNIEnv *env, jobject, jlong handle
         bytes += "\n\x1ftime\t" + std::to_string(us(spent.mel_ms)) + '\t' + std::to_string(us(spent.encode_ms)) +
                  '\t' + std::to_string(us(spent.decode_ms));
     }
+    // The doubt rule's number, as a control line outside the transcript and word rows: the raw-softmax
+    // log-probability of the end-of-text token at the first decode step, the lowest over the run's
+    // pieces. Absent when the engine handed no value over (another model family, an older engine), and
+    // then the doubt rule on the Kotlin side simply does not apply.
+    double eot_first = 0.0;
+    if (transcribe_greedy_logprob(session, &eot_first) == 1) {
+        bytes += "\n\x1flp\t" + std::to_string(eot_first);
+    }
     // JNI's modified UTF-8 is not standard UTF-8 (notably for supplementary code points).
     auto result = env->NewByteArray(static_cast<jsize>(bytes.size()));
     if (result) env->SetByteArrayRegion(result, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte *>(bytes.data()));

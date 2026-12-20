@@ -21,6 +21,7 @@ import javax.net.ssl.HttpsURLConnection
 import com.oddbitlab.hox.problems.HexProblems
 import com.oddbitlab.hox.problems.ProblemArea
 import com.oddbitlab.hox.problems.ProblemLevel
+import com.oddbitlab.hox.update.ModelUpdateJob
 
 /** Whether the phone's network costs nothing per byte, as Android judges it: true on most Wi-Fi, false on mobile data or a
  * metered Wi-Fi (a phone's hotspot), null with no network. Android leaves the network's name and other location details
@@ -29,7 +30,7 @@ internal fun unmeteredNetwork(context: Context): Boolean? {
     val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return null
     return connectivity.getNetworkCapabilities(connectivity.activeNetwork ?: return null)?.let(::unmetered)
 }
-private fun unmetered(capabilities: NetworkCapabilities) = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+internal fun unmetered(capabilities: NetworkCapabilities) = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
     capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_TEMPORARILY_NOT_METERED)
 
 /** A Wi-Fi-first download waits on a network that charges for data, unless the person chose mobile data for it. With
@@ -44,9 +45,9 @@ internal interface OfflineScreen
  * SHA-256 ([small] from setup or Dictation settings, [english] from Labs or, with Labs › Pick the English model for this
  * phone, when Hox is opened). The keyboard never calls it. A wifiFirst download (both models, whoever asked) waits for
  * an unmetered network ([State.WaitingForWifi]) unless the person chooses mobile data. */
-internal class ModelStore private constructor(private val name: String, private val size: Long, private val hash: String,
-                                              private val url: String, private val extension: String,
-                                              internal val wifiFirst: Boolean = false) {
+internal class ModelStore(private val name: String, private val size: Long, private val hash: String,
+                          private val url: String, private val extension: String,
+                          internal val wifiFirst: Boolean = false) {
     companion object {
         /** Whisper small, the default speech model. */
         val small = ModelStore("whisper-small", 190085487L, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
@@ -71,7 +72,8 @@ internal class ModelStore private constructor(private val name: String, private 
     internal class Deleted : Exception()
     private val progress = MutableStateFlow<State>(State.Available)
     val state = progress.asStateFlow()
-    private var running = false
+    /** Volatile so [downloading] can be read lock-free by the other channels' starters (no lock ordering). */
+    @Volatile private var running = false
     private var waiting = false
     private var watching = false
     private var started = 0
@@ -82,55 +84,60 @@ internal class ModelStore private constructor(private val name: String, private 
     private var transferring = -1
     /** The installed file's name, after its SHA-256. */
     internal val fileName get() = "$name-$hash.$extension"
+    internal val partFileName get() = "$name-$hash.part"
     private fun path(context: Context) = File(context.noBackupFilesDir, fileName)
     private fun part(context: Context) = partIn(context.noBackupFilesDir)
-    private fun partIn(dir: File) = File(dir, "$name-$hash.part")
+    private fun partIn(dir: File) = File(dir, partFileName)
     fun installed(context: Context) = installedIn(context.noBackupFilesDir)
     internal fun installedIn(dir: File) = File(dir, fileName).takeIf { it.isFile && it.length() == size }
     /** The download's size, said before it starts. */
     val megabytes get() = ((size + 500_000) / 1_000_000).toInt()
-    /** The file checked against its SHA-256 in this process, so it is hashed once, not at every load. */
-    @Volatile private var checked: File? = null
 
-    /** [installed], once its contents match the pinned SHA-256 (hashed the first time in each process, on the caller's
-     * thread). A file that doesn't is deleted, so its row offers the download again. */
-    fun verified(context: Context) = verifiedIn(context.noBackupFilesDir)
-    internal fun verifiedIn(dir: File): File? {
+    /** [installed], once its contents match the pinned SHA-256 (hashed once, then remembered across processes). A file
+     * that doesn't is deleted, so its row offers the download again. */
+    fun verified(context: Context) = verifiedIn(context.noBackupFilesDir, context)
+    internal fun verifiedIn(dir: File, context: Context? = null): File? {
         val file = installedIn(dir) ?: return null
-        if (checked == file) return file
-        val digest = MessageDigest.getInstance("SHA-256")
-        val ok = runCatching { file.inputStream().use { input -> pump(input) { buffer, count -> digest.update(buffer, 0, count) } } }.isSuccess &&
-            digest.digest().joinToString("") { "%02x".format(it) } == hash
-        if (ok) { checked = file; return file }
+        if (ModelVerification.matches(file, context, size, hash, "model.$name.")) return file
         HexProblems.record(ProblemArea.Storage, ProblemLevel.Error, "speech_model_checksum_failed model=$name")
+        ModelVerification.clear(file, "model.$name.", context)
         synchronized(this) { file.delete(); if (!running) progress.value = State.Available }
         return null
+    }
+
+    /** After a load or decode failed, removes the installed file only when its checksum no longer matches: a failure
+     * for another reason, such as a shortage of memory, is not proof its bytes are wrong and keeps it for the next try. */
+    internal fun removeIfChecksumFailed(dir: File, context: Context? = null) {
+        if (installedIn(dir) != null) verifiedIn(dir, context)
     }
 
     /** Removes the file and any partial download, stopping a transfer in progress; [state] is Available again. */
     @Synchronized fun delete(context: Context) {
         val app = context.applicationContext
-        deleteIn(app.noBackupFilesDir)
+        deleteIn(app.noBackupFilesDir, app)
         forgetMobileData(app)
     }
-    @Synchronized internal fun deleteIn(dir: File) {
+    @Synchronized internal fun deleteIn(dir: File, context: Context? = null) {
         generation++
         // The transfer in progress no longer counts: a download asked for now starts at once, and the old one stops at its
         // next touch of the part file ([owned]), so it never touches the new one's.
         running = false
         waiting = false
-        checked = null
-        File(dir, fileName).delete(); partIn(dir).delete()
+        unwatchNetwork()
+        val file = File(dir, fileName)
+        ModelVerification.clear(file, "model.$name.", context)
+        file.delete(); partIn(dir).delete()
         progress.value = State.Available
     }
-    /** Whether a transfer of the current generation runs. */
+    /** Whether a transfer of the current generation runs. Lock-free: read by the other channels' starters. */
     internal val downloading: Boolean
-        @Synchronized get() = running
+        get() = running
 
     /** Marks a transfer started, returning the [generation] it belongs to. */
     @Synchronized internal fun begin(): Int {
         running = true; waiting = false
         transferring = generation
+        unwatchNetwork()
         return generation
     }
 
@@ -145,6 +152,7 @@ internal class ModelStore private constructor(private val name: String, private 
     /** Whether a transfer of [mine] that just ended was stopped by [delete]. Its own end frees the store; a stopped one
      * clears whatever it wrote last, unless a download asked for since owns the files and the state now. */
     @Synchronized internal fun endedStopped(mine: Int, dir: File): Boolean {
+        unwatchNetwork()
         if (generation == mine) { running = false; return false }
         if (transferring == mine && !waiting) { partIn(dir).delete(); File(dir, fileName).delete(); progress.value = State.Available }
         return true
@@ -164,6 +172,7 @@ internal class ModelStore private constructor(private val name: String, private 
     }
 
     private var network: ConnectivityManager.NetworkCallback? = null
+    private var networkManager: ConnectivityManager? = null
     /** While it waits for Wi-Fi, an unmetered network starts it if a Hox screen is in front (Android closes a backgrounded
      * app's connections; a screen coming to the front checks again). */
     private fun watchNetwork(app: Context) {
@@ -176,6 +185,17 @@ internal class ModelStore private constructor(private val name: String, private 
                 }
             }
         }.also { connectivity.registerDefaultNetworkCallback(it) }
+        networkManager = connectivity
+    }
+
+    /** The Wi-Fi wait is over (the download started, ended or was deleted): unregister so the process is not woken on
+     * every network change for the rest of its life. The next wait registers again. */
+    private fun unwatchNetwork() {
+        val callback = network ?: return
+        network = null
+        val manager = networkManager
+        networkManager = null
+        if (manager != null) runCatching { manager.unregisterNetworkCallback(callback) }
     }
 
     @Synchronized fun refresh(context: Context) {
@@ -211,9 +231,14 @@ internal class ModelStore private constructor(private val name: String, private 
     internal fun startsNow(mobileDataChosen: Boolean, unmetered: Boolean?) = !wifiFirst || !waitsForWifi(mobileDataChosen, unmetered)
 
     @Synchronized fun download(context: Context) {
+        if (this === english && !parakeetSupported()) return
         val app = context.applicationContext
-        if (installed(app) != null) { progress.value = State.Ready; return }
+        if (installed(app) != null) { progress.value = State.Ready; unwatchNetwork(); return }
         if (running) return
+        // One transfer at a time, whichever channel started it: an import or the update download, or the other
+        // built-in model's transfer, refuses this one instead of racing it for free space and part files.
+        if (ModelImportJob.isActive || ModelUpdateJob.isActive ||
+            (if (this === small) english else small).downloading) return
         if (!startsNow(mobileDataChosen(app), unmeteredNetwork(app))) {
             waiting = true; progress.value = State.WaitingForWifi; watchNetwork(app); return
         }

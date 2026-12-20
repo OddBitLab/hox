@@ -52,14 +52,13 @@ class SetupFlowScreenTest {
                     snapshot = snapshot,
                     selectedLayout = null,
                     arabicLayout = false,
-                    clipboardInPasswords = false,
                     photosDenied = false,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
                     onBack = null,
                     accept = {}, microphone = {}, openMicSettings = {},
                     enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {}, setClipboardInPasswords = {},
+                    requestPhotos = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -82,14 +81,13 @@ class SetupFlowScreenTest {
                     snapshot = SetupSnapshot(disclaimerAccepted = true, microphone = true, keyboardEnabled = true, keyboardChosen = true),
                     selectedLayout = null,
                     arabicLayout = false,
-                    clipboardInPasswords = false,
                     photosDenied = false,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
                     onBack = {},
                     accept = {}, microphone = {}, openMicSettings = {},
                     enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {}, setClipboardInPasswords = {},
+                    requestPhotos = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -114,7 +112,6 @@ class SetupFlowScreenTest {
                     snapshot = SetupSnapshot(disclaimerAccepted = true, microphone = true, keyboardEnabled = true, keyboardChosen = true),
                     selectedLayout = selected,
                     arabicLayout = false,
-                    clipboardInPasswords = false,
                     photosDenied = false,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
@@ -122,7 +119,7 @@ class SetupFlowScreenTest {
                     accept = {}, microphone = {}, openMicSettings = {},
                     enableKeyboard = {}, chooseKeyboard = {},
                     chooseLayout = { typing.layout = it; revision++ },
-                    requestPhotos = {}, setClipboardInPasswords = {},
+                    requestPhotos = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {},
                     done = { doneStep = it }, skip = { skippedStep = it },
                 )
@@ -163,7 +160,6 @@ class SetupFlowScreenTest {
                     snapshot = SetupSnapshot(disclaimerAccepted = true, microphone = true, keyboardEnabled = true, keyboardChosen = true),
                     selectedLayout = selected,
                     arabicLayout = false,
-                    clipboardInPasswords = false,
                     photosDenied = false,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
@@ -171,7 +167,7 @@ class SetupFlowScreenTest {
                     accept = {}, microphone = {}, openMicSettings = {},
                     enableKeyboard = {}, chooseKeyboard = {},
                     chooseLayout = { typing.layout = it; revision++ },
-                    requestPhotos = {}, setClipboardInPasswords = {},
+                    requestPhotos = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -192,8 +188,7 @@ class SetupFlowScreenTest {
         assertTrue(backTapped)
     }
 
-    @Test fun photosAndClipboardStepShowsDeniedHintAndPasswordSwitch() {
-        val passwordStates = mutableListOf<Boolean>()
+    @Test fun photosAndClipboardStepShowsDeniedHint() {
         var photosRequested = false
         compose.setContent {
             HexTheme {
@@ -202,7 +197,6 @@ class SetupFlowScreenTest {
                     snapshot = SetupSnapshot(disclaimerAccepted = true, photosAccess = ScreenshotRules.Access.None),
                     selectedLayout = null,
                     arabicLayout = false,
-                    clipboardInPasswords = false,
                     photosDenied = true,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
@@ -210,15 +204,12 @@ class SetupFlowScreenTest {
                     accept = {}, microphone = {}, openMicSettings = {},
                     enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
                     requestPhotos = { photosRequested = true },
-                    setClipboardInPasswords = { passwordStates += it },
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
         }
         compose.onNodeWithText("No problem. You can turn this on later in Settings.").assertIsDisplayed()
         compose.onNodeWithTag("setup-allow-photos").performScrollTo().performClick()
-        compose.onNodeWithTag("setup-clipboard-passwords").performScrollTo().performClick()
         assertTrue(photosRequested)
-        assertEquals(listOf(true), passwordStates)
     }
 }

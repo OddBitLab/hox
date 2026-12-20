@@ -19,9 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.oddbitlab.hox.keyboard.ScreenshotRules
 import com.oddbitlab.hox.speech.ActiveSpeechModel
 import com.oddbitlab.hox.speech.ModelImportJob
-import com.oddbitlab.hox.speech.ModelStoragePage
 import com.oddbitlab.hox.speech.SpeechModelKind
-import com.oddbitlab.hox.speech.StoredSpeechModel
 import java.io.File
 import java.io.FileOutputStream
 import org.junit.Assert.assertTrue
@@ -57,7 +55,6 @@ class Round8ScreenshotTest {
                     snapshot = fixtureSnapshot(step),
                     selectedLayout = null,
                     arabicLayout = false,
-                    clipboardInPasswords = false,
                     photosDenied = false,
                     transfer = if (step == SetupStep.Mox) ModelImportJob.State.Copying(1L, ModelImportJob.Source.Link, "Mox", 118_000_000L, 253_146_688L) else ModelImportJob.State.Idle,
                     partialMoxBytes = if (step == SetupStep.Mox) 80_000_000L else 0L,
@@ -65,7 +62,7 @@ class Round8ScreenshotTest {
                     onBack = if (step.ordinal > 0) ({}) else null,
                     accept = {}, microphone = {}, openMicSettings = {},
                     enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {}, setClipboardInPasswords = {},
+                    requestPhotos = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -79,14 +76,6 @@ class Round8ScreenshotTest {
                 AboutPage("0.3.17", parseChangelog(context.assets.open("changelog/en.txt").bufferedReader().use { it.readText() }),
                     context.assets.open("licenses/credits.txt").bufferedReader().use { it.readText() })
             }
-        }
-        shot("models-$suffix.png") {
-            val root = context.noBackupFilesDir
-            val models = listOf(
-                StoredSpeechModel("mox", "Mox", File(File(root, "custom-models"), "mox.gguf"), 253_146_688L, true, true),
-                StoredSpeechModel("whisper-small", "Whisper Small", File(root, "whisper-small"), 190_085_487L, false, false),
-                StoredSpeechModel("parakeet", "Parakeet English", File(root, "parakeet"), 135_373_280L, false, false))
-            ScreenFrame { ModelStoragePage(models, models.drop(1), {}, {}, {}) }
         }
     }
 

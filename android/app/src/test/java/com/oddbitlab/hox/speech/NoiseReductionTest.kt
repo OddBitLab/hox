@@ -2,6 +2,9 @@ package com.oddbitlab.hox.speech
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -124,5 +127,54 @@ class NoiseReductionTest {
         assertTrue(result.speech)
         assertFalse(result.changed)
         assertTrue(result.pcm.contentEquals(pcm))
+    }
+
+    @Test fun anUnchangedGateReturnsTheInputArrayItself() {
+        val audio = mutableListOf<Short>()
+        silence(1_000, audio)
+        tone(1_000, 300.0, .03, audio)
+        silence(1_000, audio)
+        val pcm = audio.toShortArray()
+        val result = applyNoiseGate(pcm, pcm.size, intArrayOf(16_000, 32_000))
+        assertTrue(result.speech)
+        assertFalse(result.changed)
+        assertSame(pcm, result.pcm)
+    }
+
+    @Test fun aChangedGateReturnsAnIdenticalGatedCopy() {
+        val audio = mutableListOf<Short>()
+        silence(500, audio)
+        tone(1_000, 300.0, .03, audio)
+        noise(1_500, .02, audio)
+        val pcm = audio.toShortArray()
+        val original = pcm.copyOf()
+        val result = applyNoiseGate(pcm, pcm.size, intArrayOf(8_000, 24_000))
+        assertTrue(result.changed)
+        assertNotSame(pcm, result.pcm)
+        assertArrayEquals(original, pcm)
+        val expected = original.copyOf()
+        expected.fill(0, 24_000, expected.size)
+        assertArrayEquals(expected, result.pcm)
+    }
+
+    @Test fun harmonicNoiseOutsideTheSegmentsIsMuted() {
+        // Measured with the real model: a guard that keeps harmonic stretches outside
+        // the VAD segments let the model invent text from pink noise, fans, rings and melodies (14/150 report-half
+        // recordings, words timestamped inside the noise stretch) while keeping no additional quiet words, so the
+        // gate mutes by loudness only — harmonics alone never protect a stretch outside the segments.
+        val audio = mutableListOf<Short>()
+        tone(1_000, 300.0, .03, audio)
+        for (f in listOf(262.0, 330.0, 392.0, 523.0)) {
+            repeat(250 * 16) { i ->
+                val s = sin(2 * PI * f * i / 16_000) + sin(2 * PI * 2 * f * i / 16_000) / 2 + sin(2 * PI * 3 * f * i / 16_000) / 3
+                audio += (s * .02 * 32768 / 1.8).toInt().toShort()
+            }
+        }
+        val pcm = audio.toShortArray()
+        val result = applyNoiseGate(pcm, pcm.size, intArrayOf(0, 16_000))
+        assertTrue(result.speech)
+        assertTrue(result.changed)
+        assertTrue(result.pcm.copyOfRange(0, 16_000).contentEquals(pcm.copyOfRange(0, 16_000)))
+        assertTrue(result.pcm.copyOfRange(16_000, pcm.size).all { it == 0.toShort() })
     }
 }

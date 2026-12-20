@@ -5,14 +5,17 @@ package com.oddbitlab.hox.keyboard
  * deletes what is selected, or nothing. A press that moved more than [cancel] left types no delete. */
 internal class DeleteGesture(private val start: Float, private val step: Float, private val cancel: Float, private val stillSlop: Float) {
     private var originX = 0f
+    private var originY = 0f
     private var farthest = 0f
     private var moved = 0f
-    fun down(x: Float) { originX = x; farthest = 0f; moved = 0f }
-    /** How many words the finger asks for now. */
-    fun move(x: Float): Int {
+    fun down(x: Float, y: Float = 0f) { originX = x; originY = y; farthest = 0f; moved = 0f }
+    /** How many words the finger asks for now. [y] counts towards how far the finger has drifted:
+     * a press that leaves the key upward stops repeating and is no tap on the lift, as a letter key's does. */
+    fun move(x: Float, y: Float = 0f): Int {
         val distance = originX - x
-        farthest = maxOf(farthest, distance)
-        moved = maxOf(moved, kotlin.math.abs(distance))
+        val drift = maxOf(kotlin.math.abs(distance), kotlin.math.abs(y - originY))
+        farthest = maxOf(farthest, drift)
+        moved = maxOf(moved, drift)
         return if (distance < start) 0 else ((distance - start) / step).toInt() + 1
     }
     /** Held still enough to repeat (Gboard stops repeating once the finger moves). */
@@ -40,11 +43,38 @@ internal class DeleteSlide(private val target: KeyboardTextTarget, cursor: Int, 
     }
 
     companion object {
+        /** BreakIterator is expensive to make and safe to reuse after setText, but not across threads. It is keyed by
+         * the default locale it was made for, exactly as a fresh getCharacterInstance() would be. */
+        private class CharacterBreaks(val locale: java.util.Locale, val iterator: java.text.BreakIterator)
+        private val characterBreaks = object : ThreadLocal<CharacterBreaks>() {
+            override fun initialValue(): CharacterBreaks {
+                val locale = java.util.Locale.getDefault()
+                return CharacterBreaks(locale, java.text.BreakIterator.getCharacterInstance(locale))
+            }
+        }
+        private fun asciiEnding(before: String): Boolean {
+            val last = before[before.length - 1]
+            return last.code < 128 && (before.length == 1 || before[before.length - 2].code < 128)
+        }
         /** The UTF-16 length of the last character of [before] as people see it (a grapheme cluster). */
         fun lastCharacter(before: String): Int {
             if (before.isEmpty()) return 0
-            val it = java.text.BreakIterator.getCharacterInstance().apply { setText(before) }
+            // An ASCII pair never joins backwards, except the one CRLF pair: the common delete needs no iterator.
+            val last = before[before.length - 1]
+            if (asciiEnding(before)) return if (last == '\n' && before.length > 1 && before[before.length - 2] == '\r') 2 else 1
+            val locale = java.util.Locale.getDefault()
+            val existing = characterBreaks.get()
+            val breaks = if (existing != null && existing.locale == locale) existing
+                else CharacterBreaks(locale, java.text.BreakIterator.getCharacterInstance(locale)).also { characterBreaks.set(it) }
+            val it = breaks.iterator.apply { setText(before) }
             return before.length - it.preceding(before.length)
+        }
+        /** [lastCharacter] of at most the last [limit] UTF-16 units of [before]. The ASCII answer needs no copy of them. */
+        fun lastCharacter(before: String, limit: Int): Int {
+            if (before.length <= limit) return lastCharacter(before)
+            val last = before[before.length - 1]
+            if (asciiEnding(before)) return if (last == '\n' && before[before.length - 2] == '\r') 2 else 1
+            return lastCharacter(before.substring(before.length - limit))
         }
         /** Cumulative UTF-16 lengths of the last words of [before], nearest first. */
         fun wordLengths(before: String): IntArray {

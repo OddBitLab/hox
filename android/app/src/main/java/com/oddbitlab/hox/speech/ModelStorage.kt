@@ -1,13 +1,217 @@
 package com.oddbitlab.hox.speech
 
 import android.content.Context
+import android.os.Process
+import com.oddbitlab.hox.problems.HexProblems
+import com.oddbitlab.hox.problems.ProblemArea
+import com.oddbitlab.hox.problems.ProblemLevel
+import com.oddbitlab.hox.typing.TypingModel
+import com.oddbitlab.hox.typing.TypingPreferences
+import com.oddbitlab.hox.update.ModelUpdateJob
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class StoredSpeechModel(val id: String, val name: String, val file: File, val sizeBytes: Long,
                                       val active: Boolean, val custom: Boolean)
 
 internal object ModelStorage {
     const val CUSTOM_DIR = "custom-models"
+    private const val HOUR_MS = 60L * 60L * 1000L
+    private const val DAY_MS = 24L * HOUR_MS
+    private const val WEEK_MS = 7L * DAY_MS
+    private const val ABANDONED_PART_MS = 14L * DAY_MS
+    internal const val MAX_FORWARD_JUMP_MS = 14L * DAY_MS
+    private val OLD_PINNED_MODEL_RE = Regex("^(whisper-small|parakeet-tdt_ctc-110m)-[0-9a-f]{64}\\.(bin|gguf|part)$")
+    private val ORPHAN_CUSTOM_GGUF_RE = Regex("^custom-[0-9a-f]{16}\\.gguf$")
+    private val cleanedOnce = AtomicBoolean(false)
+
+    /** Any model transfer running in this process, whichever channel started it: the four starters refuse a
+     * second one, and the cleanup never deletes under one. Lock-free on purpose: the starters call it while
+     * holding their own channel's monitor, so it must take no other channel's lock. */
+    internal fun transferActive(): Boolean =
+        ModelImportJob.isActive || ModelUpdateJob.isActive || ModelStore.small.downloading || ModelStore.english.downloading
+
+    /** Runs [cleanLeftovers] once per process off the main thread at background priority. */
+    fun cleanLeftoversAsync(context: Context) {
+        if (!cleanedOnce.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        Thread({
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+            runCleanupSafely(app) { cleanLeftovers(app) }
+        }, "Hox storage cleanup").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }.start()
+    }
+
+    internal fun runCleanupSafely(context: Context, action: () -> Unit) {
+        runCatching(action).onFailure {
+            runCatching {
+                HexProblems.record(context, ProblemArea.Storage, ProblemLevel.Error, "storage_cleanup_failed", it)
+            }
+        }
+    }
+
+    internal fun isClockSane(now: Long, installTime: Long, lastGoodTime: Long): Boolean {
+        if (now <= 0L) return false
+        if (installTime > 0L && now < installTime) return false
+        if (lastGoodTime > 0L && (now < lastGoodTime || now - lastGoodTime > MAX_FORWARD_JUMP_MS)) return false
+        return true
+    }
+
+    internal fun isOlderThan(file: File, now: Long, thresholdMs: Long): Boolean {
+        val modified = file.lastModified()
+        if (modified <= 0L || modified > now) return false
+        return now - modified > thresholdMs
+    }
+
+    private fun readPositiveLong(file: File): Long? =
+        runCatching { file.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull()?.takeIf { it > 0L } }.getOrNull()
+
+    /** Removes obsolete pinned model files, abandoned temp/partial downloads, unused unpacked typing packs, and stale
+     * cache files. Never deletes user data, active or rollback models, or recent resumable downloads — the one
+     * exception is the orphaned imported-words file no screen can read or delete any more. */
+    fun cleanLeftovers(context: Context, now: Long = System.currentTimeMillis()) {
+        val app = context.applicationContext
+        val typing = TypingPreferences(app)
+        val speech = SpeechPreferences(app)
+        val keepTyping = {
+            val activeLayout = typing.layout?.takeIf { !it.labs || typing.arabicLayout } ?: speech.spoken.layout ?: Spoken.English
+            buildSet {
+                add(activeLayout.layoutCode)
+                typing.secondLanguage?.layoutCode?.let(::add)
+            }
+        }
+        val activeTransfer = ::transferActive
+        val store = ModelCleanupStore(app)
+        val installTime = runCatching {
+            app.packageManager.getPackageInfo(app.packageName, 0).let { maxOf(it.firstInstallTime, it.lastUpdateTime) }
+        }.getOrDefault(0L)
+        val clockSane = isClockSane(now, installTime, store.lastGoodTime)
+        cleanLeftoversIn(
+            noBackupFilesDir = app.noBackupFilesDir,
+            cacheDir = app.cacheDir,
+            knownCustomFiles = CustomModels.rawFileNames(app),
+            moxInstalledSize = Mox.installed(app)?.size,
+            transferActive = activeTransfer,
+            keepTypingLanguages = keepTyping,
+            clockSane = clockSane,
+            now = now,
+            filesDir = app.filesDir,
+        )
+        // A forward jump (or a long gap between launches) skips age-based deletions once, then becomes the new
+        // reference, so cleanup is not disabled forever. A clock that went backwards never moves the reference.
+        if (clockSane || nextLastGoodTime(now, installTime, store.lastGoodTime)) store.lastGoodTime = now
+    }
+
+    internal fun nextLastGoodTime(now: Long, installTime: Long, lastGoodTime: Long): Boolean =
+        now > 0L && (installTime <= 0L || now >= installTime) && now >= lastGoodTime
+
+    internal fun cleanLeftoversIn(
+        noBackupFilesDir: File,
+        cacheDir: File,
+        knownCustomFiles: Set<String>?,
+        moxInstalledSize: Long?,
+        transferActive: () -> Boolean,
+        keepTypingLanguages: Set<String>,
+        clockSane: Boolean = true,
+        now: Long = System.currentTimeMillis(),
+    ) = cleanLeftoversIn(noBackupFilesDir, cacheDir, knownCustomFiles, moxInstalledSize, transferActive, { keepTypingLanguages }, clockSane, now)
+
+    internal fun cleanLeftoversIn(
+        noBackupFilesDir: File,
+        cacheDir: File,
+        knownCustomFiles: Set<String>?,
+        moxInstalledSize: Long?,
+        transferActive: () -> Boolean,
+        keepTypingLanguages: () -> Set<String>,
+        clockSane: Boolean = true,
+        now: Long = System.currentTimeMillis(),
+        filesDir: File? = null,
+    ) {
+        // The word-list import went away with the new settings layout: no screen reads the saved list or
+        // deletes it, so the leftover file is removed here, off the main thread like every other leftover.
+        // Nothing writes it again, so the first cleanup after the update removes it and later runs find
+        // nothing. Never any other file in filesDir.
+        if (filesDir != null) removeImportedWordsLeftover(filesDir)
+
+        val currentPinned = setOf(
+            ModelStore.small.fileName, ModelStore.small.partFileName,
+            ModelStore.english.fileName, ModelStore.english.partFileName,
+        )
+        noBackupFilesDir.listFiles().orEmpty().forEach { file ->
+            if (file.isFile && OLD_PINNED_MODEL_RE.matches(file.name) && file.name !in currentPinned) file.delete()
+        }
+
+        if (!transferActive()) run customCleanup@{
+            val customDir = customDirectory(noBackupFilesDir)
+            val partPrefix = ModelLinkDownload.PART_PREFIX
+            val partSuffix = ModelLinkDownload.PART_SUFFIX
+            val sizeSuffix = ModelLinkDownload.SIZE_SUFFIX
+            val moxPartName = ModelLinkDownload.partFileName(Mox.URL)
+            val moxSizeFile = File(customDir, ModelLinkDownload.sizeFileName(Mox.URL))
+            val files = customDir.listFiles().orEmpty()
+            val liveParts = HashSet<String>()
+            files.forEach { file ->
+                if (!file.isFile) return@forEach
+                val name = file.name
+                when {
+                    name.startsWith(CustomModels.URI_IMPORT_PREFIX) && name.endsWith(CustomModels.URI_IMPORT_SUFFIX) &&
+                        clockSane && isOlderThan(file, now, HOUR_MS) -> {
+                        if (transferActive()) return@customCleanup
+                        file.delete()
+                    }
+                    name.startsWith(partPrefix) && name.endsWith(partSuffix) -> {
+                        // Only delete Mox's partial when its size or remembered total matches the installed Mox file;
+                        // a different total could be a resumable update download at the same URL.
+                        val isMoxLeftover = moxInstalledSize != null && name == moxPartName &&
+                            (file.length() == moxInstalledSize || readPositiveLong(moxSizeFile) == moxInstalledSize)
+                        val isAbandoned = clockSane && isOlderThan(file, now, ABANDONED_PART_MS)
+                        if (isMoxLeftover || isAbandoned) {
+                            if (transferActive()) return@customCleanup
+                            file.delete()
+                            File(customDir, name.removeSuffix(partSuffix) + sizeSuffix).delete()
+                        } else liveParts += name.removeSuffix(partSuffix)
+                    }
+                    knownCustomFiles != null && ORPHAN_CUSTOM_GGUF_RE.matches(name) &&
+                        name !in knownCustomFiles && clockSane && isOlderThan(file, now, DAY_MS) -> {
+                        if (transferActive()) return@customCleanup
+                        file.delete()
+                    }
+                }
+            }
+            files.forEach { file ->
+                if (file.isFile && file.name.startsWith(partPrefix) && file.name.endsWith(sizeSuffix) &&
+                    file.name.removeSuffix(sizeSuffix) !in liveParts) {
+                    if (transferActive()) return@customCleanup
+                    file.delete()
+                }
+            }
+        }
+
+        TypingModel.keepExtracted(noBackupFilesDir, keepTypingLanguages)
+
+        if (clockSane) {
+            File(cacheDir, "words-in").listFiles().orEmpty().forEach { file ->
+                if (file.isFile && isOlderThan(file, now, DAY_MS)) file.delete()
+            }
+            File(cacheDir, "words-out").listFiles().orEmpty().forEach { file ->
+                if (!file.isFile) return@forEach
+                if ((file.name.endsWith(".part") && isOlderThan(file, now, DAY_MS)) || isOlderThan(file, now, WEEK_MS)) file.delete()
+            }
+            File(cacheDir, "problem-reports").listFiles().orEmpty().forEach { file ->
+                if (file.isFile && isOlderThan(file, now, WEEK_MS)) file.delete()
+            }
+        }
+    }
+
+    /** The leftover of the removed word-list import: `filesDir/imported-words.txt`, and the temp file a
+     * stopped save could leave behind. No screen reads or deletes the list any more, so the cleanup
+     * removes it; every other file in filesDir stays. */
+    internal fun removeImportedWordsLeftover(filesDir: File) {
+        File(filesDir, "imported-words.txt").delete()
+        File(filesDir, "imported-words.tmp").delete()
+    }
 
     fun customDirectory(noBackupFilesDir: File) = File(noBackupFilesDir, CUSTOM_DIR)
 
@@ -66,6 +270,9 @@ internal object ModelStorage {
 
 internal class ModelCleanupStore(context: Context) {
     private val prefs = context.getSharedPreferences("modelCleanup", Context.MODE_PRIVATE)
+    var lastGoodTime: Long
+        get() = prefs.getLong("lastGoodTime", 0L)
+        set(value) = prefs.edit().putLong("lastGoodTime", value).apply()
     fun markLoaded(id: String) = prefs.edit().putBoolean("loaded.$id", true).apply()
     fun loaded(id: String) = prefs.getBoolean("loaded.$id", false)
     fun markOffered(id: String) = prefs.edit().putBoolean("offered.$id", true).apply()

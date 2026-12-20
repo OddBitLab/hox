@@ -137,7 +137,6 @@ internal object KeyboardMetrics {
     /** The Hox key's circle when pressed or dictating, and the recording bar's height. */
     const val PILL = 34f
     const val MARK = 24f
-    const val MENU_ROWS = 4
     /** A slide on space moves the cursor one character after this much travel, then one more each step
      * (Gboard: about 45 px and 33 px on a 2.625 density Pixel 8). */
     const val CURSOR_START = 17f

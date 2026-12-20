@@ -43,27 +43,32 @@ internal class EmojiQuery(private val changed: (String) -> Unit, private val don
     private companion object { const val MAX = 40 }
 }
 
-/** The bundled emoji search index, read once and lazily on [background] the first time a search opens; a failed read
- * behaves as an empty index and is never retried. */
+/** The bundled emoji search indexes, read once and lazily on [background] the first time a search opens; a
+ * failed read behaves as an empty index and is never retried. */
 internal class EmojiSearchIndex(private val assets: AssetManager, private val background: Executor) {
     @Volatile var index: EmojiSearch? = null
+        private set
+    @Volatile var french: EmojiSearch? = null
         private set
     @Volatile private var requested = false
 
     fun load(ready: () -> Unit) {
         synchronized(this) { if (requested) return; requested = true }
         background.execute {
-            index = try {
-                // Only what this platform can draw, as EmojiWords: minSdk 31 stops at Emoji 13.1.
-                val paint = Paint()
-                assets.open(EmojiSearch.ASSET).bufferedReader(Charsets.UTF_8).use {
-                    EmojiSearch.parse(it.lineSequence()) { emoji -> paint.hasGlyph(emoji) }
-                }
-            } catch (_: IOException) {
-                EmojiSearch.parse(emptySequence())
-            }
+            // Only what this platform can draw, as EmojiWords: minSdk 31 stops at Emoji 13.1.
+            val paint = Paint()
+            index = read(EmojiSearch.ASSET, paint)
+            french = read(EmojiSearch.ASSET_FR, paint)
             ready()
         }
+    }
+
+    private fun read(asset: String, paint: Paint): EmojiSearch = try {
+        assets.open(asset).bufferedReader(Charsets.UTF_8).use {
+            EmojiSearch.parse(it.lineSequence()) { emoji -> paint.hasGlyph(emoji) }
+        }
+    } catch (_: IOException) {
+        EmojiSearch.parse(emptySequence())
     }
 }
 
@@ -83,6 +88,25 @@ internal fun searchBoost(recent: List<String>): (String) -> Float {
     val everyday = EmojiSearch.EVERYDAY.toSet()
     return { maxOf(at[it] ?: 0f, if (it in everyday) 0.5f else 0f) }
 }
+
+/** The search's results for [text]: an empty query offers the starters; a French typing language searches the
+ * French index first and falls back to the English one when nothing French matches; every other language
+ * keeps the English index alone. */
+internal fun emojiResults(english: EmojiSearch?, french: EmojiSearch?, text: String, recent: List<String>,
+                          count: Int, frenchTyping: Boolean): List<String> {
+    if (english == null) return emptyList()
+    val boost = searchBoost(recent)
+    return when {
+        text.isBlank() -> emojiStarters(recent, if (frenchTyping && french != null) french else english, count)
+        frenchTyping && french != null -> french.search(text, count, boost).ifEmpty { english.search(text, count, boost) }
+        else -> english.search(text, count, boost)
+    }
+}
+
+/** A result's spoken name: the app's language's index first — French names for a French app —, the other
+ * index's when the first has no name for that emoji. */
+internal fun emojiName(english: EmojiSearch?, french: EmojiSearch?, emoji: String, frenchApp: Boolean): String? =
+    if (frenchApp) french?.name(emoji) ?: english?.name(emoji) else english?.name(emoji)
 
 /** The emoji panel's search: the results in two rows above the field, where the panel's extra height is, and the field
  * in the strip's place, with the keys below it typing into it. [pick] inserts an emoji into the app's field; [close]
@@ -136,7 +160,10 @@ internal class EmojiSearchView(context: Context, ink: Int, quiet: Int, fill: Int
             addView(FrameLayout(context).apply {
                 contentDescription = context.getString(R.string.emoji_search_close); isFocusable = true
                 setOnClickListener { close() }
-                addView(ImageView(context).apply { setImageResource(R.drawable.ic_cancel); imageTintList = ColorStateList.valueOf(quiet) },
+                addView(ImageView(context).apply {
+                    setImageResource(R.drawable.ic_cancel); imageTintList = ColorStateList.valueOf(quiet)
+                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
                     FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER))
             }, LayoutParams(dp(40f), dp(40f)))
         }
@@ -185,11 +212,15 @@ internal class EmojiSearchBar(context: Context, quiet: Int, fill: Int, open: () 
         val pill = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12f), 0, dp(12f), 0)
             background = GradientDrawable().apply { cornerRadius = dp(18f).toFloat(); setColor(fill) }
-            addView(ImageView(context).apply { setImageResource(R.drawable.ic_action_search); imageTintList = ColorStateList.valueOf(quiet) },
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_action_search); imageTintList = ColorStateList.valueOf(quiet)
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
                 LinearLayout.LayoutParams(dp(20f), dp(20f)))
             addView(TextView(context).apply {
                 text = context.getString(R.string.emoji_search_hint); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f); useInter(450)
                 setTextColor(quiet); includeFontPadding = false
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8f) })
         }
         addView(pill, LayoutParams(-1, dp(36f), Gravity.CENTER_VERTICAL).apply { leftMargin = dp(8f); rightMargin = dp(8f) })

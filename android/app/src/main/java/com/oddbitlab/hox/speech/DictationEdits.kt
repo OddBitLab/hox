@@ -1,5 +1,6 @@
 package com.oddbitlab.hox.speech
 
+import java.text.Normalizer
 import java.util.Locale
 
 /** A word as people read it: letters and digits, with apostrophes inside it ("don't"), and where it sits in
@@ -26,13 +27,26 @@ internal object DictationText {
     }
 
     /** How two words compare: lowercased, with a curly apostrophe made straight. */
-    fun key(word: String) = word.lowercase(Locale.ROOT).replace('’', '\'')
+    fun key(word: String) = Normalizer.normalize(word, Normalizer.Form.NFC)
+        .lowercase(Locale.ROOT).replace('’', '\'')
 
     /** A phrase's word keys joined by single spaces. */
     fun phraseKey(phrase: String) = words(phrase).joinToString(" ") { key(it.text) }
 
     /** Letters and digits only, lowercased, so spacing and punctuation don't count. */
-    fun letters(text: String) = text.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
+    fun letters(text: String) = Normalizer.normalize(text, Normalizer.Form.NFC)
+        .lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
+
+    /** Lowercased and without accents, for sound and number-word comparisons only. */
+    fun folded(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD)
+        .lowercase(Locale.ROOT).filterNot(::isMark)
+
+    /** The only word separators a learned fix can match again: plain horizontal space, or a hyphen. */
+    fun separator(gap: String): String? {
+        if (gap.isNotEmpty() && gap.all { it == ' ' || it == '\t' }) return " "
+        val inner = gap.trim(' ', '\t')
+        return if (inner.length == 1 && inner[0] in "-‐‑‒–—−") "-" else null
+    }
 
     /** A combining mark that continues the word before it, never a word on its own. */
     fun isMark(c: Char) = when (Character.getType(c)) {
@@ -59,6 +73,109 @@ internal object DictationText {
 internal class WordHunk(val old: IntRange, val new: IntRange) {
     val oldCount get() = old.last - old.first + 1
     val newCount get() = new.last - new.first + 1
+}
+
+/** English and French number words as values, so a formatting correction ("twenty one" to "21")
+ * can be a fix without knowing which language produced it. This is a small grammar for cardinal
+ * numbers, not a word-specific replacement list. */
+internal object DictationNumbers {
+    private val englishUnits = mapOf("zero" to 0, "one" to 1, "two" to 2, "three" to 3, "four" to 4,
+        "five" to 5, "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10,
+        "eleven" to 11, "twelve" to 12, "thirteen" to 13, "fourteen" to 14, "fifteen" to 15,
+        "sixteen" to 16, "seventeen" to 17, "eighteen" to 18, "nineteen" to 19)
+    private val englishTens = mapOf("twenty" to 20, "thirty" to 30, "forty" to 40, "fifty" to 50,
+        "sixty" to 60, "seventy" to 70, "eighty" to 80, "ninety" to 90)
+    private val frenchUnits = mapOf("zero" to 0, "un" to 1, "une" to 1, "deux" to 2, "trois" to 3,
+        "quatre" to 4, "cinq" to 5, "six" to 6, "sept" to 7, "huit" to 8, "neuf" to 9,
+        "dix" to 10, "onze" to 11, "douze" to 12, "treize" to 13, "quatorze" to 14,
+        "quinze" to 15, "seize" to 16)
+    private val frenchTens = mapOf("vingt" to 20, "trente" to 30, "quarante" to 40,
+        "cinquante" to 50, "soixante" to 60)
+
+    /** The value of digits or a cardinal number phrase, or null when the words are not one. */
+    fun value(text: String): Int? {
+        val trimmed = text.trim()
+        if (trimmed.isNotEmpty() && trimmed.all(Char::isDigit)) return trimmed.toIntOrNull()
+        val words = DictationText.folded(trimmed)
+            .replace('-', ' ').replace('’', ' ').replace('\'', ' ')
+            .split(Regex("\\s+")).filter(String::isNotEmpty)
+        if (words.isEmpty()) return null
+        return english(words) ?: french(words)
+    }
+
+    /** Whether a word or phrase is a cardinal number or one of the small homophones a recognizer writes for a digit. */
+    fun numberLike(text: String) = value(text) != null || looseDigit(text) != null
+
+    /** Whether two spellings are the same number ("twenty one" and "21", or a small homophone like "for" and "4"). */
+    fun equivalent(a: String, b: String): Boolean {
+        val x = value(a)
+        val y = value(b)
+        if (x != null && x == y) return true
+        val looseX = looseDigit(a)
+        val looseY = looseDigit(b)
+        return looseX != null && looseX == looseY
+    }
+
+    /** A single digit's loose spoken form, including the common English homophones a recognizer writes. */
+    private fun looseDigit(text: String): Int? {
+        val word = DictationText.folded(text.trim())
+        if (word.length == 1 && word[0].isDigit()) return word[0] - '0'
+        val loose = listOf(
+            setOf("zero"), setOf("one", "won"), setOf("two", "to", "too"), setOf("three", "tree"),
+            setOf("four", "for", "fore"), setOf("five"), setOf("six"), setOf("seven"),
+            setOf("eight", "ate"), setOf("nine"))
+        return loose.indexOfFirst { word in it }.takeIf { it >= 0 }
+    }
+
+    private fun english(words: List<String>): Int? {
+        var total = 0
+        var current = 0
+        var seen = false
+        for (word in words) {
+            when {
+                englishUnits.containsKey(word) -> { current += englishUnits.getValue(word); seen = true }
+                englishTens.containsKey(word) -> { current += englishTens.getValue(word); seen = true }
+                word == "and" && seen -> {}
+                word == "hundred" && seen -> current = maxOf(1, current) * 100
+                word == "thousand" && seen -> { total += maxOf(1, current) * 1000; current = 0 }
+                else -> return null
+            }
+            if (total + current > 999_999) return null
+        }
+        return if (seen) total + current else null
+    }
+
+    /** Only the plural spellings of the score and hundred lose their final s; ordinary units such as
+     * "trois" keep theirs. */
+    private fun frenchPlural(word: String) = when (word) {
+        "vingts" -> "vingt"
+        "cents" -> "cent"
+        else -> word
+    }
+
+    private fun french(words: List<String>): Int? {
+        var total = 0
+        var current = 0
+        var seen = false
+        var i = 0
+        while (i < words.size) {
+            val word = frenchPlural(words[i])
+            when {
+                word == "quatre" && i + 1 < words.size && frenchPlural(words[i + 1]) == "vingt" -> {
+                    current += 80; seen = true; i++
+                }
+                frenchUnits.containsKey(word) -> { current += frenchUnits.getValue(word); seen = true }
+                frenchTens.containsKey(word) -> { current += frenchTens.getValue(word); seen = true }
+                word == "et" && seen -> {}
+                word == "cent" && seen -> current = maxOf(1, current) * 100
+                word == "mille" && seen -> { total += maxOf(1, current) * 1000; current = 0 }
+                else -> return null
+            }
+            if (total + current > 999_999) return null
+            i++
+        }
+        return if (seen) total + current else null
+    }
 }
 
 internal object DictationWordDiff {
@@ -125,6 +242,10 @@ internal class DictationEdit(val outcome: DictationOutcome, val pairs: List<Dict
 internal object DictationEdits {
     const val maxWords = 400
     const val maxPairWords = 3
+    /** Spoken cardinal numbers can be longer than ordinary fixes ("two thousand twenty four"). */
+    const val maxNumberWords = 6
+    /** A punctuation-only compound may be a little longer than an ordinary pair ("state of the art"). */
+    private const val maxHyphenWords = 4
 
     /** iPhone Hox's DictationEditClassifier: kept, edited with plausible word pairs, rewritten, deleted or
      * undone. Null when there is nothing to judge (no words, or far too long). */
@@ -140,37 +261,25 @@ internal object DictationEdits {
         // Words typed before or after the dictation are new writing, not a fix of it (iOS trims these edges).
         val hunks = all.filterNot { it.old.isEmpty() && !it.new.isEmpty() &&
             (it.old.first == 0 || it.old.first == insertedWords.size) }
-        val heardWords = heard?.let { DictationText.words(it).map(::wordText) }.orEmpty().ifEmpty { insertedWords }
+        val parsedHeard = heard?.let(DictationText::words).orEmpty()
+        val heardWords = parsedHeard.ifEmpty { ins }
+        val heardText = if (parsedHeard.isEmpty()) inserted else heard.orEmpty()
+        val alignment = HeardAlignment(heardWords, heardText, ins, inserted)
+        val punctuationTouched = BooleanArray(ins.size)
+        val learnedPairs = wordPairs(hunks, ins, inserted, finalWords, final, alignment)
+        val hyphenPairs = punctuationPairs(hunks, ins, inserted, finalWords, final, alignment, punctuationTouched)
+        val pairs = learnedPairs + hyphenPairs
         // The kept words are judged even when nothing changed, so a fix that would have changed them is
         // contradicted by every dictation the person left alone.
-        if (hunks.isEmpty())
+        if (hunks.isEmpty() && pairs.isEmpty())
             return DictationEdit(DictationOutcome.Kept, wordCount = ins.size,
-                keptHeard = HeardAlignment(heardWords, insertedWords).keptRuns(hunks, ins.size))
+                keptHeard = alignment.keptRuns(hunks, ins.size, punctuationTouched))
 
-        val changed = hunks.sumOf { maxOf(it.oldCount, it.newCount) }
-        if (changed > maxOf(1, ins.size / 2))
+        val changed = hunks.sumOf { maxOf(it.oldCount, it.newCount) } + hyphenPairs.size
+        val plausibleCost = hunks.sumOf { correctionCost(it, ins, inserted, finalWords, final) } + hyphenPairs.size
+        if (plausibleCost > maxOf(1, ins.size / 2))
             return DictationEdit(DictationOutcome.Rewritten, wordCount = ins.size, changedWords = changed)
-
-        val alignment = HeardAlignment(heardWords, insertedWords)
-        val startsSentence = insertedWords.firstOrNull()?.firstOrNull()?.isUpperCase() == true
-        val pairs = ArrayList<DictationEditPair>()
-        for (hunk in hunks) {
-            if (hunk.old.isEmpty() || hunk.new.isEmpty() || hunk.oldCount > maxPairWords || hunk.newCount > maxPairWords) continue
-            val insertedText = insertedWords.subList(hunk.old.first, hunk.old.last + 1).joinToString(" ")
-            var meantText = finalWords.subList(hunk.new.first, hunk.new.last + 1).joinToString(" ") { it.text }
-            val heardText = alignment.heard(hunk.old) ?: insertedText
-            // Alignment can fold a long spoken number ("one hundred and twenty five") onto one word ("125"):
-            // a fix never carries more than three words a side.
-            if (DictationText.words(heardText).size > maxPairWords || DictationText.words(meantText).size > maxPairWords) continue
-            if (!plausible(insertedText, meantText) && !plausible(heardText, meantText)) continue
-            val sentenceStart = if (hunk.new.first == 0) startsSentence
-                else startsSentence(finalWords[hunk.new.first], final)
-            meantText = sentenceCapital(meantText, sentenceStart)
-            if (meantText == insertedText) continue
-            val (before, after) = alignment.around(hunk.old, insertedWords)
-            pairs += DictationEditPair(heardText, insertedText, meantText).around(before, after)
-        }
-        return DictationEdit(DictationOutcome.Edited, pairs, ins.size, changed, alignment.keptRuns(hunks, ins.size))
+        return DictationEdit(DictationOutcome.Edited, pairs, ins.size, changed, alignment.keptRuns(hunks, ins.size, punctuationTouched))
     }
 
     /** A dictation removed and dictated again soon after: the second one's words that came out differently, when
@@ -183,41 +292,274 @@ internal object DictationEdits {
         if (next.isEmpty() || next.size > maxWords * 2)
             return DictationEdit(DictationOutcome.Redictated, wordCount = old.size, changedWords = old.size)
         val hunks = DictationWordDiff.hunks(oldWords.map(DictationText::key), next.map { DictationText.key(it.text) })
-        val changed = hunks.sumOf { maxOf(it.oldCount, it.newCount) }
-        if (changed > maxOf(1, old.size / 2))
-            return DictationEdit(DictationOutcome.Redictated, wordCount = old.size, changedWords = changed)
+        val parsedHeard = previousHeard?.let(DictationText::words).orEmpty()
+        val heardWords = parsedHeard.ifEmpty { old }
+        val heardText = if (parsedHeard.isEmpty()) previousInserted else previousHeard.orEmpty()
+        val alignment = HeardAlignment(heardWords, heardText, old, previousInserted)
+        val learnedPairs = wordPairs(hunks, old, previousInserted, next, nextInserted, alignment)
+        val hyphenPairs = punctuationPairs(hunks, old, previousInserted, next, nextInserted, alignment, BooleanArray(old.size))
+        val pairs = learnedPairs + hyphenPairs
+        val changed = hunks.sumOf { maxOf(it.oldCount, it.newCount) } + hyphenPairs.size
+        val plausibleCost = hunks.sumOf { correctionCost(it, old, previousInserted, next, nextInserted) } + hyphenPairs.size
+        val pairOutput = if (plausibleCost > maxOf(1, old.size / 2)) emptyList() else pairs
+        return DictationEdit(DictationOutcome.Redictated, pairOutput, old.size, changed)
+    }
 
-        val heardWords = previousHeard?.let { DictationText.words(it).map(::wordText) }.orEmpty().ifEmpty { oldWords }
-        val alignment = HeardAlignment(heardWords, oldWords)
-        val startsSentence = next.firstOrNull()?.text?.firstOrNull()?.isUpperCase() == true
+    /** How much a hunk counts in the rewrite guard. A coherent split, merge or number is one correction,
+     * however many words its written form folds or unfolds. An accent change inside a hyphen/apostrophe
+     * compound costs nothing here: the compound's punctuation pair already carries that one correction, so
+     * counting the accent hunk too would double-count it and wrongly flag a short dictation as a rewrite. */
+    private fun correctionCost(hunk: WordHunk, old: List<DictationWord>, oldText: String,
+                               new: List<DictationWord>, newText: String): Int {
+        if (hunk.old.isEmpty() || hunk.new.isEmpty()) return maxOf(hunk.oldCount, hunk.newCount)
+        if (accentInChangedCompound(hunk, old, oldText, new, newText)) return 0
+        val inserted = surface(old, oldText, hunk.old)
+        val meant = surface(new, newText, hunk.new)
+        val coherent = hunk.oldCount != hunk.newCount || DictationNumbers.equivalent(inserted, meant) ||
+            DictationText.letters(inserted) == DictationText.letters(meant)
+        return if (coherent && plausible(inserted, meant)) 1 else maxOf(hunk.oldCount, hunk.newCount)
+    }
+
+    /** The plausible word-level corrections inside [hunks]. Adjacent independent fixes are split, while a
+     * number or one coherent proper phrase stays together. */
+    private fun wordPairs(hunks: List<WordHunk>, old: List<DictationWord>, oldText: String,
+                          new: List<DictationWord>, newText: String, alignment: HeardAlignment): List<DictationEditPair> {
         val pairs = ArrayList<DictationEditPair>()
-        for (hunk in hunks) {
-            if (hunk.old.isEmpty() || hunk.new.isEmpty() || hunk.oldCount > maxPairWords || hunk.newCount > maxPairWords) continue
-            val insertedText = oldWords.subList(hunk.old.first, hunk.old.last + 1).joinToString(" ")
-            val heardText = alignment.heard(hunk.old) ?: insertedText
-            var meantText = next.subList(hunk.new.first, hunk.new.last + 1).joinToString(" ") { it.text }
-            if (DictationText.words(heardText).size > maxPairWords || DictationText.words(meantText).size > maxPairWords) continue
-            if (!plausible(insertedText, meantText) && !plausible(heardText, meantText)) continue
-            val sentenceStart = if (hunk.new.first == 0) startsSentence
-                else startsSentence(next[hunk.new.first], nextInserted)
-            meantText = sentenceCapital(meantText, sentenceStart)
-            if (meantText == insertedText) continue
-            val (before, after) = alignment.around(hunk.old, oldWords)
-            pairs += DictationEditPair(heardText, insertedText, meantText).around(before, after)
+        val startsSentence = old.firstOrNull()?.text?.firstOrNull()?.isUpperCase() == true
+        for (change in hunks) {
+            val numbered = withNumberedWord(change, old, oldText, new, newText)
+            for (hunk in splitIndependent(numbered, old, oldText, new, newText)) {
+                if (accentInChangedCompound(hunk, old, oldText, new, newText)) continue
+                pairAt(hunk, maxPairWords, old, oldText, new, newText, alignment, startsSentence)?.let(pairs::add)
+            }
         }
-        return DictationEdit(DictationOutcome.Redictated, pairs, old.size, changed)
+        return pairs
+    }
+
+    /** Corrections that only add or remove hyphens. They leave the folded word sequence unchanged, so the
+     * word diff above cannot see them. Adjacent changed gaps are one compound; unrelated insertions, deletions
+     * or word fixes elsewhere in the dictation shift positions but do not hide them. */
+    private fun punctuationPairs(hunks: List<WordHunk>, old: List<DictationWord>, oldText: String,
+                                 new: List<DictationWord>, newText: String, alignment: HeardAlignment,
+                                 touchedWords: BooleanArray): List<DictationEditPair> {
+        if (old.size < 2 || new.size < 2) return emptyList()
+        val foldedHunks = DictationWordDiff.hunks(old.map { DictationText.folded(it.text) }, new.map { DictationText.folded(it.text) })
+        val aligned = unchangedWords(foldedHunks, old.size, new.size) ?: return emptyList()
+        val changes = ArrayList<GapChange>()
+        for (gap in 0 until old.size - 1) {
+            val newLeft = aligned[gap]
+            val newRight = aligned[gap + 1]
+            if (newLeft < 0 || newRight != newLeft + 1) continue
+            val before = DictationText.separator(oldText.substring(old[gap].end, old[gap + 1].start))
+            val after = DictationText.separator(newText.substring(new[newLeft].end, new[newRight].start))
+            if (before != null && after != null && before != after) {
+                changes += GapChange(gap, newLeft)
+                touchedWords[gap] = true
+                touchedWords[gap + 1] = true
+            }
+        }
+        val pairs = ArrayList<DictationEditPair>()
+        val startsSentence = old.firstOrNull()?.text?.firstOrNull()?.isUpperCase() == true
+        var at = 0
+        while (at < changes.size) {
+            var last = at
+            while (last + 1 < changes.size && changes[last + 1].oldGap == changes[last].oldGap + 1 &&
+                changes[last + 1].newGap == changes[last].newGap + 1) last++
+            val first = changes[at]
+            val end = changes[last]
+            val hunk = WordHunk(first.oldGap..(end.oldGap + 1), first.newGap..(end.newGap + 1))
+            if (hunk.oldCount <= maxHyphenWords)
+                pairAt(hunk, maxHyphenWords, old, oldText, new, newText, alignment, startsSentence)?.let(pairs::add)
+            at = last + 1
+        }
+        return pairs
+    }
+
+    private class GapChange(val oldGap: Int, val newGap: Int)
+
+    /** Old word index -> new word index for words whose folded spelling the diff kept. Positions inside changed
+     * hunks stay -1. The unchanged segments around each hunk have equal lengths by construction. */
+    private fun unchangedWords(hunks: List<WordHunk>, oldCount: Int, newCount: Int): IntArray? {
+        val aligned = IntArray(oldCount) { -1 }
+        var oldAt = 0
+        var newAt = 0
+        for (hunk in hunks) {
+            val beforeOld = hunk.old.first - oldAt
+            val beforeNew = hunk.new.first - newAt
+            if (beforeOld < 0 || beforeOld != beforeNew) return null
+            for (index in 0 until beforeOld) aligned[oldAt + index] = newAt + index
+            oldAt = hunk.old.last + 1
+            newAt = hunk.new.last + 1
+        }
+        val tail = oldCount - oldAt
+        if (tail != newCount - newAt) return null
+        for (index in 0 until tail) aligned[oldAt + index] = newAt + index
+        return aligned
+    }
+
+    /** True when a one-word accent or case change is only the inside of a hyphen/apostrophe compound correction
+     * ("peut etre" to "peut-être"); the punctuation pair carries it, so no standalone accent fix is learned. */
+    private fun accentInChangedCompound(hunk: WordHunk, old: List<DictationWord>, oldText: String,
+                                        new: List<DictationWord>, newText: String): Boolean {
+        if (hunk.oldCount != 1 || hunk.newCount != 1 || hunk.old.first != hunk.new.first) return false
+        val at = hunk.old.first
+        if (DictationText.folded(old[at].text) != DictationText.folded(new[at].text) ||
+            DictationText.key(old[at].text) == DictationText.key(new[at].text)) return false
+        fun gap(left: Boolean): Boolean {
+            if (if (left) at == 0 else at + 1 >= old.size || at + 1 >= new.size) return false
+            val oldGap = if (left) oldText.substring(old[at - 1].end, old[at].start)
+                else oldText.substring(old[at].end, old[at + 1].start)
+            val newGap = if (left) newText.substring(new[at - 1].end, new[at].start)
+                else newText.substring(new[at].end, new[at + 1].start)
+            val before = DictationText.separator(oldGap)
+            val after = DictationText.separator(newGap)
+            return before != null && after != null && before != after
+        }
+        return gap(true) || gap(false)
+    }
+
+    /** One pair for [hunk], or null when it is an insertion, deletion, too long, or not a plausible respelling. */
+    private fun pairAt(hunk: WordHunk, wordLimit: Int, old: List<DictationWord>, oldText: String,
+                       new: List<DictationWord>, newText: String, alignment: HeardAlignment,
+                       startsSentence: Boolean): DictationEditPair? {
+        if (hunk.old.isEmpty() || hunk.new.isEmpty()) return null
+        val insertedText = surface(old, oldText, hunk.old)
+        var meantText = surface(new, newText, hunk.new)
+        val heardText = alignment.heard(hunk.old) ?: insertedText
+        val numeric = DictationNumbers.equivalent(heardText, meantText) || DictationNumbers.equivalent(insertedText, meantText)
+        val limit = if (numeric) maxNumberWords else wordLimit
+        val heardCount = DictationText.words(heardText).size
+        val insertedCount = DictationText.words(insertedText).size
+        val meantCount = DictationText.words(meantText).size
+        if (heardCount > limit || insertedCount > limit || meantCount > limit) return null
+        // Alignment can fold a long spoken number ("one hundred and twenty five") onto one formatted word
+        // ("125"). Correcting that digit does not mean the spoken words meant another number.
+        if (numeric && heardCount > maxPairWords && insertedCount <= maxPairWords) return null
+        if (!plausible(insertedText, meantText) && !plausible(heardText, meantText)) return null
+        val sentenceStart = if (hunk.new.first == 0) startsSentence else startsSentence(new[hunk.new.first], newText)
+        meantText = sentenceCapital(meantText, sentenceStart)
+        // Capitals written because the whole surrounding dictation was shouted are presentation, not the
+        // word's own spelling. A capital acronym corrected in ordinary mixed-case text keeps its capitals.
+        if (allCapsContext(old, hunk.old)) meantText = meantText.lowercase(Locale.ROOT)
+        if (meantText == insertedText) return null
+        val (before, after) = alignment.around(hunk.old, old.map { it.text })
+        return DictationEditPair(heardText, insertedText, meantText).around(before, after)
+    }
+
+    /** Whether the words around [range] are all capitals. With no surrounding words (a one-word dictation),
+     * the dictation itself is the only case evidence there is. */
+    private fun allCapsContext(words: List<DictationWord>, range: IntRange): Boolean {
+        fun shouted(letters: String) = letters.length >= 2 && letters == letters.uppercase(Locale.ROOT) &&
+            letters != letters.lowercase(Locale.ROOT)
+        val outside = words.filterIndexed { index, _ -> index !in range }.joinToString("") { it.text.filter(Char::isLetter) }
+        if (outside.isNotEmpty()) return shouted(outside)
+        return shouted(words.joinToString("") { it.text.filter(Char::isLetter) })
+    }
+
+    /** Split an equal-length hunk when each position is its own plausible correction ("cloud there" to
+     * "Claude their"). Case-only phrases (a person's two names) and number conversions stay together. */
+    private fun splitIndependent(hunk: WordHunk, old: List<DictationWord>, oldText: String,
+                                 new: List<DictationWord>, newText: String): List<WordHunk> {
+        if (hunk.old.isEmpty() || hunk.new.isEmpty() || hunk.oldCount != hunk.newCount || hunk.oldCount <= 1 ||
+            hunk.oldCount > maxPairWords) return listOf(hunk)
+        val wholeOld = surface(old, oldText, hunk.old)
+        val wholeNew = surface(new, newText, hunk.new)
+        if (DictationNumbers.equivalent(wholeOld, wholeNew)) return listOf(hunk)
+        var changesSpelling = false
+        for (offset in 0 until hunk.oldCount) {
+            val oldPart = surface(old, oldText, (hunk.old.first + offset)..(hunk.old.first + offset))
+            val newPart = surface(new, newText, (hunk.new.first + offset)..(hunk.new.first + offset))
+            if (DictationNumbers.equivalent(oldPart, newPart) || !plausible(oldPart, newPart)) return listOf(hunk)
+            if (DictationText.letters(oldPart) != DictationText.letters(newPart)) changesSpelling = true
+        }
+        if (!changesSpelling) return listOf(hunk)
+        return (0 until hunk.oldCount).map { offset ->
+            WordHunk((hunk.old.first + offset)..(hunk.old.first + offset),
+                (hunk.new.first + offset)..(hunk.new.first + offset))
+        }
+    }
+
+    /** The words in [range] as a phrase, preserving hyphens that decide how it is written and reducing other
+     * gaps to the plain spaces word-level fixes already used. */
+    private fun surface(words: List<DictationWord>, text: String, range: IntRange): String {
+        if (range.isEmpty()) return ""
+        val out = StringBuilder(words[range.first].text)
+        for (index in range.first + 1..range.last) {
+            val previous = words[index - 1]
+            val word = words[index]
+            val separator = DictationText.separator(text.substring(previous.end, word.start)) ?: " "
+            out.append(separator).append(word.text)
+        }
+        return out.toString()
     }
 
     /** Whether [meant] could be a fix of [heard] rather than different words altogether. */
     fun plausible(heard: String, meant: String): Boolean {
+        if (DictationNumbers.equivalent(heard, meant)) return true
         val a = DictationText.letters(heard)
         val b = DictationText.letters(meant)
         if (a.isEmpty() || b.isEmpty()) return false
         if (a == b) return true
-        return DictationText.distance(a, b) <= maxOf(2, maxOf(a.length, b.length) / 2)
+        return DictationText.distance(a, b) <= maxOf(2, maxOf(a.length, b.length) / 2) || soundsAlike(a, b)
     }
 
-    private fun wordText(word: DictationWord) = word.text
+    private val digitSounds = listOf("zero", "won", "to", "tree", "for", "five", "six", "seven", "ate", "nine")
+
+    /** Whether two spellings start with the same sound and share their consonant sounds ("rake 2" and "rig to"), with
+     * digits read aloud. At least two consonants, so short words don't all sound alike. */
+    private fun soundsAlike(a: String, b: String): Boolean {
+        val x = sounds(DictationText.folded(a).filter(Char::isLetterOrDigit))
+        return x.count { it != '-' } >= 2 && x == sounds(DictationText.folded(b).filter(Char::isLetterOrDigit))
+    }
+
+    /** The first letter's sound, then a class per consonant; vowels, w and y only separate. */
+    private fun sounds(letters: String): String {
+        val spoken = buildString {
+            for (c in letters) when {
+                c in '0'..'9' -> append(digitSounds[c - '0'])
+                c == 'x' -> append("ks")
+                else -> append(c)
+            }
+        }
+        val out = StringBuilder()
+        var last = ' '
+        for (c in spoken) {
+            val sound = when (c) {
+                'b', 'p' -> 'b'
+                'f', 'v' -> 'f'
+                'c', 'g', 'k', 'q' -> 'k'
+                'j', 's', 'x', 'z' -> 's'
+                'd', 't' -> 't'
+                'h', 'l', 'm', 'n', 'r' -> c
+                'a', 'e', 'i', 'o', 'u', 'w', 'y' -> ' '
+                else -> c
+            }
+            if (sound != ' ' && sound != last) out.append(sound)
+            else if (sound == ' ' && out.isEmpty() && last == ' ') out.append('-')
+            last = sound
+        }
+        return out.toString()
+    }
+
+    /** A digit heard as a small word ("rig to" for "rig 2", or the reverse) is learned with the word before it:
+     * alone, "to" is kept in nearly every dictation, which would unlearn the fix at once. */
+    private fun withNumberedWord(hunk: WordHunk, old: List<DictationWord>, oldText: String,
+                                 new: List<DictationWord>, newText: String): WordHunk {
+        if (hunk.oldCount != 1 || hunk.newCount != 1 || hunk.old.first == 0 || hunk.new.first == 0) return hunk
+        val heard = old[hunk.old.first]
+        val meant = new[hunk.new.first]
+        // Exact number words ("deux") need no carrier word: the solo-dictation provenance rule already
+        // keeps them contextual. Only loose homophones such as "to" still borrow one.
+        if (DictationNumbers.value(heard.text) != null && DictationNumbers.value(meant.text) != null) return hunk
+        if (!DictationNumbers.equivalent(heard.text, meant.text) || heard.text.length > 4 ||
+            (!heard.text.all(Char::isLetter) && !heard.text.all(Char::isDigit))) return hunk
+        val oldBefore = old[hunk.old.first - 1]
+        val newBefore = new[hunk.new.first - 1]
+        if (DictationText.key(oldBefore.text) != DictationText.key(newBefore.text)) return hunk
+        if (DictationText.separator(oldText.substring(oldBefore.end, heard.start)) != " " ||
+            DictationText.separator(newText.substring(newBefore.end, meant.start)) != " ") return hunk
+        return WordHunk(hunk.old.first - 1..hunk.old.last, hunk.new.first - 1..hunk.new.last)
+    }
 
     private fun startsSentence(word: DictationWord, text: String): Boolean {
         var i = word.start
@@ -242,7 +584,10 @@ internal object DictationEdits {
 }
 
 /** Which raw words each inserted word came from, by a case-insensitive diff. */
-private class HeardAlignment(private val heard: List<String>, inserted: List<String>) {
+private class HeardAlignment(private val tokens: List<DictationWord>, private val text: String,
+                             private val ins: List<DictationWord>, private val insertedText: String) {
+    private val heard = tokens.map { it.text }
+    private val inserted = ins.map { it.text }
     private val source = arrayOfNulls<IntRange>(inserted.size)
     private val same = BooleanArray(inserted.size)
 
@@ -274,9 +619,16 @@ private class HeardAlignment(private val heard: List<String>, inserted: List<Str
         for (index in range) {
             val from = source[index] ?: return null
             lower = minOf(lower, from.first)
-            upper = maxOf(upper, from.last + 1)
+            upper = maxOf(upper, from.last)
         }
-        return heard.subList(lower, upper).joinToString(" ")
+        if (lower > upper) return null
+        val out = StringBuilder(tokens[lower].text)
+        for (at in lower + 1..upper) {
+            val previous = tokens[at - 1]
+            val word = tokens[at]
+            out.append(DictationText.separator(text.substring(previous.end, word.start)) ?: " ").append(word.text)
+        }
+        return out.toString()
     }
 
     /** The raw words right before and after the ones [range] came from, as keys, or the inserted neighbours when
@@ -290,18 +642,50 @@ private class HeardAlignment(private val heard: List<String>, inserted: List<Str
         return (before?.let(DictationText::key) ?: "") to (after?.let(DictationText::key) ?: "")
     }
 
-    /** Runs of raw keys for inserted words that are exactly as heard and untouched by the edit. */
-    fun keptRuns(hunks: List<WordHunk>, insertedCount: Int): List<List<String>> {
+    /** Runs of raw keys for inserted words that are exactly as heard and untouched by the edit. A run counts
+     * only when the person saw exactly the heard words: same words and same separators. When Hox itself
+     * changed the surface — a learned fix applied, a style capital, a hyphen — the person kept the app's
+     * output, not the raw words, so the dictation is no evidence against any fix (an accepted fix must never
+     * unlearn itself). The one exception is the capital Hox puts on the first letter of a dictation: that
+     * presentation change is not a fix, so a run may differ from the heard words in its first letter only. */
+    fun keptRuns(hunks: List<WordHunk>, insertedCount: Int, extraTouched: BooleanArray = BooleanArray(0)): List<List<String>> {
         val touched = BooleanArray(insertedCount)
         for (hunk in hunks) for (index in hunk.old) if (index in 0 until insertedCount) touched[index] = true
         val runs = ArrayList<List<String>>()
         var run = ArrayList<String>()
+        var runStart = -1    // inserted index where the run starts
+        var heardStart = -1  // heard index the run starts at
+        var heardNext = -1   // heard index the next word must continue at
+        fun flush() {
+            if (run.isEmpty()) return
+            val insertedSpan = insertedText.substring(ins[runStart].start, ins[runStart + run.size - 1].end)
+            val heardSpan = text.substring(tokens[heardStart].start, tokens[heardNext - 1].end)
+            if (sameKeptSurface(insertedSpan, heardSpan)) runs += run
+            run = ArrayList(); runStart = -1
+        }
         for (index in 0 until insertedCount) {
             val from = source[index]
-            if (!touched[index] && same[index] && from != null) run += DictationText.key(heard[from.first])
-            else if (run.isNotEmpty()) { runs += run; run = ArrayList() }
+            val punctuation = index < extraTouched.size && extraTouched[index]
+            if (!touched[index] && !punctuation && same[index] && from != null) {
+                if (run.isEmpty() || from.first != heardNext) {
+                    flush()
+                    runStart = index; heardStart = from.first
+                }
+                run += DictationText.key(heard[from.first])
+                heardNext = from.first + 1
+            } else flush()
         }
-        if (run.isNotEmpty()) runs += run
+        flush()
         return runs
+    }
+
+    /** Whether two spans are the same kept words: exactly, or with only their first letter capitalized
+     * differently (Hox capitalizes the first word of a dictation). Any other difference — a learned fix
+     * applied, a hyphen, a mid-run capital — means the person kept the app's output, not the raw words. */
+    private fun sameKeptSurface(inserted: String, heard: String): Boolean {
+        if (inserted == heard) return true
+        if (inserted.length != heard.length || inserted.isEmpty()) return false
+        return inserted[0].lowercaseChar() == heard[0].lowercaseChar() &&
+            inserted.substring(1) == heard.substring(1)
     }
 }

@@ -13,16 +13,16 @@ import com.oddbitlab.hox.problems.ProblemLevel
  * lifecycle survive input-view and IME-service recreation. */
 internal data class ClipboardOfferReference(val copiedAt: Long, val image: Boolean)
 
-/** The active copied-item offer on this phone: one tiny JSON file in noBackupFilesDir, written synchronously because
- * paste, dismiss and replacement are the states that must not be lost to an IME service restart. The file stores
- * only [ClipboardOfferReference]; text never duplicates the history row and image bytes stay in clipboard-images. */
+/** The active copied-item offer on this phone: one tiny JSON file in noBackupFilesDir, kept authoritative in memory
+ * and written asynchronously on ClipboardHistory's single worker thread after the history row it references. The file
+ * stores only [ClipboardOfferReference]; text never duplicates the history row and image bytes stay in clipboard-images. */
 internal object ClipboardOffer {
-    private const val FILE = "clipboard-offer.json"
+    internal const val FILE = "clipboard-offer.json"
     private val lock = Any()
     private var loaded: ClipboardOfferReference? = null
     private var read = false
 
-    private fun targetFile(context: Context) = File(context.applicationContext.noBackupFilesDir, FILE)
+    internal fun targetFile(context: Context) = File(context.applicationContext.noBackupFilesDir, FILE)
     private fun file(context: Context) = AtomicFile(targetFile(context))
 
     /** The referenced history item while it is still fresh and present. Expired or manually deleted offers end here;
@@ -31,13 +31,13 @@ internal object ClipboardOffer {
     fun current(context: Context, now: Long = System.currentTimeMillis()): CopiedText? {
         val reference = reference(context) ?: return null
         if (!StripOfferRule.fresh(reference.copiedAt, now)) {
-            clear(context)
+            clear(context, durable = false)
             return null
         }
         val item = ClipboardHistory.items(context, now).firstOrNull {
             it.copiedAt == reference.copiedAt && it.isImage == reference.image
         }
-        if (item == null) clear(context)
+        if (item == null) clear(context, durable = false)
         return item
     }
 
@@ -54,26 +54,27 @@ internal object ClipboardOffer {
      * one is pasted or dismissed. */
     fun replace(context: Context, item: CopiedText) {
         val reference = ClipboardOfferReference(item.copiedAt, item.isImage)
-        writeReference(context, reference)
         synchronized(lock) {
             loaded = reference
             read = true
+            ClipboardHistory.saveOffer(context, reference)
         }
     }
 
     /** Paste, dismiss or any newer clipboard change that cannot itself be offered. */
-    fun clear(context: Context) {
-        file(context).delete()
+    fun clear(context: Context, durable: Boolean = true) {
         synchronized(lock) {
             loaded = null
             read = true
+            ClipboardHistory.deleteOffer(context)
         }
+        if (durable) ClipboardHistory.flush()
     }
 
     /** A history row was deleted by hand: only a reference to that exact copy ends with it. */
-    fun clearIf(context: Context, copiedAt: Long, image: Boolean) {
+    fun clearIf(context: Context, copiedAt: Long, image: Boolean, durable: Boolean = true) {
         val current = reference(context) ?: return
-        if (current.copiedAt == copiedAt && current.image == image) clear(context)
+        if (current.copiedAt == copiedAt && current.image == image) clear(context, durable)
     }
 
     private fun readReference(context: Context): ClipboardOfferReference? = runCatching {
@@ -85,16 +86,17 @@ internal object ClipboardOffer {
         HexProblems.record(context, ProblemArea.Storage, ProblemLevel.Error, "clipboard_offer_read_failed", it)
     }.getOrNull()
 
-    private fun writeReference(context: Context, reference: ClipboardOfferReference) {
+    /** Writes [reference] atomically on ClipboardHistory's worker; the in-memory value was already updated. */
+    internal fun writeReference(target: File, reference: ClipboardOfferReference, context: Context) {
         val bytes = JSONObject().put("at", reference.copiedAt).put("image", reference.image).toString().toByteArray()
-        val target = file(context)
+        val file = AtomicFile(target)
         runCatching {
-            val out = target.startWrite()
+            val out = file.startWrite()
             try {
                 out.write(bytes)
-                target.finishWrite(out)
+                file.finishWrite(out)
             } catch (t: Throwable) {
-                target.failWrite(out)
+                file.failWrite(out)
                 throw t
             }
         }.onFailure {

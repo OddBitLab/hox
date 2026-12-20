@@ -5,6 +5,7 @@ import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import java.io.File
 import com.oddbitlab.hox.speech.Spoken
+import com.oddbitlab.hox.speech.VoiceCommand
 import com.oddbitlab.hox.typing.SpatialDecoder
 import com.oddbitlab.hox.typing.Suggestion
 import com.oddbitlab.hox.typing.TypingModel
@@ -117,8 +118,18 @@ class HardwareTypingTest {
             return true
         }
         override fun performEditorAction(id: Int) = true
-        override fun defaultEditorAction() = true
         override fun sendKey(code: Int) {}
+
+        /** What the app itself does with a key Hox declines while no composing region is active. */
+        fun appKey(value: String) {
+            val lo = minOf(cursorStart, cursorEnd); val hi = maxOf(cursorStart, cursorEnd)
+            text.replace(lo, hi, value)
+            cursorStart = lo + value.length; cursorEnd = cursorStart
+            clear()
+        }
+
+        /** Android's restartInput turns any composing span into ordinary text before telling the IME. */
+        fun restartInput() { clear() }
 
         private fun clear() { composingStart = -1; composingEnd = -1 }
     }
@@ -134,7 +145,7 @@ class HardwareTypingTest {
         val model: TypingModel by lazy { TypingModel.file(File("src/main/assets/typing/en.hextm"), "en") }
     }
 
-    private class Harness(inputType: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+    private class Harness(private val inputType: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
                           initial: String = "", cursor: Int = initial.length) {
         val editor = ComposingEditor(initial, cursor)
         val surface = RecordingSurface()
@@ -148,13 +159,21 @@ class HardwareTypingTest {
             main = null,
         ).also {
             it.surface = surface
-            val info = EditorInfo().apply {
-                this.inputType = inputType
-                initialSelStart = cursor
-                initialSelEnd = cursor
-            }
-            it.startInput(info)
+            it.startInput(info())
             it.configureTyping()
+        }
+
+        fun info() = EditorInfo().apply {
+            this.inputType = this@Harness.inputType
+            initialSelStart = editor.cursorStart
+            initialSelEnd = editor.cursorEnd
+        }
+
+        /** An in-place restart that Android has already finished the editor's composing text for. */
+        fun restart() {
+            editor.restartInput()
+            engine.startInput(info(), keepState = true)
+            engine.configureTyping(keepWord = true)
         }
 
         fun type(word: String) { for (c in word) assertTrue("$c", engine.hardwareLetter(c.toString())) }
@@ -210,6 +229,30 @@ class HardwareTypingTest {
         assertEquals(-1, h.editor.composingStart)
     }
 
+    @Test fun aRestartThatCommittedTheComposingWordDoesNotComposeItAgain() {
+        val h = Harness()
+        h.type("he")
+
+        h.restart()
+        assertEquals("he", h.editor.text.toString())
+        assertEquals(-1, h.editor.composingStart)
+
+        // Hox no longer owns the committed "he" as a composing word, so the letter stays the app's key.
+        assertFalse(h.engine.hardwareLetter("l"))
+        h.editor.appKey("l")
+        assertEquals("hel", h.editor.text.toString())
+    }
+
+    @Test fun backspaceAfterARestartDeletesTheCommittedLetterOnce() {
+        val h = Harness()
+        h.type("he")
+
+        h.restart()
+        h.engine.hardwareBackspace()
+
+        assertEquals("h", h.editor.text.toString())
+    }
+
     @Test fun knownWordsAreLeftExactlyAsTyped() {
         val h = Harness()
         h.type("hello")
@@ -242,6 +285,20 @@ class HardwareTypingTest {
         assertEquals("woudl1", h.editor.text.toString())
     }
 
+    @Test fun anApostropheOverAComposingWordJoinsItInsteadOfReplacingIt() {
+        val h = Harness()
+        h.type("don")
+        assertTrue(h.engine.quote('\''))
+        // The apostrophe extends the composing region; committing it would replace the whole word,
+        // as commitText does, and leave only the apostrophe in the field.
+        assertEquals("don'", h.editor.text.toString())
+        assertEquals(0, h.editor.composingStart)
+        h.type("t")
+        assertEquals("don't", h.editor.text.toString())
+        h.engine.space()
+        assertEquals("don't ", h.editor.text.toString())
+    }
+
     @Test fun fieldsHexMustNotCorrectKeepTheirKeys() {
         val fields = listOf(
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
@@ -263,5 +320,17 @@ class HardwareTypingTest {
         }
         // The same field with no flags does read words and corrections.
         assertTrue(Harness().engine.hardwareTyping)
+    }
+
+    @Test fun aVoiceCommandEndsTheComposingWordFirst() {
+        val h = Harness()
+        h.type("woudl")
+        assertEquals(0, h.editor.composingStart)
+        // The command said while the letters are still composing finishes the word as text first, then
+        // edits what is before the cursor — the composed letters included.
+        assertEquals(VoiceCommandResult.Ran, h.engine.voiceCommand(VoiceCommand.DeleteLastWord, "en"))
+        assertEquals(1, h.editor.finishes)
+        assertEquals(-1, h.editor.composingStart)
+        assertEquals("", h.editor.text.toString())
     }
 }

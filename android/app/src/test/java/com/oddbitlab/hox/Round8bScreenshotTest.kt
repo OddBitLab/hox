@@ -26,8 +26,6 @@ import com.oddbitlab.hox.speech.ModelStore
 import com.oddbitlab.hox.speech.SpeechPhase
 import com.oddbitlab.hox.speech.SpeechPreferences
 import com.oddbitlab.hox.speech.Spoken
-import com.oddbitlab.hox.speech.StoredSpeechModel
-import com.oddbitlab.hox.speech.ModelStoragePage
 import com.oddbitlab.hox.typing.TypingPreferences
 import java.io.File
 import java.io.FileOutputStream
@@ -75,7 +73,6 @@ class Round8bScreenshotTest {
                     snapshot = setupFixture(step),
                     selectedLayout = defaultLayout,
                     arabicLayout = false,
-                    clipboardInPasswords = false,
                     photosDenied = false,
                     transfer = if (step == SetupStep.Mox) {
                         ModelImportJob.State.Copying(1L, ModelImportJob.Source.Link, "Mox", 118_000_000L, 253_146_688L)
@@ -87,7 +84,7 @@ class Round8bScreenshotTest {
                     onBack = if (step.ordinal > 0) ({}) else null,
                     accept = {}, microphone = {}, openMicSettings = {},
                     enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {}, setClipboardInPasswords = {},
+                    requestPhotos = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -114,7 +111,6 @@ class Round8bScreenshotTest {
             "speech-models" to "speech_models",
             "about" to "about",
             "problems" to "problems",
-            "feedback" to "feedback",
             "diagnostics" to MainActivity.PAGE_DIAGNOSTICS,
             "labs" to "labs",
         )
@@ -134,24 +130,8 @@ class Round8bScreenshotTest {
                         cancel = {},
                         clear = {},
                         setupPage = {},
-                        systemSettings = {},
                         startPage = startPage,
                     )
-                }
-            }
-        }
-
-        // Models storage screen with realistic fixtures (active Mox + inactive models + cleanup offer).
-        shot("settings-models-$suffix.png") {
-            val root = context.noBackupFilesDir
-            val models = listOf(
-                StoredSpeechModel("mox", "Mox", File(File(root, "custom-models"), "mox.gguf"), 253_146_688L, true, true),
-                StoredSpeechModel("whisper-small", "Whisper Small", File(root, "whisper-small"), 190_085_487L, false, false),
-                StoredSpeechModel("parakeet", "Parakeet English", File(root, "parakeet"), 135_373_280L, false, false),
-            )
-            Box(Modifier.fillMaxSize().background(colorResource(R.color.page))) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-                    ModelStoragePage(models, models.drop(1), {}, {}, {})
                 }
             }
         }

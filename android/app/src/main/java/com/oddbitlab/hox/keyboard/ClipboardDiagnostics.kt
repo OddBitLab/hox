@@ -1,6 +1,7 @@
 package com.oddbitlab.hox.keyboard
 
 import android.content.Context
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.AtomicFile
 import java.io.File
@@ -44,9 +45,19 @@ internal object ClipboardDiagnostics {
     const val LIMIT = 30
 
     private var loadedRing: ClipboardEventRing? = null
+    /** Test seam: called on the loading thread after the stored ring was parsed and before it is published, while
+     * this object's lock is held. Null in production. */
+    @Volatile internal var readHookForTest: (() -> Unit)? = null
     private const val MIRROR_AGAIN_MS = 60 * 60_000L
+    private const val DEFAULT_IME_TTL_MS = 2_000L
+    private var defaultImeCached = false
+    private var defaultImeValue = false
+    private var defaultImeAt = 0L
     /** "Not offered" reasons that are the normal outcome of opening the keyboard, not something to look into. */
     private val ordinary = listOf("no rows", "not fresh", "already offered", "setting off", "secure field")
+    private val DIGITS = Regex("\\d+")
+    private val CONTROL = Regex("\\p{C}")
+    private val SPACES = Regex("\\s+")
     private val mirroredAt = HashMap<String, Long>()
     private val persistence = ClipboardPersistence<List<ClipboardEvent>>(
         executor = Executors.newSingleThreadExecutor { Thread(it, "Hox clipboard diagnostics").apply { isDaemon = true } },
@@ -67,18 +78,20 @@ internal object ClipboardDiagnostics {
             cleanDetail.startsWith("not offered") || cleanDetail.startsWith("no item") || cleanDetail.contains("null") -> ProblemLevel.Warn
             else -> ProblemLevel.Info
         }
-        // HexProblems is the small always-on log, shared with real errors: one keyboard opening goes through several
-        // of these states (watching on, looked, not offered, watching off), so comparing with the previous line only
-        // let them alternate and fill it. Each distinct state (digits collapse, since ages, counts and timestamps
-        // make every look unique) is mirrored at most once an hour. Errors always mirror. The diagnostics ring above
-        // keeps every event either way.
-        val mirrorKey = cleanKind + " " + cleanDetail.replace(Regex("\\d+"), "#")
-        val last = mirroredAt[mirrorKey]
-        val mirror = mirrorProblem && (level == ProblemLevel.Error || last == null || at - last !in 0 until MIRROR_AGAIN_MS)
-        if (mirror) {
-            HexProblems.record(context, area, level, "$cleanKind $cleanDetail", at = at)
-            mirroredAt.entries.removeAll { at - it.value !in 0 until MIRROR_AGAIN_MS }
-            mirroredAt[mirrorKey] = at
+        if (mirrorProblem) {
+            // HexProblems is the small always-on log, shared with real errors: one keyboard opening goes through several
+            // of these states (watching on, looked, not offered, watching off), so comparing with the previous line only
+            // let them alternate and fill it. Each distinct state (digits collapse, since ages, counts and timestamps
+            // make every look unique) is mirrored at most once an hour. Errors always mirror. The diagnostics ring above
+            // keeps every event either way.
+            val mirrorKey = cleanKind + " " + cleanDetail.replace(DIGITS, "#")
+            val last = mirroredAt[mirrorKey]
+            val mirror = level == ProblemLevel.Error || last == null || at - last !in 0 until MIRROR_AGAIN_MS
+            if (mirror) {
+                HexProblems.record(context, area, level, "$cleanKind $cleanDetail", at = at)
+                mirroredAt.entries.removeAll { at - it.value !in 0 until MIRROR_AGAIN_MS }
+                mirroredAt[mirrorKey] = at
+            }
         }
         persistence.save(targetFile(context), ring.snapshot())
     }
@@ -90,11 +103,20 @@ internal object ClipboardDiagnostics {
     @Synchronized fun clearForTest(context: Context) {
         loadedRing = ClipboardEventRing()
         mirroredAt.clear()
+        defaultImeCached = false
+        defaultImeValue = false
+        defaultImeAt = 0L
         persistence.delete(targetFile(context))
     }
 
-    private fun ring(context: Context): ClipboardEventRing =
-        loadedRing ?: ClipboardEventRing().also { it.replace(read(context)); loadedRing = it }
+    private fun ring(context: Context): ClipboardEventRing {
+        loadedRing?.let { return it }
+        val ring = ClipboardEventRing()
+        ring.replace(read(context))
+        readHookForTest?.invoke()
+        loadedRing = ring
+        return ring
+    }
 
     private fun targetFile(context: Context) = File(context.applicationContext.noBackupFilesDir, FILE)
 
@@ -108,15 +130,23 @@ internal object ClipboardDiagnostics {
 
     /** Control characters cannot be allowed to forge extra lines in the plain-text report. */
     private fun clean(value: String, limit: Int): String =
-        value.replace(Regex("\\p{C}"), " ").replace(Regex("\\s+"), " ").trim().take(limit)
+        value.replace(CONTROL, " ").replace(SPACES, " ").trim().take(limit)
 
-    /** Whether this package's HexKeyboard is Android's default input method, in a form useful for clipboard access. */
-    fun defaultIme(context: Context): Boolean {
+    /** Whether this package's HexKeyboard is Android's default input method, in a form useful for clipboard access.
+     * Problem reports and Diagnostics pass [fresh] to bypass the short burst cache for an up-to-date answer. */
+    @Synchronized fun defaultIme(context: Context, fresh: Boolean = false): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val age = now - defaultImeAt
+        if (!fresh && defaultImeCached && age in 0 until DEFAULT_IME_TTL_MS) return defaultImeValue
         val current = runCatching {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-        }.getOrNull() ?: return false
-        return current == "${context.packageName}/.keyboard.HexKeyboard" ||
+        }.getOrNull()
+        val result = current == "${context.packageName}/.keyboard.HexKeyboard" ||
             current == "${context.packageName}/com.oddbitlab.hox.keyboard.HexKeyboard"
+        defaultImeValue = result
+        defaultImeAt = now
+        defaultImeCached = true
+        return result
     }
 
     fun localTime(at: Long): String =

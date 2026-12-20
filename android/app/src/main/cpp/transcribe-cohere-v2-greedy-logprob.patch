@@ -1,0 +1,183 @@
+--- a/include/transcribe.h
++++ b/include/transcribe.h
+@@ -2672,6 +2672,18 @@
+                                                     int *                            lp_n,
+                                                     int *                            length);
+ 
++/*
++ * Hox doubt rule: the raw-softmax log-probability of the end-of-text token at the first decode
++ * step after the prompt (the logits row the first generated token was chosen from, read before
++ * any boost, block or language re-pick touched it), the lowest over the latest run's pieces. One
++ * extra row read per decode, never per step; token selection is untouched. Returns 1 when the
++ * latest run's ordinary greedy decode produced that value and copies it to every non-NULL output;
++ * otherwise 0. A run whose model family has no greedy token decode, or an engine built without
++ * this addition, returns 0. This is a small experimental addition used by the Android host.
++ */
++TRANSCRIBE_API int transcribe_greedy_logprob(const struct transcribe_session * session,
++                                             double *                         eot_first);
++
+ /* ----------------------------------------------------------------------- */
+ /* Result accessors - per-item rows                                        */
+ /* ----------------------------------------------------------------------- */
+--- a/src/transcribe-asr.cpp
++++ b/src/transcribe-asr.cpp
+@@ -1980,6 +1980,17 @@
+     return 1;
+ }
+ 
++extern "C" int transcribe_greedy_logprob(const struct transcribe_session * session,
++                                         double *                         eot_first) {
++    if (session == nullptr || !session->has_result || !session->greedy_eot_first_set) {
++        return 0;
++    }
++    if (eot_first != nullptr) {
++        *eot_first = session->greedy_eot_first;
++    }
++    return 1;
++}
++
+ extern "C" transcribe_timestamp_kind transcribe_returned_timestamp_kind(const struct transcribe_session * session) {
+     if (session == nullptr || !session->has_result) {
+         return TRANSCRIBE_TIMESTAMPS_NONE;
+--- a/src/transcribe-model.cpp
++++ b/src/transcribe-model.cpp
+@@ -50,6 +50,8 @@
+     language_choice_lengths.clear();
+     language_choice_us = 0;
+     language_choice_has_text = false;
++    greedy_eot_first     = 0;
++    greedy_eot_first_set = false;
+     result_kind = TRANSCRIBE_TIMESTAMPS_NONE;
+     has_result  = false;
+ 
+--- a/src/transcribe-session.h
++++ b/src/transcribe-session.h
+@@ -198,6 +198,12 @@
+     std::vector<int>          language_choice_lengths;
+     int64_t                   language_choice_us = 0;
+     bool                      language_choice_has_text = false;
++    // Hox doubt rule: the raw-softmax log-probability of the end-of-text token at the first decode
++    // step after the prompt, the lowest over the run's pieces (one piece that is clearly speech
++    // protects the whole). Session-owned until the next run; unset when the run's model family has
++    // no greedy token decode.
++    double                    greedy_eot_first     = 0;
++    bool                      greedy_eot_first_set = false;
+     transcribe_timestamp_kind result_kind = TRANSCRIBE_TIMESTAMPS_NONE;
+     bool                      has_result  = false;
+ 
+--- a/src/arch/cohere_v2/model.cpp
++++ b/src/arch/cohere_v2/model.cpp
+@@ -1441,6 +1441,8 @@
+     int                  cap        = 0;  // effective sequence cap, prompt included
+     double               lp         = 0;  // raw-softmax log-probability, end-of-text included, when scoring
+     int                  lp_n       = 0;
++    double               eot_first     = 0;      // host doubt rule: raw-softmax log-prob of the end-of-text
++    bool                 eot_first_set = false;  // token at the first decode step after the prompt
+ };
+ 
+ // Language-pick scoring: the sequence score is the mean of the chosen tokens'
+@@ -1498,6 +1500,7 @@
+     int                                empty_retry_tokens     = 0;  // wrapper: retry empty speech with K masked tokens
+     int                                block_terminal_tokens  = 0;  // this pass: mask terminating tokens for K tokens
+     bool                               score                  = false;  // language pick: raw-softmax score of chosen tokens
++    bool                               logprob                = false;  // host doubt rule: end-of-text log-prob at the first decode step (selection unchanged)
+ };
+ 
+ int32_t host_argmax(const float * x, int n) {
+@@ -1727,7 +1730,7 @@
+             for (int b = 0; b < B; ++b) {
+                 float * col = logits.data() + (static_cast<size_t>(b) * P + (P - 1)) * V;
+                 std::vector<float> raw;
+-                if (req.score) {
++                if (req.score || req.logprob) {
+                     raw.assign(col, col + V);
+                 }
+                 if (req.boost != nullptr && !req.boost->empty()) {
+@@ -1744,6 +1747,14 @@
+                     outs[b].lp += raw[next[b]] - log_sum_exp(raw.data(), hp.vocab_size);
+                     outs[b].lp_n++;
+                 }
++                if (req.logprob) {
++                    // The first decode step after the prompt: the end-of-text token's raw-softmax
++                    // log-probability on the row the first token was chosen from, copied before any
++                    // boost, block or language re-pick touched it. Read once per decode, never per
++                    // step; selection is untouched.
++                    outs[b].eot_first     = raw[static_cast<size_t>(eos)] - log_sum_exp(raw.data(), hp.vocab_size);
++                    outs[b].eot_first_set = true;
++                }
+             }
+         } else {
+             std::vector<int32_t> am(static_cast<size_t>(P) * B);
+@@ -1754,6 +1765,18 @@
+                     next[b] = unklang_row(dg.logits, static_cast<size_t>(b) * P + (P - 1), hp);
+                 }
+             }
++            if (req.logprob) {
++                // The same value on the graph-argmax branch: one read of the same raw logits row
++                // the graph's own argmax selected from, once per stream, selection untouched.
++                const size_t V = static_cast<size_t>(hp.vocab_size);
++                std::vector<float> row(V);
++                for (int b = 0; b < B; ++b) {
++                    const size_t r = static_cast<size_t>(b) * P + (P - 1);
++                    ggml_backend_tensor_get(dg.logits, row.data(), r * V * sizeof(float), V * sizeof(float));
++                    outs[b].eot_first     = row[static_cast<size_t>(eos)] - log_sum_exp(row.data(), hp.vocab_size);
++                    outs[b].eot_first_set = true;
++                }
++            }
+         }
+         for (int b = 0; b < B; ++b) {
+             if (boost_active) {
+@@ -2017,6 +2040,9 @@
+             outs[static_cast<size_t>(b)].eos        = true;
+             outs[static_cast<size_t>(b)].truncated  = false;
+             outs[static_cast<size_t>(b)].repetition = false;
++            // The value describes the text that stays, so it clears with it.
++            outs[static_cast<size_t>(b)].eot_first     = 0;
++            outs[static_cast<size_t>(b)].eot_first_set = false;
+         }
+     }
+     if (req.empty_retry_tokens <= 0) {
+@@ -2085,7 +2111,11 @@
+                                        LanguagePickOutcome &  pick) {
+     pick = LanguagePickOutcome();
+     if (rc.picks.empty()) {
+-        return decode_streams(s, m, { &enc }, base, outs);
++        // The ordinary greedy decode also reports the doubt rule's value. Reading it never selects
++        // (logprob forces no host branch), so the words are exactly the unscored decode's.
++        DecodeRequest scored = base;
++        scored.logprob       = true;
++        return decode_streams(s, m, { &enc }, scored, outs);
+     }
+ 
+     const int n = static_cast<int>(rc.picks.size());
+@@ -2107,6 +2137,7 @@
+     DecodeRequest first = base;
+     first.prompt        = &rc.picks[0].prompt;
+     first.score         = true;
++    first.logprob       = true;  // host doubt rule: every pass reports its own first-step value
+     const transcribe_status first_status = decode_streams(s, m, { &enc }, first, all[0]);
+     if (first_status != TRANSCRIBE_OK) {
+         return first_status;
+@@ -2120,6 +2151,7 @@
+         DecodeRequest next = base;
+         next.prompt        = &rc.picks[static_cast<size_t>(i)].prompt;
+         next.score         = true;
++        next.logprob       = true;
+         const transcribe_status st = decode_streams(s, m, { &enc }, next, all[static_cast<size_t>(i)]);
+         if (st == TRANSCRIBE_ERR_ABORTED) {
+             return st;
+@@ -2361,6 +2393,14 @@
+         LanguagePickOutcome piece_pick;
+         st = decode_language_pick(s, m, enc, rc, dr, outs, piece_pick);
+         if (!outs.empty()) {
++            // The run's value is the lowest of its pieces': one piece that is clearly speech
++            // protects the whole. A piece that handed no value over cannot lower it. On the
++            // language-pick path outs already is the kept stream, so its value is the one kept.
++            if (outs[0].eot_first_set &&
++                (!s->greedy_eot_first_set || outs[0].eot_first < s->greedy_eot_first)) {
++                s->greedy_eot_first     = outs[0].eot_first;
++                s->greedy_eot_first_set = true;
++            }
+             pr.text       = m->text.decode(outs[0].generated.data(), outs[0].generated.size());
+             pr.truncated  = outs[0].truncated;
+             pr.repetition = outs[0].repetition;

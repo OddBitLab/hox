@@ -16,11 +16,11 @@ class DictationAutoStopTest {
 
     @After fun reset() { preferences.autoStop = DictationAutoStop.Off }
 
-    @Test fun autoStopIsOffByDefaultAndEveryChoiceRoundTrips() {
+    @Test fun autoStopIsFixedAtOffWhateverIsStored() {
         assertEquals(DictationAutoStop.Off, preferences.autoStop)
         for (choice in DictationAutoStop.entries) {
-            preferences.autoStop = choice
-            assertEquals(choice, SpeechPreferences(context).autoStop)
+            preferences.autoStop = choice // stored, but the getter no longer reads it
+            assertEquals(DictationAutoStop.Off, SpeechPreferences(context).autoStop)
         }
     }
 
