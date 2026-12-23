@@ -69,8 +69,7 @@ internal object ModelStorage {
         runCatching { file.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull()?.takeIf { it > 0L } }.getOrNull()
 
     /** Removes obsolete pinned model files, abandoned temp/partial downloads, unused unpacked typing packs, and stale
-     * cache files. Never deletes user data, active or rollback models, or recent resumable downloads — the one
-     * exception is the orphaned imported-words file no screen can read or delete any more. */
+     * cache files. Never deletes user data, active or rollback models, or recent resumable downloads. */
     fun cleanLeftovers(context: Context, now: Long = System.currentTimeMillis()) {
         val app = context.applicationContext
         val typing = TypingPreferences(app)
@@ -129,11 +128,9 @@ internal object ModelStorage {
         now: Long = System.currentTimeMillis(),
         filesDir: File? = null,
     ) {
-        // The word-list import went away with the new settings layout: no screen reads the saved list or
-        // deletes it, so the leftover file is removed here, off the main thread like every other leftover.
-        // Nothing writes it again, so the first cleanup after the update removes it and later runs find
-        // nothing. Never any other file in filesDir.
-        if (filesDir != null) removeImportedWordsLeftover(filesDir)
+        // The temp file a stopped save of the old word-list import could leave behind. The list itself is the user's
+        // own words: no screen reads it now, but the cleanup never deletes it.
+        if (filesDir != null) File(filesDir, "imported-words.tmp").delete()
 
         val currentPinned = setOf(
             ModelStore.small.fileName, ModelStore.small.partFileName,
@@ -148,6 +145,7 @@ internal object ModelStorage {
             val partPrefix = ModelLinkDownload.PART_PREFIX
             val partSuffix = ModelLinkDownload.PART_SUFFIX
             val sizeSuffix = ModelLinkDownload.SIZE_SUFFIX
+            val versionSuffix = ModelLinkDownload.VERSION_SUFFIX
             val moxPartName = ModelLinkDownload.partFileName(Mox.URL)
             val moxSizeFile = File(customDir, ModelLinkDownload.sizeFileName(Mox.URL))
             val files = customDir.listFiles().orEmpty()
@@ -171,6 +169,7 @@ internal object ModelStorage {
                             if (transferActive()) return@customCleanup
                             file.delete()
                             File(customDir, name.removeSuffix(partSuffix) + sizeSuffix).delete()
+                            File(customDir, name.removeSuffix(partSuffix) + versionSuffix).delete()
                         } else liveParts += name.removeSuffix(partSuffix)
                     }
                     knownCustomFiles != null && ORPHAN_CUSTOM_GGUF_RE.matches(name) &&
@@ -181,8 +180,9 @@ internal object ModelStorage {
                 }
             }
             files.forEach { file ->
-                if (file.isFile && file.name.startsWith(partPrefix) && file.name.endsWith(sizeSuffix) &&
-                    file.name.removeSuffix(sizeSuffix) !in liveParts) {
+                if (file.isFile && file.name.startsWith(partPrefix) &&
+                    (file.name.endsWith(sizeSuffix) || file.name.endsWith(versionSuffix)) &&
+                    file.name.removeSuffix(sizeSuffix).removeSuffix(versionSuffix) !in liveParts) {
                     if (transferActive()) return@customCleanup
                     file.delete()
                 }
@@ -203,14 +203,6 @@ internal object ModelStorage {
                 if (file.isFile && isOlderThan(file, now, WEEK_MS)) file.delete()
             }
         }
-    }
-
-    /** The leftover of the removed word-list import: `filesDir/imported-words.txt`, and the temp file a
-     * stopped save could leave behind. No screen reads or deletes the list any more, so the cleanup
-     * removes it; every other file in filesDir stays. */
-    internal fun removeImportedWordsLeftover(filesDir: File) {
-        File(filesDir, "imported-words.txt").delete()
-        File(filesDir, "imported-words.tmp").delete()
     }
 
     fun customDirectory(noBackupFilesDir: File) = File(noBackupFilesDir, CUSTOM_DIR)

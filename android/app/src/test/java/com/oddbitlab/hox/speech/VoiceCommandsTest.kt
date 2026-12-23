@@ -89,6 +89,22 @@ class VoiceCommandsTest {
         assertEquals(VoiceCommand.DeleteThat, VoiceCommands.match("efface ça", "fr"))
     }
 
+    @Test fun otherNaturalWaysOfSayingItAreCommandsToo() {
+        for (phrase in listOf("delete it", "remove that", "erase that", "erase this", "Delete it."))
+            assertEquals(phrase, VoiceCommand.DeleteThat, VoiceCommands.match(phrase, "en"))
+        assertEquals(VoiceCommand.UndoThat, VoiceCommands.match("undo it", "en"))
+        for (phrase in listOf("efface-le", "efface-la", "supprime-le", "enlève-le", "enlève ça", "enlève cela",
+            "supprime cela"))
+            assertEquals(phrase, VoiceCommand.DeleteThat, VoiceCommands.match(phrase, "fr"))
+        for (phrase in listOf("annule-le", "annule-la"))
+            assertEquals(phrase, VoiceCommand.UndoThat, VoiceCommands.match(phrase, "fr"))
+        // Only as the whole dictation.
+        for (sentence in listOf("delete it now", "please remove that", "I will undo it"))
+            assertNull(sentence, VoiceCommands.match(sentence, "en"))
+        for (sentence in listOf("efface-le du tableau", "annule-la demain", "enlève ça de là"))
+            assertNull(sentence, VoiceCommands.match(sentence, "fr"))
+    }
+
     @Test fun noCommandsOutsideFrenchAndEnglish() {
         assertNull(VoiceCommands.match("delete the last word", "de"))
         assertNull(VoiceCommands.match("delete the last word", "es"))
@@ -120,6 +136,24 @@ class VoiceCommandsTest {
         assertNull(VoiceCommands.match("efface le dernier mot s'il te plaît", "fr"))
         assertNull(VoiceCommands.match("delete le dernier mot", "en"))
         assertNull(VoiceCommands.match("delete the last word 2", "en"))
+    }
+
+    /** "Ben" is a common French first name: a dictation that is the name before a command is typed,
+     * not run. The lowercase filler still is one, as the styling path already reads it
+     * ([SpokenText.fillers]: a capital "Ben" is a name). */
+    @Test fun aCapitalBenIsANameNotAFiller() {
+        assertNull(VoiceCommands.match("Ben efface tout.", "fr"))
+        assertNull(VoiceCommands.match("Ben annule ça.", "fr"))
+        assertNull(VoiceCommands.match("Ben sélectionne tout.", "fr"))
+        assertNull(VoiceCommands.match("Ben efface le dernier mot.", "fr"))
+        assertNull(VoiceCommands.match("Ben, efface tout !", "fr"))
+        assertNull(VoiceCommands.match("BEN EFFACE TOUT.", "fr"))
+        // The lowercase Quebec filler still runs the command, as today.
+        assertEquals(VoiceCommand.DeleteEverything, VoiceCommands.match("ben efface tout.", "fr"))
+        assertEquals(VoiceCommand.DeleteEverything, VoiceCommands.match("ben efface tout", "fr"))
+        // English never treated "ben" as a filler, and extra words still make it ordinary dictation.
+        assertNull(VoiceCommands.match("Ben delete that.", "en"))
+        assertNull(VoiceCommands.match("chez Ben efface tout.", "fr"))
     }
 
     /** Ordinary sentences that merely CONTAIN command words: every one must be typed as always. */

@@ -33,10 +33,10 @@ class ClipboardScreenshotToggleTest {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     ClipboardSettingsPage(
                         historyOn = true, keep = ClipboardKeep.OneHour, itemCount = 0, unpinnedCount = 0,
-                        offerCopied = true, offerScreenshot = offerScreenshot,
+                        offerCopied = true, offerScreenshot = offerScreenshot, inPasswords = false,
                         screenshotAccess = access, clearing = false,
                         onHistoryChange = {}, onKeepChange = {}, onOfferCopiedChange = {},
-                        onOfferScreenshotChange = { changes += it },
+                        onOfferScreenshotChange = { changes += it }, onInPasswordsChange = {},
                         onClearAsk = {}, onClearCancel = {}, onClearConfirm = {},
                         onGrantPhotos = {},
                     )

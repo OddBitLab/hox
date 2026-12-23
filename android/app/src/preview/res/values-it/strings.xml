@@ -1,0 +1,4 @@
+<resources>
+    <string name="keyboard_hint_microphone">Consenti il microfono in Hox Preview</string>
+    <string name="settings_privacy_updates">Per trovare gli aggiornamenti, Hox Preview legge un piccolo file e la sua firma da oddbitlab.com, e da github.com se non riesce, al massimo una volta al giorno quando la apri, e mai su una rete a consumo. La richiesta contiene la versione dell’app; il server vede il tuo indirizzo internet, come qualsiasi sito. Puoi anche toccare Controlla nella pagina Informazioni e guida.</string>
+</resources>

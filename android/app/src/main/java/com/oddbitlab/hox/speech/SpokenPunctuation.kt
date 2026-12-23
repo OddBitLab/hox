@@ -19,6 +19,28 @@ internal object SpokenPunctuation {
         return Writer(tokenize(prepared), table).write()
     }
 
+    // A bare "quote", not "open quote" or "a quote", its words on one line with no other quote, then its closing half.
+    private val spokenQuote = Regex("(?i)(?<![\\p{L}\\p{N}'’/-])([\\p{L}\\p{N}'’]+)?([ \\t,.:;!?…]*)(?<![\\p{L}\\p{N}'’])quote(?=[ \\t,.:;!?…])" +
+        "((?:(?!(?<![\\p{L}\\p{N}])(?:un|end |close |open |begin )?quotes?(?![\\p{L}\\p{N}]))[^\\n\"“”«»])+?)" +
+        "(?<![\\p{L}\\p{N}'’/-])(?:unquote|(?:end|close) quotes?)(?![\\p{L}\\p{N}'’/-])")
+    private val quoteNounLeads = setOf("a", "the", "this", "that", "my", "your", "his", "her", "its", "our", "their",
+        "no", "every", "each", "another", "any", "some", "open", "begin", "close", "end")
+
+    /** English "quote … unquote" with its words exactly as said, before anything reads them: no list, no count,
+     * no command. A quote that never closes changes nothing. */
+    fun quotedWords(text: String, language: String?): String {
+        if (table(language) !== english || !text.contains("quote", ignoreCase = true)) return text
+        return spokenQuote.replace(text) { m ->
+            val lead = m.groupValues[1]
+            val pause = m.groupValues[2]
+            val said = m.groupValues[3].trim(' ', '\t', ',', ':', ';').trimStart('.', '!', '?', '…', ' ')
+            val before = text.substring(0, m.range.first)
+            val quoted = before.count { it == '"' } % 2 == 1 || before.count { it == '“' } > before.count { it == '”' }
+            if (said.none(Char::isLetterOrDigit) || quoted || lead.lowercase(Locale.ROOT) in quoteNounLeads) m.value
+            else lead + pause.trimEnd() + (if (lead.isEmpty() && pause.isBlank()) pause else " ") + "“" + said + "”"
+        }
+    }
+
     private val diacritics = Regex("\\p{Mn}+")
     /** Lowercased, accents folded, curly apostrophes straight: "D’Interrogation" reads "d'interrogation". */
     private fun fold(s: String) =
@@ -41,12 +63,16 @@ internal object SpokenPunctuation {
         val folded = fold(text)
     }
 
-    /** Labels of a spelled-out address: ASCII letters and digits, hyphens only inside. */
-    private fun isAddressLabel(word: String) = word.isNotEmpty() && word.length <= 63 && word.first() != '-' &&
-        word.last() != '-' && word.all { it.code < 128 && (it.isLetterOrDigit() || it == '-') }
+    /** Labels of a spelled-out address: letters and digits once accents are folded ("société" joins as
+     * "societe"), hyphens only inside. */
+    private fun isAddressLabel(word: String): Boolean {
+        val label = fold(word)
+        return label.isNotEmpty() && label.length <= 63 && label.first() != '-' && label.last() != '-' &&
+            label.all { it.code < 128 && (it.isLetterOrDigit() || it == '-') }
+    }
 
     /** Mark names that can never be a domain label, so a dictated "… point final" does not join. */
-    private val addressStopWords by lazy { french.commands.flatMap { it.words }.toSet() }
+    private val addressStopWords by lazy { french.commands.flatMap { it.words }.toSet() - setOf("ouvre", "ferme") }
 
     /** A spelled-out French e-mail address joins into one word: "jean point dupont arobase gmail point com"
      * becomes "jean.dupont@gmail.com". Only a whole address shape joins — labels around "arobase" joined by
@@ -79,7 +105,7 @@ internal object SpokenPunctuation {
                 domain += words[j + 2]
                 j += 2
             }
-            val top = domain.last().text
+            val top = domain.last().folded
             if (domain.size < 2 || top.length < 2 || !top.all { it.isLetter() } ||
                 domain.any { it.folded in addressStopWords }) continue
             // The local part: labels joined by "point" immediately to the left of "arobase".
@@ -96,7 +122,7 @@ internal object SpokenPunctuation {
             // mairie point fr" is an address, "mets un arobase ici" is not.
             if (local.size == 1 && (local[0].text.length < 2 || SpokenText.commonWord(local[0].folded, "fr"))) continue
             if (local.first().start <= consumedUntil) continue
-            val address = (local.joinToString(".") { it.text } + "@" + domain.joinToString(".") { it.text })
+            val address = (local.joinToString(".") { it.folded } + "@" + domain.joinToString(".") { it.folded })
                 .lowercase(Locale.ROOT)
             edits += Triple(local.first().start, domain.last().end, address)
             consumedUntil = domain.last().end
@@ -266,6 +292,10 @@ internal object SpokenPunctuation {
                 if ((family == Family.Comma || family == Family.Period) && nextDirect && before.none { it in ".!?,;:" }) return false
             }
 
+            if (verbInProse(command, index)) return false
+            if (nextDirect && pointBeforeRelative(command, index, end)) return false
+            if (mark !is Close && nounOfOtherLanguage(command, index, end)) return false
+
             // "45 dollar sign per square meter" names the unit rather than prefixing the next word.
             if (family == Family.Dollar && previous != null && number(previous)) return false
 
@@ -289,6 +319,10 @@ internal object SpokenPunctuation {
                 if (!closes && nounPhrase(previous, index, family)) return false
             } else if (mark is Prefix && previous != null && nounPhrase(previous, index, family)) return false
 
+            // Both halves of a tu-form pair were checked together, so neither converts alone.
+            if (mark is Open && mark.paired) return pairedClose(end, mark.pair)
+            if (mark is Close && mark.paired) return true
+
             if (mark is Open) {
                 // "The open quote was missing."
                 if (previous != null && previous.folded in table.blockers) return false
@@ -300,7 +334,8 @@ internal object SpokenPunctuation {
             // A decimal or a time: "two comma five", "3 colon 30".
             if (family in numeric && previous != null && nextDirect && number(previous) && number(next!!)) return false
 
-            if (nextDirect) {
+            // The half that closes an open bracket or quote is never the noun: "… close paren is case sensitive".
+            if (nextDirect && mark !is Close) {
                 val word = next!!.folded
                 if (table.familyFollowers[family]?.contains(word) == true) return false
                 // "Du lait virgule du pain": only a full stop's or a colon's French name takes "de" or "est".
@@ -342,6 +377,88 @@ internal object SpokenPunctuation {
             return true
         }
 
+        /** "elle ouvre les guillemets" tells what someone does; it is not a dictated mark. */
+        private fun verbInProse(command: Command, index: Int): Boolean {
+            val mark = command.mark
+            val paired = mark is Open && mark.paired || mark is Close && mark.paired
+            return paired && "les" in command.words && index >= 2 && tokens[index - 2].folded in subjects
+        }
+
+        /** "Le principal point que je retiens": a relative clause right after "point" and a determiner within
+         * the three words before make it the noun. A question ("point que fais-tu") is a new sentence. */
+        private fun pointBeforeRelative(command: Command, index: Int, end: Int): Boolean {
+            if (table !== french || command.words != pointName) return false
+            val relative = tokens[end + 1].text.lowercase(Locale.ROOT).replace('’', '\'')
+            if (relative !in relatives && !relative.startsWith("qu'")) return false
+            val inverted = end + 5 < tokens.size && tokens[end + 4].text.startsWith("-") &&
+                (tokens[end + 5].folded in subjects || tokens[end + 5].folded == "t")
+            if (inverted) return false
+            return (1..3).any { back -> wordBefore(index, back).let { it != null && (it in nounDeterminers || it.startsWith("l'")) } }
+        }
+
+        /** The word [back] words before the name as said, when only spaces stand between: "thé" is not "the". */
+        private fun rawBefore(index: Int, back: Int) = if (wordBefore(index, back) == null) null else tokens[index - 2 * back].text
+
+        /** "I do not see the point" with Hox set to French, "une apostrophe est manquante" with Hox set to English:
+         * a determiner of the other language right before the name makes it that language's noun. */
+        private fun nounOfOtherLanguage(command: Command, index: Int, end: Int): Boolean {
+            if (table !== french && table !== english) return false
+            val first = rawBefore(index, 1) ?: return false
+            val second = rawBefore(index, 2)
+            val one = first.lowercase(Locale.ROOT)
+            val two = second?.lowercase(Locale.ROOT)
+            // The words around the determiner decide, never the determiner itself.
+            fun near(back: Int) = NearbyLanguage.around(
+                tokens.subList(maxOf(0, index - 2 * back - 8), index - 2 * back).joinToString("") { it.text } +
+                    tokens.subList(index - 2 * back + 1, index).joinToString("") { it.text },
+                tokens.subList(end, minOf(tokens.size, end + 8)).joinToString("") { it.text })
+            val next = if (end + 1 < tokens.size && tokens[end].text.isBlank()) tokens[end + 1].text.lowercase(Locale.ROOT) else null
+            val point = command.words == pointName
+            if (table === french) {
+                if (one in englishDeterminers) return true
+                if (one in englishArticles && near(1) == NearbyLanguage.Tongue.English) return true
+                if (point && one in englishPointAdjectives &&
+                    (second == null || two in frenchDeterminers || two == "un" || near(1) != NearbyLanguage.Tongue.French)) return true
+                if (point && (one == "more" && two == "one" || one == "bullet")) return true
+                val described = point || next in englishBe
+                return described && (two in englishDeterminers && near(2) != NearbyLanguage.Tongue.French ||
+                    two in englishArticles && near(2) == NearbyLanguage.Tongue.English)
+            }
+            // A capital may be a name: "hey Les comma", "Mr Le comma".
+            fun determiner(raw: String, word: String, back: Int) = word in frenchDeterminers && raw == word ||
+                (word in frenchDeterminers || word in frenchDeterminersToCheck) && near(back) == NearbyLanguage.Tongue.French
+            return determiner(first, one, 1) ||
+                next in frenchBe && second != null && two != null && determiner(second, two, 2)
+        }
+
+        /** Whether a tu-form closing half follows on the same line, with words between and no other
+         * opening of the same pair or written quote before it. */
+        private fun pairedClose(end: Int, pair: Bracket): Boolean {
+            var index = end
+            var between = false
+            while (index < tokens.size) {
+                val token = tokens[index]
+                if (!token.isWord) {
+                    if (token.text.any { newline(it) || it in "«»“”\"" }) return false
+                    index++
+                    continue
+                }
+                val found = command(index)
+                if (found == null) { between = true; index++; continue }
+                val (command, after) = found
+                val mark = command.mark
+                if (mark is Open && mark.pair == pair || mark is ToggleQuote && pair == Bracket.Quote) return false
+                if (mark is Close && mark.pair == pair) {
+                    val joined = tokens[index - 1].text.last() in "-/" ||
+                        after < tokens.size && tokens[after].text.first() in "-/"
+                    return mark.paired && between && !joined && !verbInProse(command, index)
+                }
+                between = true
+                index = after
+            }
+            return false
+        }
+
         private fun number(token: Token) = token.folded.all { numberChar(it.code) } || token.folded in table.numbers
 
         /** Whether the word before a name makes the name a noun: "a period", "the comma",
@@ -352,11 +469,30 @@ internal object SpokenPunctuation {
             // An English or German sentence may end on a preposition or a particle ("Who is it
             // for?", "Ruf mich an."), a noun phrase not.
             if (word in table.prepositions && !(table.prepositionsEndSentences && family in sentenceEnds)) return true
+            if (table === french && adjectiveOfName(word, index)) return true
             if (table.possessives && word.endsWith("'s") && word !in table.starters) return true
             // German nouns are capitalized: a lowercase word between an article and the name is
             // an adjective ("ein wichtiger Punkt"), not the end of a clause ("Ich komme morgen").
             return table.adjectivesBeforeNouns && previous.text.first().isLowerCase() && index >= 4 &&
                 tokens[index - 3].text.all { it == ' ' } && tokens[index - 4].folded in table.blockers
+        }
+
+        /** The folded word [back] words before the name at [index], when only spaces stand between. */
+        private fun wordBefore(index: Int, back: Int): String? {
+            for (n in 1..back) if (index < 2 * n || tokens[index - 2 * n + 1].text.any { it != ' ' && it != '\t' }) return null
+            return tokens[index - 2 * back].folded
+        }
+
+        /** "Un nouveau point", "à tel point": the French adjective belongs to the name. "À nouveau",
+         * "de nouveau" and "rien de tel" end what was said, so the mark after them is a command. */
+        private fun adjectiveOfName(word: String, index: Int): Boolean {
+            val before = wordBefore(index, 2)
+            return when (word) {
+                "nouveau", "nouvelle" -> before == null || before != "de" && before != "a" &&
+                    (before in table.blockers || wordBefore(index, 3)?.let { it != "de" && it in table.blockers } == true)
+                "tel" -> before == null || before in table.prepositions || before in setOf("un", "et", "ou")
+                else -> false
+            }
         }
 
         /** Writes the command's mark and returns where reading goes on. */
@@ -385,7 +521,10 @@ internal object SpokenPunctuation {
                     else { openWith(table.open.toString()); out.append(rest(" \t" + pauseMarks)) }
                 is Join -> {
                     trimEnd(if (command.family == Family.Hyphen) " \t-" else " \t")
-                    out.append(mark.mark).append(rest(" \t"))
+                    // "The dogs apostrophe toy": a plural's own apostrophe, with the space after it.
+                    val plural = command.family == Family.Apostrophe && table.possessives && wordAfter &&
+                        out.lastOrNull().let { it == 's' || it == 'S' } && tokens[end + 1].folded !in contractions
+                    out.append(mark.mark).append(if (plural) " " else rest(" \t"))
                     lowercaseNext = command.family == Family.Apostrophe
                 }
                 is Prefix -> { openWith(mark.mark); out.append(rest(" \t")) }
@@ -423,8 +562,10 @@ internal object SpokenPunctuation {
     /** A mark, then line breaks: "punto y aparte". */
     private class LineEnd(val mark: String, val breaks: String) : Mark
     /** Before the next word: ( ¿ ¡ “ */
-    private class Open(val mark: String) : Mark
-    private class Close(val pair: Bracket) : Mark
+    private class Open(val mark: String, val paired: Boolean = false) : Mark {
+        val pair get() = if (mark == "(") Bracket.Paren else Bracket.Quote
+    }
+    private class Close(val pair: Bracket, val paired: Boolean = false) : Mark
     /** A bare "quote": opens, or closes the quote that is open. With toggles, two make a pair
      * ("Anführungszeichen … Anführungszeichen"); English needs "end quote". */
     private class ToggleQuote(val toggles: Boolean) : Mark
@@ -442,6 +583,23 @@ internal object SpokenPunctuation {
     }
     private val numeric = setOf(Family.Comma, Family.Period, Family.Colon)
     private val sentenceEnds = setOf(Family.Question, Family.Exclamation, Family.Period)
+    private val subjects = setOf("je", "tu", "il", "elle", "on", "nous", "vous", "ils", "elles", "qui", "ne")
+    private val pointName = listOf("point")
+    private val relatives = setOf("que", "qui", "dont", "où")
+    /** French determiners, and "nouveau"/"nouvelle", which open a noun phrase that lost its article. */
+    private val nounDeterminers = ("le la un une des du ce cet cette mon ma ton ta son sa notre votre leur aucun chaque quel " +
+        "quelque au d'un qu'un nouveau nouvelle").split(' ').toSet()
+
+    // Determiners of the other language, as written: folding accents would read "thé" as "the".
+    private val englishDeterminers = ("the this that these those my your his her its our their every each another any some no " +
+        "what which whose").split(' ').toSet()
+    private val englishArticles = setOf("a", "an")
+    private val englishPointAdjectives = setOf("good", "great", "fair", "valid", "whole", "strong", "weak", "interesting")
+    private val englishBe = setOf("is", "was", "are", "were", "has")
+    private val frenchDeterminers = ("le les une des du au aux ce cet cette ces mes tes ses nos vos notre votre leur leurs " +
+        "aucun aucune chaque quel quelle").split(' ').toSet()
+    private val frenchDeterminersToCheck = setOf("la", "un", "mon", "ton", "son", "ma", "ta", "sa")
+    private val frenchBe = setOf("est", "sont", "était", "étaient")
 
     /** Strict: needs the line's end, a mark after it, or a clause start. Following: needs words after it. */
     private enum class Placement { Lenient, Strict, Following, StrictFollowing }
@@ -704,6 +862,14 @@ internal object SpokenPunctuation {
                 c("guillemet fermant", Close(Bracket.Quote), Family.Quote),
                 c("fin des guillemets", Close(Bracket.Quote), Family.Quote),
                 c("guillemets", ToggleQuote(true), Family.Quote),
+                c("ouvre les guillemets", Open("«", paired = true), Family.Quote),
+                c("ouvre guillemets", Open("«", paired = true), Family.Quote),
+                c("ouvre guillemet", Open("«", paired = true), Family.Quote),
+                c("ferme les guillemets", Close(Bracket.Quote, paired = true), Family.Quote),
+                c("ferme guillemets", Close(Bracket.Quote, paired = true), Family.Quote),
+                c("ferme guillemet", Close(Bracket.Quote, paired = true), Family.Quote),
+                c("ouvre parenthèse", Open("(", paired = true), Family.Paren),
+                c("ferme parenthèse", Close(Bracket.Paren, paired = true), Family.Paren),
                 c("ouvrir la parenthèse", Open("("), Family.Paren),
                 c("ouvrez la parenthèse", Open("("), Family.Paren),
                 c("ouvrir parenthèse", Open("("), Family.Paren),
@@ -746,7 +912,10 @@ internal object SpokenPunctuation {
                 "manquait manquer ajoute ajouté ajouter enlève enlevé enlever retire retiré retirer donne donné " +
                 "donner rapporte rapporté rapporter compte compter obtenu obtenir récupéré récupérer aborder abordé " +
                 "voir vu soulever soulevé soulevé évoquer évoqué traiter traité clarifier préciser retenir retenu " +
-                "noter noté discuter présenter souligner expliquer régler c'est encore plus moins et y",
+                "noter noté discuter présenter présente présentent présenté présentés souligner expliquer régler " +
+                "représente représentent représenté représentés représenter équivaut équivalent équivalu équivaloir " +
+                "correspond correspondent correspondu correspondre symbolise symbolisent symbolisé symboliser " +
+                "c'est encore plus moins et y",
             colonSpeakers = "je tu il elle on nous vous ils elles",
             colonLeadIns = "liste listes suivant suivante suivants suivantes voici voilà exemple savoir dit dis disait " +
                 "écrit écris répond répondu demande demandé ajouté conclu précisé objet question réponse résultat conclusion",

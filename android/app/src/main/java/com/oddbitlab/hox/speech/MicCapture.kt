@@ -217,6 +217,10 @@ internal class SpeculationTimes(val used: SpeculationKind?, val runningAtTick: B
 /** Held in memory only, so it goes when Hox's process ends; Home and the keyboard share the process. */
 internal val lastDictation = MutableStateFlow<DictationTimes?>(null)
 
+/** The one dictation in the whole process that holds the microphone: the keyboard, Home, the quick sheet and the speech
+ * services each have their own [MicCapture]. Main thread only, so it needs no lock; [MicCapture]'s `active` keeps it. */
+private var microphoneHolder: Any? = null
+
 // The IME calls start/finish/cancel on the main thread. One worker records, another transcribes,
 // so a dictation can start while the one before is still transcribing (as desktop Hox queues
 // them); results are inserted in the order they were spoken. Every posted result belongs to its
@@ -321,8 +325,13 @@ internal class MicCapture(
     /** The one speculation running or queued, whenever it belongs to. Finished ones stay with their ticket for reuse. */
     private val specLock = Object()
     private var speculationActive: Speculation? = null
-    /** The dictation holding the microphone. */
+    /** The dictation holding the microphone. Clearing it, however the recording ended, is what gives the process's one
+     * microphone back ([microphoneHolder]); a capture that holds nothing can't give away another's. */
     private var active: Ticket? = null
+        set(value) {
+            if (value != null) microphoneHolder = value else if (microphoneHolder === field) microphoneHolder = null
+            field = value
+        }
     /** Dictations that stopped recording, oldest first, until their text is inserted. */
     private val queue = ArrayDeque<Ticket>()
     /** The dictation Whisper is decoding, so discarding it stops the decode. */
@@ -336,8 +345,9 @@ internal class MicCapture(
      * also stops by itself once the speech ends (null: only ✓ or the recording limit ends it). [audio]: the context the
      * microphone is opened with, so Android counts it for the app that asked (null: Hox's own). */
     fun start(options: SpeechOptions, field: Int = 0, end: SpeechEnd? = null, audio: Context? = null) {
-        if (active != null) {
-            // Answer the tap instead of doing nothing: another dictation still holds the microphone.
+        if (active != null || microphoneHolder != null) {
+            // Answer the tap instead of doing nothing: another dictation, here or in another part of Hox, still holds
+            // the microphone.
             publish(current(), DICTATION_BUSY_NOTE)
             return
         }
@@ -354,19 +364,26 @@ internal class MicCapture(
             }
             if (!ticket.cancelled) vadWarmup.warm(vadWarm)
         }
-        recorder.execute {
-            try {
-                record(ticket)
-            } catch (e: SecurityException) {
-                HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Warn, "mic_permission_denied", e)
-                complete(ticket, "Allow the microphone in Hox", failed = true)
-            } catch (e: Exception) {
-                HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "mic_capture_failed", e)
-                complete(ticket, "Microphone unavailable. Try again.", failed = true)
-            } catch (_: OutOfMemoryError) {
-                HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "mic_capture_out_of_memory")
-                complete(ticket, "Microphone unavailable. Try again.", failed = true)
+        try {
+            recorder.execute {
+                try {
+                    record(ticket)
+                } catch (e: SecurityException) {
+                    HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Warn, "mic_permission_denied", e)
+                    complete(ticket, "Allow the microphone in Hox", failed = true)
+                } catch (e: Exception) {
+                    HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "mic_capture_failed", e)
+                    complete(ticket, "Microphone unavailable. Try again.", failed = true)
+                } catch (_: OutOfMemoryError) {
+                    HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "mic_capture_out_of_memory")
+                    complete(ticket, "Microphone unavailable. Try again.", failed = true)
+                }
             }
+        } catch (_: RejectedExecutionException) {
+            // The capture was closed before this start reached its recorder (a framework callback delivered
+            // after onDestroy, say). Answer the tap with a note and finish the ticket: swallowing the
+            // exception alone would leave the surface wedged with `active` set and the phase at Opening.
+            complete(ticket, "Microphone unavailable. Try again.", failed = true)
         }
     }
 
@@ -433,7 +450,8 @@ internal class MicCapture(
         phase = value
         // The keep timer must never free the model mid-dictation: count the process-wide dictations from these
         // transitions (idle <-> anything else), so a long recording or a long decode cannot be cut by it, and
-        // the keep time runs from the last dictation's end. Both calls take no lock.
+        // the keep time runs from the last dictation's end. The start takes the timer's start lock briefly (it
+        // waits at most for one model free, never a decode); the end takes no lock.
         if (wasDictating != (value != SpeechPhase.Idle)) {
             if (value == SpeechPhase.Idle) SpeechModel.dictationEnded(context) else SpeechModel.dictationStarted()
         }

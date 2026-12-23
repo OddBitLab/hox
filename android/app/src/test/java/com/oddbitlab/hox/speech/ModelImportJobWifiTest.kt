@@ -84,6 +84,36 @@ class ModelImportJobWifiTest {
         return state
     }
 
+    private fun callbacks() = Shadows.shadowOf(context.getSystemService(ConnectivityManager::class.java)).networkCallbacks
+
+    @Test fun leavingTheLastScreenGivesTheWifiWatchBackAndComingBackTakesItAgain() {
+        val network = activeNetwork(unmetered = false)
+        val http = FakeHttp()
+        http.queued += FakeResponse(200, modelBytes())
+        ModelImportJob.screenStarted(context)
+        ModelImportJob.startLink(context, link, http)
+        ModelImportJob.screenStarted(context)
+        ModelImportJob.screenStopped()
+        assertEquals("another screen is still in front", 1, callbacks().size)
+        ModelImportJob.screenStopped()
+        assertEquals("nobody is looking: the callback is given back", 0, callbacks().size)
+        assertTrue(ModelImportJob.state.value is ModelImportJob.State.WaitingForWifi)
+        ModelImportJob.screenStarted(context)
+        assertEquals("back on mobile data, the wait watches again", 1, callbacks().size)
+        val caps = ShadowNetworkCapabilities.newInstance()
+        Shadows.shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        callbacks().first().onCapabilitiesChanged(network, caps)
+        val state = awaitTerminal()
+        assertTrue("Wi-Fi arriving in front still starts it: $state", state is ModelImportJob.State.Done)
+    }
+
+    @Test fun aBackgroundedDownloadThatGoesBackToWaitingRegistersNothing() {
+        activeNetwork(unmetered = true)
+        ModelImportJob.startLink(context, link, FakeHttp())
+        assertTrue(awaitTerminal() is ModelImportJob.State.WaitingForWifi)
+        assertEquals(0, callbacks().size)
+    }
+
     @Test fun aWaitingDownloadStartsItselfWhenUnmeteredWifiArrivesWithAScreenInFront() {
         val network = activeNetwork(unmetered = false)
         val http = FakeHttp()

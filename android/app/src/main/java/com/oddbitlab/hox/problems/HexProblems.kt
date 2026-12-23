@@ -6,6 +6,7 @@ import android.util.AtomicFile
 import android.util.Log
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -44,7 +45,7 @@ internal data class HexProblem(
     val frames: List<String> = emptyList(),
 )
 
-/** Process-wide persistent problem ring: the newest [LIMIT] privacy-safe entries in filesDir/hex-problems.json.
+/** Process-wide persistent problem ring: the newest [LIMIT] privacy-safe entries, none older than 30 days, in filesDir/hex-problems.json.
  * Normal records are written atomically on the writer thread, coalescing bursts; the uncaught-exception crash handler
  * writes synchronously so the crash is on disk before the previous crash handler runs, and an Error recorded off the
  * main thread also writes synchronously before returning so a worker's failure is not lost if the process dies. */
@@ -55,6 +56,7 @@ internal object HexProblems {
     private const val MESSAGE_LIMIT = 180
     private const val TOKEN_LIMIT = 48
     const val LIMIT = 500
+    private const val KEEP_MS = 30L * 86_400_000
     private val CONTROL = Regex("\\p{C}")
     private val SPACES = Regex("\\s+")
     private val TOKEN = Regex("[A-Za-z0-9_.+=,:/()<>\\[\\]@$%&|!?'’-]+")
@@ -133,6 +135,7 @@ internal object HexProblems {
             error?.let { cleanToken(it.javaClass.name, 140) },
             error?.stackTrace?.take(8)?.map(::frame) ?: emptyList())
         state.entries.add(0, entry)
+        state.entries.removeIf { it.at < at - KEEP_MS }
         while (state.entries.size > LIMIT) state.entries.removeAt(leastUseful(state.entries))
         change++
         // Main-thread records and Info/Warn go to the writer thread, one write for all that came meanwhile. The crash
@@ -147,6 +150,18 @@ internal object HexProblems {
         }
         revision.value = revision.value + 1
         return Recorded(entry, pending)
+    }
+
+    /** Drops what is older than [KEEP_MS], on the writer thread: for a process that may record nothing for a while. */
+    fun dropOld(context: Context) {
+        val app = context.applicationContext
+        writer.execute {
+            val changed = synchronized(this) {
+                val oldest = System.currentTimeMillis() - KEEP_MS
+                state(app).entries.removeIf { it.at < oldest }.also { if (it) { change++; revision.value = revision.value + 1 } }
+            }
+            if (changed) save(app)
+        }
     }
 
     /** The entry a full list gives up: its oldest information, else its oldest warning, errors last, so hours of routine
@@ -212,13 +227,17 @@ internal object HexProblems {
         revision.value = revision.value + 1
     }
 
-    @Synchronized fun clearForTest(context: Context) {
+    fun clearForTest(context: Context) {
         val app = context.applicationContext
-        loaded = State(1, ArrayList())
-        prefs(app).edit().clear().apply()
-        change++
-        synchronized(fileLock) { written = change; File(app.filesDir, FILE).delete() }
-        revision.value = revision.value + 1
+        // The 30-day clean-up queued by the application's start would drop a test's small timestamps halfway through it.
+        runCatching { writer.submit {}.get(5, TimeUnit.SECONDS) }
+        synchronized(this) {
+            loaded = State(1, ArrayList())
+            prefs(app).edit().clear().apply()
+            change++
+            synchronized(fileLock) { written = change; File(app.filesDir, FILE).delete() }
+            revision.value = revision.value + 1
+        }
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

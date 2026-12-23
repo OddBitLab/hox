@@ -84,6 +84,152 @@ class VoiceEditTest {
             .substring(VoiceEdit.lastSentenceStart("Visit www.example.com. Thanks.", "en")!!))
     }
 
+    // A closing quote, bracket or guillemet after a sentence mark closes the sentence before it: the
+    // last sentence starts past it, not on it.
+
+    @Test fun lastSentenceStartStepsPastClosingMarks() {
+        assertEquals("Puis il est parti.", "Il a dit « Stop. » Puis il est parti."
+            .substring(VoiceEdit.lastSentenceStart("Il a dit « Stop. » Puis il est parti.", "fr")!!))
+        assertEquals("Then left.", "He said \" Stop. \" Then left."
+            .substring(VoiceEdit.lastSentenceStart("He said \" Stop. \" Then left.", "en")!!))
+        assertEquals("Then gone.", "He left ( finally. ) Then gone."
+            .substring(VoiceEdit.lastSentenceStart("He left ( finally. ) Then gone.", "en")!!))
+    }
+
+    @Test fun lastSentenceStartKeepsAnOpeningQuoteWithTheLastSentence() {
+        // Currently right and must stay: a quote that opens the last sentence stays with it, and a dot
+        // after the closing mark already ends the sentence with nothing to step past.
+        assertEquals(9, VoiceEdit.lastSentenceStart("He left. \"Stop.\"", "en")!!)
+        assertEquals("Puis il est parti.", "Il a dit « Stop ». Puis il est parti."
+            .substring(VoiceEdit.lastSentenceStart("Il a dit « Stop ». Puis il est parti.", "fr")!!))
+    }
+
+    // A sentence mark inside a closing quote or bracket still ends its sentence when a gap follows
+    // the closing mark: only the last sentence is taken, never the whole field.
+
+    @Test fun lastSentenceStartLooksPastClosingMarksForTheGap() {
+        assertEquals("Then left.", "He said \"Stop.\" Then left."
+            .substring(VoiceEdit.lastSentenceStart("He said \"Stop.\" Then left.", "en")!!))
+        assertEquals("Then ran.", "She yelled \"Stop!\" Then ran."
+            .substring(VoiceEdit.lastSentenceStart("She yelled \"Stop!\" Then ran.", "en")!!))
+        assertEquals("Then ran.", "She yelled \"Stop?\" Then ran."
+            .substring(VoiceEdit.lastSentenceStart("She yelled \"Stop?\" Then ran.", "en")!!))
+        assertEquals("Then left.", "(See the note.) Then left."
+            .substring(VoiceEdit.lastSentenceStart("(See the note.) Then left.", "en")!!))
+        assertEquals("Then left.", "He said “Stop.” Then left."
+            .substring(VoiceEdit.lastSentenceStart("He said “Stop.” Then left.", "en")!!))
+        assertEquals("Puis il est parti.", "Il a dit «Stop.» Puis il est parti."
+            .substring(VoiceEdit.lastSentenceStart("Il a dit «Stop.» Puis il est parti.", "fr")!!))
+        assertEquals("Three.", "One. \"Two.\" Three."
+            .substring(VoiceEdit.lastSentenceStart("One. \"Two.\" Three.", "en")!!))
+    }
+
+    @Test fun lastSentenceStartKeepsWholeQuotedSentencesAsTheyAre() {
+        // Currently right and must stay: a one-sentence field goes whole, a quoted sentence last
+        // keeps its opening quote, and a dot outside the quote already ended the sentence.
+        assertEquals(0, VoiceEdit.lastSentenceStart("He said \"Stop.\"", "en")!!)
+        assertEquals(9, VoiceEdit.lastSentenceStart("He left. \"Stop.\"", "en")!!)
+        assertEquals("Then left.", "He said \"Stop\". Then left."
+            .substring(VoiceEdit.lastSentenceStart("He said \"Stop\". Then left.", "en")!!))
+    }
+
+    // A closing mark that doesn't touch its sentence mark is text of its own: it goes alone, never
+    // with everything before it.
+
+    @Test fun lastSentenceStartEndsOnAnAbbreviationBeforeACapital() {
+        for (language in listOf("en", "fr")) {
+            for (text in listOf("He bought eggs, etc. Then left.", "He got a Ph.D. Then left.",
+                    "He got a B.Sc. Then left.", "I got an A. Then left.", "We saw the U.S. Then left.",
+                    "He works at Acme Inc. Then left.", "He said \"eggs, etc.\" Then left.")) {
+                assertEquals("$language $text", "Then left.",
+                    text.substring(VoiceEdit.lastSentenceStart(text, language)!!))
+            }
+        }
+    }
+
+    @Test fun lastSentenceStartNeverEndsOnATitleOrAnExample() {
+        for (language in listOf("en", "fr")) {
+            for (text in listOf("I saw Mr. Smith", "I saw Mrs. Smith", "I saw Dr. Smith",
+                    "I saw Mme. Dupont", "Bring fruit, e.g. Apples", "The first one, i.e. Paris",
+                    "Un fruit, p.ex. Une figue", "He bought eggs, etc. and left.")) {
+                assertEquals("$language $text", 0, VoiceEdit.lastSentenceStart(text, language)!!)
+            }
+        }
+        // Mid-sentence "M." is a title only for a French command: "size M." ends an English sentence.
+        assertEquals(0, VoiceEdit.lastSentenceStart("I saw M. Dupont", "fr")!!)
+    }
+
+    @Test fun lastSentenceStartKnowsAOneLetterDomain() {
+        for (text in listOf("See x.com. Thanks.", "See t.co. Thanks.", "See (x.com. Thanks.")) {
+            assertEquals("Thanks.", text.substring(VoiceEdit.lastSentenceStart(text, "en")!!))
+        }
+        // Initialisms and degrees are not addresses.
+        for (text in listOf("He has a Ph.D. in art", "A B.Sc. in art", "Fruit, e.g. figs",
+                "Un fruit, p.ex. une figue", "The U.S. team won")) {
+            assertEquals(0, VoiceEdit.lastSentenceStart(text, "en")!!)
+        }
+    }
+
+    @Test fun lastSentenceStartTakesOnlyALooseClosingMarkAtTheEnd() {
+        assertEquals(7, VoiceEdit.lastSentenceStart("Hello. )", "en")!!)
+        assertEquals(11, VoiceEdit.lastSentenceStart("Great day. \"", "en")!!)
+        assertEquals(10, VoiceEdit.lastSentenceStart("One. Two.\n)", "en")!!)
+        assertEquals(7, VoiceEdit.lastSentenceStart("Hello. ))", "en")!!)
+        // A spaced straight quote is ambiguous: only the mark goes, the sentence stays.
+        assertEquals(16, VoiceEdit.lastSentenceStart("He said \" Stop. \"", "en")!!)
+    }
+
+    @Test fun lastSentenceStartKeepsAFrenchGuillemetWithItsSentence() {
+        for (space in listOf(" ", " ", " ")) {
+            assertEquals(0, VoiceEdit.lastSentenceStart("Il a dit « Stop.$space»", "fr")!!)
+            assertEquals("Puis il est parti.", "Il a dit « Stop.$space» Puis il est parti."
+                .let { it.substring(VoiceEdit.lastSentenceStart(it, "fr")!!) })
+        }
+        assertEquals(0, VoiceEdit.lastSentenceStart("(He said \"Stop.\")", "en")!!)
+    }
+
+    // A bare web domain (no www., scheme or @) ends its sentence like a link does: its own final dot
+    // is the sentence's period, not an initialism's dot.
+
+    @Test fun lastSentenceStartTreatsABareDomainAsEndingItsSentence() {
+        assertEquals("Thanks.", "See example.com. Thanks."
+            .substring(VoiceEdit.lastSentenceStart("See example.com. Thanks.", "en")!!))
+        assertEquals("Merci.", "Voir example.com. Merci."
+            .substring(VoiceEdit.lastSentenceStart("Voir example.com. Merci.", "fr")!!))
+        assertEquals("Merci beaucoup.", "Regarde le site example.com. Merci beaucoup."
+            .substring(VoiceEdit.lastSentenceStart("Regarde le site example.com. Merci beaucoup.", "en")!!))
+        assertEquals("Thanks.", "See sub.example.co.uk. Thanks."
+            .substring(VoiceEdit.lastSentenceStart("See sub.example.co.uk. Thanks.", "en")!!))
+    }
+
+    @Test fun lastSentenceStartKeepsInitialismsAndFarDomainsAsTheyAre() {
+        // Currently right and must stay: a one-sentence field with an initialism goes whole (a
+        // single-letter part keeps the token an initialism, not a domain), and a domain that is not
+        // right before the last sentence changes nothing.
+        assertEquals(0, VoiceEdit.lastSentenceStart("He got a B.Sc. in 2020.", "en")!!)
+        assertEquals(0, VoiceEdit.lastSentenceStart("He got a Ph.D. in 2020.", "en")!!)
+        assertEquals(25, VoiceEdit.lastSentenceStart("See example.com. Thanks. Really.", "en")!!)
+    }
+
+    // French titles stay abbreviations when the command is English: the text's language is not the
+    // command's.
+
+    @Test fun lastSentenceStartKnowsFrenchTitlesUnderAnEnglishCommand() {
+        for (title in listOf("M.", "Mme.", "Mlle.")) {
+            val text = "Il est parti. $title Dupont est arrivé."
+            assertEquals("$title Dupont est arrivé.", text.substring(VoiceEdit.lastSentenceStart(text, "en")!!))
+            assertEquals(0, VoiceEdit.lastSentenceStart("$title Dupont est arrivé.", "en")!!)
+        }
+        assertEquals("M. Dupont est là.", "Il a dit « Non. » M. Dupont est là."
+            .substring(VoiceEdit.lastSentenceStart("Il a dit « Non. » M. Dupont est là.", "en")!!))
+    }
+
+    @Test fun lastSentenceStartKeepsSingleCapitalsAsSentenceEndsInEnglish() {
+        for (text in listOf("I got an A. Then left.", "I take a size M. Then left.", "Ask for J. M. Then left.")) {
+            assertEquals("Then left.", text.substring(VoiceEdit.lastSentenceStart(text, "en")!!))
+        }
+    }
+
     // Deletion steps: small, nearest the cursor first, never splitting a character as people see it.
 
     @Test fun deletionStepsCoverTheRangeInSmallSteps() {

@@ -7,6 +7,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -36,9 +40,10 @@ class ClipboardSettingsPageTest {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                 ClipboardSettingsPage(
                     historyOn = true, keep = ClipboardKeep.OneHour, itemCount = 4, unpinnedCount = 3,
-                    offerCopied = false, offerScreenshot = true,
+                    offerCopied = false, offerScreenshot = true, inPasswords = false,
                     screenshotAccess = ScreenshotRules.Access.None, clearing = false,
                     onHistoryChange = {}, onKeepChange = {}, onOfferCopiedChange = {}, onOfferScreenshotChange = {},
+                    onInPasswordsChange = {},
                     onClearAsk = {}, onClearCancel = {}, onClearConfirm = {},
                     onGrantPhotos = {},
                 )
@@ -62,11 +67,12 @@ class ClipboardSettingsPageTest {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                 ClipboardSettingsPage(
                     historyOn = true, keep = ClipboardKeep.OneHour, itemCount = 4, unpinnedCount = 3,
-                    offerCopied = false, offerScreenshot = true,
+                    offerCopied = false, offerScreenshot = true, inPasswords = false,
                     screenshotAccess = ScreenshotRules.Access.None, clearing = false,
                     onHistoryChange = { calls += "history:$it" }, onKeepChange = { calls += "keep:$it" },
                     onOfferCopiedChange = { calls += "copied:$it" },
                     onOfferScreenshotChange = { calls += "shot:$it" },
+                    onInPasswordsChange = { calls += "passwords:$it" },
                     onClearAsk = { calls += "clear" }, onClearCancel = {}, onClearConfirm = {},
                     onGrantPhotos = { calls += "grant" },
                 )
@@ -75,7 +81,8 @@ class ClipboardSettingsPageTest {
         }
         compose.onNodeWithText("Clear history").performScrollTo().performClick()
         compose.onNodeWithText("Grant").performScrollTo().performClick()
-        assertEquals(listOf("clear", "grant"), calls)
+        compose.onNodeWithText("Show clipboard in password fields").performScrollTo().performClick()
+        assertEquals(listOf("clear", "grant", "passwords:true"), calls)
     }
 
     @Test fun inlineClearConfirmationExplainsPinnedItemsStay() {
@@ -83,9 +90,10 @@ class ClipboardSettingsPageTest {
             HexTheme {
                 ClipboardSettingsPage(
                     historyOn = true, keep = ClipboardKeep.OneHour, itemCount = 4, unpinnedCount = 3,
-                    offerCopied = false, offerScreenshot = false,
+                    offerCopied = false, offerScreenshot = false, inPasswords = false,
                     screenshotAccess = ScreenshotRules.Access.Full, clearing = true,
                     onHistoryChange = {}, onKeepChange = {}, onOfferCopiedChange = {}, onOfferScreenshotChange = {},
+                    onInPasswordsChange = {},
                     onClearAsk = {}, onClearCancel = {}, onClearConfirm = {},
                     onGrantPhotos = {},
                 )
@@ -96,6 +104,43 @@ class ClipboardSettingsPageTest {
         compose.onNodeWithText("Clear").assertIsDisplayed()
     }
 
+    private fun suggestions(historyOn: Boolean, calls: MutableList<String>) {
+        compose.setContent {
+            HexTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                ClipboardSettingsPage(
+                    historyOn = historyOn, keep = ClipboardKeep.OneHour, itemCount = 0, unpinnedCount = 0,
+                    offerCopied = true, offerScreenshot = false, inPasswords = false,
+                    screenshotAccess = ScreenshotRules.Access.Full, clearing = false,
+                    onHistoryChange = {}, onKeepChange = {}, onOfferCopiedChange = { calls += "copied:$it" },
+                    onOfferScreenshotChange = {}, onInPasswordsChange = {}, onClearAsk = {}, onClearCancel = {}, onClearConfirm = {},
+                    onGrantPhotos = {},
+                )
+                }
+            }
+        }
+    }
+
+    @Test fun theCopyOfferIsLockedAndSaysWhyWhileHistoryIsOff() {
+        val calls = mutableListOf<String>()
+        suggestions(historyOn = false, calls)
+        compose.onNodeWithText("Offer what I just copied").performScrollTo().assertIsOff().assertIsNotEnabled()
+            .performClick()
+        // The password-field switch reads the same history, so it is locked with the same words.
+        compose.onNodeWithText("Show clipboard in password fields").performScrollTo().assertIsOff().assertIsNotEnabled()
+        compose.onAllNodesWithText("Needs clipboard history").assertCountEquals(2)
+        assertEquals(emptyList<String>(), calls)
+    }
+
+    @Test fun theCopyOfferWorksWhileHistoryIsOn() {
+        val calls = mutableListOf<String>()
+        suggestions(historyOn = true, calls)
+        compose.onNodeWithText("Offer what I just copied").performScrollTo().assertIsOn().assertIsEnabled()
+            .performClick()
+        compose.onNodeWithText("Shows a fresh copy once in the strip").assertIsDisplayed()
+        assertEquals(listOf("copied:false"), calls)
+    }
+
     @Test fun theKeepRowOpensTheSameChoiceDialogWithSevenChoicesAndCallsBack() {
         val calls = mutableListOf<ClipboardKeep>()
         compose.setContent {
@@ -103,10 +148,11 @@ class ClipboardSettingsPageTest {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                 ClipboardSettingsPage(
                     historyOn = true, keep = ClipboardKeep.OneHour, itemCount = 4, unpinnedCount = 3,
-                    offerCopied = false, offerScreenshot = true,
+                    offerCopied = false, offerScreenshot = true, inPasswords = false,
                     screenshotAccess = ScreenshotRules.Access.None, clearing = false,
                     onHistoryChange = {}, onKeepChange = { calls += it },
                     onOfferCopiedChange = {}, onOfferScreenshotChange = {},
+                    onInPasswordsChange = {},
                     onClearAsk = {}, onClearCancel = {}, onClearConfirm = {},
                     onGrantPhotos = {},
                 )

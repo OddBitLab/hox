@@ -1,0 +1,22 @@
+<resources>
+    <string name="whats_new_title">Novedades de %1$s</string>
+    <string name="whats_new_dismiss">Entendido</string>
+    <string name="changelog_new">Nuevo</string>
+    <string name="changelog_better">Mejorado</string>
+    <string name="changelog_fixed">Corregido</string>
+    <string name="changelog_changed">Cambiado</string>
+    <string name="changelog_worse">Peor o eliminado</string>
+    <string name="about_version">Hox %1$s</string>
+    <string name="about_changelog_title">Registro de cambios</string>
+    <string name="about_notice_title">Sin garantía</string>
+    <string name="about_privacy_title">Privacidad</string>
+    <string name="about_credits_title">Créditos</string>
+    <string name="models_total">Los modelos de voz ocupan %1$d MB</string>
+    <string name="models_size">%1$d MB</string>
+    <string name="models_cleanup_title">¿Liberar espacio?</string>
+    <string name="models_cleanup_detail">Tu nuevo modelo de voz ya se ha usado una vez. Hox puede eliminar los archivos de modelos inactivos que sustituye y liberar %1$d MB.</string>
+    <string name="models_cleanup_action">Eliminar modelos inactivos</string>
+    <string name="speech_model_mox_detail">Modelo de voz recomendado, %1$d MB de descarga</string>
+    <string name="speech_model_recommended">Recomendado</string>
+    <string name="models_not_now">Ahora no</string>
+</resources>

@@ -18,6 +18,11 @@ plugins {
 // French typing models. The speech model is imported separately (Dictation › Speech model).
 val hoxSlim = providers.gradleProperty("hoxSlim").orNull == "true"
 
+// "Fix earlier words" with the small fixer model: -PhoxFixerDir=<folder> packs that folder's files (under fixer/) into
+// the assets and ships ONNX Runtime to run them. Without it the APK carries neither.
+val hoxFixerDir = providers.gradleProperty("hoxFixerDir").orNull?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
+    ?.also { require(it.resolve("fixer").isDirectory) { "hoxFixerDir has no fixer/ folder: $it" } }
+
 // Resolved at build time only. A clean install works with airplane mode on.
 val modelAssets = layout.buildDirectory.dir("generated/whisper/assets")
 val modelRevision = "5359861c739e955e79d9a303bcbc70fb988958b1"
@@ -145,10 +150,13 @@ android {
         applicationId = "com.oddbitlab.hox"
         minSdk = 31
         targetSdk = 36
-        versionCode = 48
-        versionName = "0.3.23"
+        versionCode = 49
+        versionName = "0.3.24"
         // Labs › Diagnostics: Hex Preview and debug builds (below), never the Play release.
         buildConfigField("boolean", "DIAGNOSTICS", "false")
+        // The publisher's update feed and Hox's own installer; off only in the private test app (`trial`).
+        buildConfigField("boolean", "UPDATES", "true")
+        buildConfigField("boolean", "FIXER", (hoxFixerDir != null).toString())
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild.cmake {
             arguments += listOf("-DANDROID_STL=c++_static", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
@@ -195,6 +203,20 @@ android {
             resValue("string", "update_channel", previewChannel)
             buildConfigField("boolean", "DIAGNOSTICS", "true")
         }
+        // Hox Test: a private build that installs beside Hox. Debug's key, but not debuggable, so it runs at normal
+        // speed. No updater (src/trial).
+        create("trial") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".trial"
+            versionNameSuffix = "-trial"
+            isDebuggable = false
+            isJniDebuggable = false
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "debug"
+            buildConfigField("boolean", "DIAGNOSTICS", "true")
+            buildConfigField("boolean", "UPDATES", "false")
+        }
     }
     sourceSets["debug"].java.srcDir("src/play/java")
     sourceSets["release"].java.srcDir("src/play/java")
@@ -206,10 +228,12 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     // Robolectric real-view tests resolve Hex's own colours, strings, vectors and fonts.
     testOptions.unitTests.isIncludeAndroidResources = true
+    // The fixer model's own tests run only where its files are.
+    hoxFixerDir?.let { dir -> testOptions.unitTests.all { it.systemProperty("hox.fixerDir", dir.absolutePath) } }
     // TypingModel.asset maps each typing file through openFd, which fails on a compressed asset (TypingAssetsTest).
     // Labs › Dictation sounds hands SoundPool each sound through openFd too.
     androidResources {
-        noCompress += listOf("bin", "hextm", "valid", "capitals", "spellings", "keep", "wav", "ogg", "hgz")
+        noCompress += listOf("bin", "hextm", "valid", "capitals", "spellings", "keep", "wav", "ogg", "hgz", "onnx")
         // Ship only EN/FR raw typing files; the other languages come from prepareExtraTypingPacks as *.hgz.
         // Preserve AGP 8.10.1's exact default pattern (including <dir>_*) alongside the excluded raw files.
         ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:" +
@@ -218,6 +242,7 @@ android {
     if (!hoxSlim) sourceSets["main"].assets.srcDir(modelAssets)
     sourceSets["main"].assets.srcDir(soundAssets)
     sourceSets["main"].assets.srcDir(extraTypingAssets)
+    hoxFixerDir?.let { sourceSets["main"].assets.srcDir(it) }
     // The same plain-text Android policy ships in Settings and in the Play listing drafts.
     sourceSets["main"].assets.srcDir(rootProject.file("play/policy"))
     // The Hex words file's shared cases, read by path rather than copied (docs/specs/hex-words.md).
@@ -255,7 +280,7 @@ val verifyTypingModels by tasks.registering {
     val names = listOf("en.hextm", "es.hextm", "de.hextm", "nb.hextm", "fr.hextm", "it.hextm", "pt.hextm", "en.valid",
         "es.valid", "de.valid", "nb.valid", "fr.valid", "it.valid", "pt.valid",
         "en.capitals", "es.capitals", "de.capitals", "fr.capitals", "it.capitals", "pt.capitals", "en.spellings",
-        "en.keep", "fr.keep")
+        "en.keep", "fr.keep", "swipe.bin")
     val manifest = dir.resolve("SHA256SUMS")
     inputs.files(names.map(dir::resolve) + manifest)
     doLast {
@@ -274,21 +299,32 @@ tasks.named("preBuild").configure {
 // Every native library the APK ships, Hex's own and AndroidX's prebuilt ones, gets the check Hex's get when they are built
 // (src/main/cpp/check-imports.cmake): no call that starts, replaces or traces a process or loads a shared object, and
 // nothing exported but JNI entry points.
-tasks.matching { it.name.matches(Regex("merge(Debug|Release|Preview)NativeLibs")) }.configureEach {
+tasks.matching { it.name.matches(Regex("merge(Debug|Release|Preview|Trial)NativeLibs")) }.configureEach {
     val script = file("src/main/cpp/check-imports.cmake")
     val cmake = android.sdkDirectory.resolve("cmake/3.22.1/bin/cmake")
     val nm = android.ndkDirectory.resolve("toolchains/llvm/prebuilt").listFiles().orEmpty().map { it.resolve("bin/llvm-nm") }
     doLast {
         val tool = nm.first { it.canExecute() }
+        // ONNX Runtime calls dlopen and prctl and exports a C API, so it does not meet this rule. Only a debug or trial
+        // build with the fixer model may carry it, and there it must still start no process. Preview and release builds stop here
+        // until that is decided on purpose.
+        val fixerBuild = hoxFixerDir != null && name in setOf("mergeDebugNativeLibs", "mergeTrialNativeLibs")
         val libraries = outputs.files.asFileTree.matching { include("**/*.so") }.files
         check(libraries.isNotEmpty()) { "No native libraries to check" }
         for (library in libraries) {
-            val process = ProcessBuilder(cmake.path, "-DNM=${tool.path}", "-DLIB=${library.path}", "-P", script.path)
+            val runtime = fixerBuild && library.name in setOf("libonnxruntime.so", "libonnxruntime4j_jni.so")
+            val process = ProcessBuilder(cmake.path, "-DNM=${tool.path}", "-DLIB=${library.path}", "-DRUNTIME=$runtime",
+                "-P", script.path)
                 .redirectErrorStream(true).start()
             val output = process.inputStream.bufferedReader().readText()
             check(process.waitFor() == 0) { output.trim() }
         }
     }
+}
+
+// Unit tests run the desktop ONNX Runtime; the Android one carries the same Java classes.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
 }
 
 configurations.all {
@@ -305,6 +341,11 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     // The keyboard's emoji panel (Apache 2.0): categories, recents and skin tones, all kept on the device.
     implementation("androidx.emoji2:emoji2-emojipicker:1.7.0")
+    // Not a newer one without looking: 1.30 to 1.32 start Microsoft's 1DS telemetry with the app (a content provider).
+    // check-imports.cmake stops a build that carries it.
+    val onnxRuntime = "com.microsoft.onnxruntime:onnxruntime-android:1.23.2"
+    if (hoxFixerDir != null) implementation(onnxRuntime) else compileOnly(onnxRuntime)
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.23.2")
     testImplementation("junit:junit:4.13.2")
     // Real-view screenshot tests render the keyboard's own Views with Robolectric native graphics.
     testImplementation("org.robolectric:robolectric:4.14.1")

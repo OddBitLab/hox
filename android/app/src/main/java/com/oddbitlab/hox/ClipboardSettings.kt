@@ -52,12 +52,14 @@ internal fun ClipboardSettingsPage(
     unpinnedCount: Int,
     offerCopied: Boolean,
     offerScreenshot: Boolean,
+    inPasswords: Boolean,
     screenshotAccess: ScreenshotRules.Access,
     clearing: Boolean,
     onHistoryChange: (Boolean) -> Unit,
     onKeepChange: (ClipboardKeep) -> Unit,
     onOfferCopiedChange: (Boolean) -> Unit,
     onOfferScreenshotChange: (Boolean) -> Unit,
+    onInPasswordsChange: (Boolean) -> Unit,
     onClearAsk: () -> Unit,
     onClearCancel: () -> Unit,
     onClearConfirm: () -> Unit,
@@ -95,8 +97,10 @@ internal fun ClipboardSettingsPage(
 
     Section(stringResource(R.string.clipboard_section_suggestions))
     Card(mod = Modifier.testTag("clipboard-settings-suggestions")) {
-        Toggle(stringResource(R.string.offer_copied), stringResource(R.string.offer_copied_detail),
-            offerCopied, change = onOfferCopiedChange)
+        // The offer is read from history, so without it the switch is locked; the stored choice is kept.
+        Toggle(stringResource(R.string.offer_copied),
+            stringResource(if (historyOn) R.string.offer_copied_detail else R.string.offer_copied_needs_history),
+            offerCopied && historyOn, enabled = historyOn, change = onOfferCopiedChange)
         Rule()
         // Without the photo permission the offer cannot work, so the switch shows off and disabled until the
         // Grant below gives access; the stored choice is kept and shows as soon as access exists.
@@ -119,6 +123,14 @@ internal fun ClipboardSettingsPage(
                 Action(stringResource(R.string.clipboard_grant), onGrantPhotos)
             }
         }
+    }
+
+    Section(stringResource(R.string.clipboard_section_privacy))
+    Card(mod = Modifier.testTag("clipboard-settings-privacy")) {
+        // Password fields show the saved clips, so without history the switch is locked; the stored choice is kept.
+        Toggle(stringResource(R.string.clipboard_in_passwords),
+            stringResource(if (historyOn) R.string.clipboard_in_passwords_detail else R.string.offer_copied_needs_history),
+            inPasswords && historyOn, enabled = historyOn, change = onInPasswordsChange)
     }
     }
     if (choosingKeep) {

@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="keyboard_hint_microphone">Hox Preview\'da mikrofona izin verin</string>
     <!-- The Privacy page's update paragraph, worded for Hox Preview (main's names Hox). -->
-    <string name="settings_privacy_updates">Güncellemeleri bulmak için Hox Preview, oddbitlab.com\'dan küçük bir dosyayı ve imzasını okur, bu başarısız olursa github.com\'dan okur. Bunu uygulamayı açtığınızda günde en fazla bir kez yapar ve veriyi ücretlendiren bir ağda asla yapmaz. İstek uygulama sürümünü taşır. Sunucu internet adresinizi görür, her web sitesi gibi. Hakkında ve yardım sayfasındaki Kontrol et düğmesine de dokunabilirsiniz.</string>
+    <string name="settings_privacy_updates">Güncellemeleri bulmak için Hox Preview, oddbitlab.com\'dan küçük bir dosyayı ve imzasını okur, bu başarısız olursa github.com\'dan okur. Bunu uygulamayı açtığınızda günde en fazla bir kez yapar ve veri kullanımı ücretli olan bir ağda asla yapmaz. İstek uygulama sürümünü taşır. Sunucu internet adresinizi görür, her web sitesi gibi. Hakkında ve yardım sayfasındaki Kontrol et düğmesine de dokunabilirsiniz.</string>
 </resources>

@@ -66,7 +66,9 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
         BarPadding(this, { setPadding(dp(12) + it.left, dp(12), dp(12) + it.right, dp(12) + it.bottom) })
         statusText.apply {
             useInter(500); setTextColor(context.getColor(R.color.quiet)); textSize = 14f
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END; includeFontPadding = false
+            setLineSpacing(0f, 0.85f)
+            setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, TypedValue.COMPLEX_UNIT_DIP)
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(6), 0)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
@@ -88,23 +90,11 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
 
     /** [message] in the well, with the level while [phase] records and a spinner while it transcribes.
      * ✓ waits only while transcribing: idle it inserts a kept dictation, or starts one when none waits, so a blocked
-     * or failed start can retry. A dictation's [note] gets the strip's two lines, shrinking only as far as it must,
-     * so its instruction is not cut to one line; the bar's own hints stay one line. */
-    fun status(phase: SpeechPhase, message: String, note: Boolean = false) {
+     * or failed start can retry. Hints and a dictation's [note] alike get two lines, shrinking only as far as they
+     * must, so an instruction is not cut off. */
+    fun status(phase: SpeechPhase, message: String, @Suppress("UNUSED_PARAMETER") note: Boolean = false) {
         statusText.text = message
         statusText.contentDescription = message
-        val noteLines = if (note) 2 else 1
-        if (statusText.maxLines != noteLines) {
-            statusText.maxLines = noteLines
-            if (noteLines == 1) {
-                statusText.setLineSpacing(0f, 1f)
-                statusText.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE)
-                statusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            } else {
-                statusText.setLineSpacing(0f, 0.85f)
-                statusText.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, TypedValue.COMPLEX_UNIT_DIP)
-            }
-        }
         val recording = phase == SpeechPhase.Opening || phase == SpeechPhase.Listening
         scope.visibility = if (recording) VISIBLE else GONE
         if (!recording) scope.clear()

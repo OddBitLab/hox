@@ -1,6 +1,7 @@
 package com.oddbitlab.hox
 
 import android.speech.SpeechRecognizer
+import com.oddbitlab.hox.speech.DICTATION_BUSY_NOTE
 import com.oddbitlab.hox.speech.MIC_MUTED_NOTE
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -18,6 +19,10 @@ class SpeechRecognizerLabTest {
         assertEquals(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, SpeechRecognizerLab.error("Allow the microphone in Hox"))
         assertEquals(SpeechRecognizer.ERROR_AUDIO, SpeechRecognizerLab.error(MIC_MUTED_NOTE))
         assertEquals(SpeechRecognizer.ERROR_CLIENT, SpeechRecognizerLab.error("Couldn’t transcribe. Try again."))
+    }
+
+    @Test fun anotherDictationHoldingTheMicrophoneIsAndroidsBusyError() {
+        assertEquals(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizerLab.error(DICTATION_BUSY_NOTE))
     }
 
     @Test fun levelsReadOnAndroidsScale() {

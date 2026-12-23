@@ -64,6 +64,16 @@ internal object UpdateCenter {
     var state by mutableStateOf(Snapshot())
         private set
 
+    /** Every state write funnels through this one lock, so a read-modify-write from any thread cannot land inside
+     * another writer's read and lose its change. The lock is this object's own monitor — the same one [check],
+     * [downloadAppUpdate] and [cleanOldApks] already take — so it is reentrant with them and adds no lock order.
+     * Who can wait on it: the check thread, the download thread, the open and install workers and main, each only
+     * for another write's few microseconds; the transforms are pure copies, and network, hashing and prefs work
+     * stay outside it. */
+    @Synchronized private fun writeState(transform: (Snapshot) -> Snapshot) {
+        state = transform(state)
+    }
+
     /** The downloaded card is restored once in a process; resume-time install validation is keyed by its marker. */
     @Volatile private var restoreChecked = false
     private val sessionFallbacks = ConcurrentHashMap.newKeySet<Int>()
@@ -76,13 +86,13 @@ internal object UpdateCenter {
 
     fun setAutomatic(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(AUTOMATIC, on).apply()
-        state = state.copy(automatic = on)
+        writeState { it.copy(automatic = on) }
     }
 
     fun setBeta(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(BETA, on).apply()
-        state = state.copy(beta = on)
-        if (!on) state = state.copy(appUpdate = null, modelOffer = null)
+        writeState { it.copy(beta = on) }
+        if (!on) writeState { it.copy(appUpdate = null, modelOffer = null) }
     }
 
     fun moxPrevious(context: Context) = prefs(context).getString(MOX_PREVIOUS, null)
@@ -126,7 +136,9 @@ internal object UpdateCenter {
     @Synchronized fun check(context: Context, manual: Boolean) {
         if (state.checking) return
         val app = context.applicationContext
-        state = state.copy(checking = true, checkFailed = false, automatic = automatic(app), beta = beta(app))
+        val automatic = automatic(app)
+        val beta = beta(app)
+        writeState { it.copy(checking = true, checkFailed = false, automatic = automatic, beta = beta) }
         Thread({
             prefs(app).edit().putLong(LAST_CHECK, System.currentTimeMillis()).apply()
             val manifest = try {
@@ -135,10 +147,10 @@ internal object UpdateCenter {
                 null
             }
             if (manifest == null) {
-                state = state.copy(checking = false, checkFailed = manual)
+                writeState { it.copy(checking = false, checkFailed = manual) }
             } else {
                 applyManifest(app, manifest)
-                state = state.copy(checking = false, checkFailed = false)
+                writeState { it.copy(checking = false, checkFailed = false) }
             }
         }, "Hox update check").start()
     }
@@ -157,7 +169,7 @@ internal object UpdateCenter {
             modelOfferFor(model, installedMoxVersion(app), ramMb(app), BuildConfig.VERSION_NAME,
                 parakeetSupported(), CustomModels.list(app).map { it.sha256 }.toSet())
         }
-        state = state.copy(appUpdate = appUpdate, modelOffer = offer)
+        writeState { it.copy(appUpdate = appUpdate, modelOffer = offer) }
         saveAppUpdate(app, appUpdate)
         if (appUpdate == null) clearPendingInstall(app)
     }
@@ -186,7 +198,7 @@ internal object UpdateCenter {
     fun recordMoxInstalled(context: Context, version: String, previousId: String?) {
         prefs(context).edit().putString(MOX_VERSION, version).apply()
         if (!previousId.isNullOrEmpty()) prefs(context).edit().putString(MOX_PREVIOUS, previousId).apply()
-        state = state.copy(modelOffer = null)
+        writeState { it.copy(modelOffer = null) }
     }
 
     fun rollbackMox(context: Context) {
@@ -285,12 +297,15 @@ internal object UpdateCenter {
      * update that can be downloaded again. */
     private fun restoreDownloaded(context: Context): Boolean {
         val update = state.appUpdate ?: savedAppUpdate(context) ?: return false
-        if (state.appUpdate == null) state = state.copy(appUpdate = update)
+        if (state.appUpdate == null) writeState { if (it.appUpdate == null) it.copy(appUpdate = update) else it }
         val file = downloadedApk(context, update)
         val valid = file != null && file.size == update.size && file.sha256.equals(update.sha256, ignoreCase = true)
-        state = if (valid) state.copy(transfer = AppTransfer.Ready(apkFile(context, update).name))
-        else if (state.transfer is AppTransfer.Ready) state.copy(transfer = AppTransfer.Idle)
-        else state
+        val readyName = apkFile(context, update).name
+        writeState {
+            if (valid) it.copy(transfer = AppTransfer.Ready(readyName))
+            else if (it.transfer is AppTransfer.Ready) it.copy(transfer = AppTransfer.Idle)
+            else it
+        }
         return valid
     }
 
@@ -299,13 +314,14 @@ internal object UpdateCenter {
     private fun resumePendingInstall(context: Context) {
         val pending = pendingInstall(context) ?: return
         val update = state.appUpdate ?: savedAppUpdate(context)
-        if (update != null && state.appUpdate == null) state = state.copy(appUpdate = update)
+        if (update != null && state.appUpdate == null) writeState { if (it.appUpdate == null) it.copy(appUpdate = update) else it }
         val plan = PendingInstallDecision.resume(pending, update, update?.let { downloadedApk(context, it) },
             context.packageManager.canRequestPackageInstalls(), BuildConfig.VERSION_CODE.toLong())
         if (plan.clearMarker) clearPendingInstall(context)
-        if (plan.showDownloadState) state = state.copy(transfer = AppTransfer.Idle)
-        if (plan.keepReadyCard && update != null && state.transfer !is AppTransfer.Ready) {
-            state = state.copy(transfer = AppTransfer.Ready(apkFile(context, update).name))
+        if (plan.showDownloadState) writeState { it.copy(transfer = AppTransfer.Idle) }
+        if (plan.keepReadyCard && update != null) {
+            val readyName = apkFile(context, update).name
+            writeState { if (it.transfer !is AppTransfer.Ready) it.copy(transfer = AppTransfer.Ready(readyName)) else it }
         }
         if (plan.install) installDownloaded(context)
     }
@@ -331,20 +347,22 @@ internal object UpdateCenter {
         saveAppUpdate(app, update)
         val target = apkFile(app, update)
         cleanOldApks(app, target)
-        state = state.copy(transfer = AppTransfer.Downloading(0, update.size))
+        writeState { it.copy(transfer = AppTransfer.Downloading(0, update.size)) }
         Thread({
             val ok = try {
                 UpdateNetwork.downloadFile(update.url, target, update.size, update.sha256,
                     progress = { done, total ->
-                        if (state.transfer is AppTransfer.Downloading) state = state.copy(transfer = AppTransfer.Downloading(done, total))
+                        writeState {
+                            if (it.transfer is AppTransfer.Downloading) it.copy(transfer = AppTransfer.Downloading(done, total)) else it
+                        }
                     })
             } catch (e: Exception) {
                 // Defense in depth around the transfer: a failed download ends as Failed, never as a dead process.
                 HexProblems.record(app, ProblemArea.Settings, ProblemLevel.Error, "app_update_download_failed", e)
                 false
             }
-            state = if (ok) state.copy(transfer = AppTransfer.Ready(target.name))
-            else state.copy(transfer = AppTransfer.Failed)
+            val fileName = target.name
+            writeState { if (ok) it.copy(transfer = AppTransfer.Ready(fileName)) else it.copy(transfer = AppTransfer.Failed) }
         }, "Hox app update download").start()
     }
 
@@ -357,7 +375,7 @@ internal object UpdateCenter {
             context.packageManager.canRequestPackageInstalls(), BuildConfig.VERSION_CODE.toLong())
         if (plan.clearMarker) clearPendingInstall(context)
         if (plan.showDownloadState) {
-            state = state.copy(transfer = AppTransfer.Idle)
+            writeState { it.copy(transfer = AppTransfer.Idle) }
             return true
         }
         plan.markerToSave?.let {
@@ -469,13 +487,13 @@ internal object UpdateCenter {
 
     fun resetForTest() {
         awaitOpenForTest()
-        state = Snapshot()
+        writeState { Snapshot() }
         restoreChecked = false
         sessionFallbacks.clear()
     }
 
     internal fun setStateForTest(snapshot: Snapshot) {
-        state = snapshot
+        writeState { snapshot }
     }
 }
 

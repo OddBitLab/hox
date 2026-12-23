@@ -6,6 +6,9 @@ import android.view.inputmethod.EditorInfo
 import java.io.File
 import com.oddbitlab.hox.speech.Spoken
 import com.oddbitlab.hox.speech.VoiceCommand
+import com.oddbitlab.hox.typing.KeyGrid
+import com.oddbitlab.hox.typing.KeyPoint
+import com.oddbitlab.hox.typing.KeyRect
 import com.oddbitlab.hox.typing.SpatialDecoder
 import com.oddbitlab.hox.typing.Suggestion
 import com.oddbitlab.hox.typing.TypingModel
@@ -18,6 +21,13 @@ import org.junit.Test
 /** Labs › Keyboard › Hardware keyboard: a physical keyboard's letters go through the word model as composing text, so
  * the strip offers the spelling's fix and space or a mark puts it in, Backspace takes back a correction (or a letter
  * still composing), and a password, terminal, email, URL or no-suggestion field keeps its keys exactly as they were. */
+
+private val grid = KeyGrid(mapOf(
+    'q' to KeyPoint(20.0, 28.0), 'w' to KeyPoint(60.0, 28.0), 'e' to KeyPoint(100.0, 28.0),
+    'a' to KeyPoint(20.0, 84.0), 's' to KeyPoint(60.0, 84.0), 'd' to KeyPoint(100.0, 84.0),
+    'z' to KeyPoint(20.0, 140.0), 'x' to KeyPoint(60.0, 140.0), 'c' to KeyPoint(100.0, 140.0),
+), 40.0, 56.0, KeyRect(64.76, 212.0, 303.1, 257.0))
+
 class HardwareTypingTest {
     private class MemoryPrefs : SharedPreferences {
         private val map = HashMap<String, Any?>()
@@ -276,6 +286,41 @@ class HardwareTypingTest {
         assertFalse(h.engine.hardwareLetter("o"))
         assertEquals("hell", h.editor.text.toString())
         assertTrue(h.editor.composed.isEmpty())
+    }
+
+    @Test fun aScreenLetterAfterAHardwareTypedWordKeepsBoth() {
+        val h = Harness()
+        h.type("don")
+        h.engine.letter("x", 60.0, 140.0, grid)
+        assertEquals("donx", h.editor.text.toString())
+        assertEquals(4, h.editor.cursorStart)
+    }
+
+
+    @Test fun pastedTextAfterAHardwareTypedWordKeepsBoth() {
+        val h = Harness()
+        h.type("cat")
+        assertTrue(h.engine.pasteText("CLIP"))
+        assertEquals("catCLIP", h.editor.text.toString())
+        assertEquals(-1, h.editor.composingStart)
+    }
+
+
+    @Test fun hardwareKeysGoToTheOpenEmojiSearch() {
+        val h = Harness()
+        var done = false
+        val query = EmojiQuery(changed = {}, done = { done = true })
+        h.engine.searchEmoji(query)
+        assertTrue(h.engine.hardwareLetter("m"))
+        assertTrue(h.engine.hardwareLetter("u"))
+        assertEquals("mu", query.text)
+        assertEquals("", h.editor.text.toString())
+        assertTrue(h.engine.hardwareBackspace())
+        assertEquals("m", query.text)
+        assertEquals("", h.editor.text.toString())
+        assertTrue(h.engine.hardwareFinish())
+        assertTrue(done)
+        assertEquals("", h.editor.text.toString())
     }
 
     @Test fun digitsEndTheWordAsTyped() {

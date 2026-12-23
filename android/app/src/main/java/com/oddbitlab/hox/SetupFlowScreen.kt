@@ -104,6 +104,10 @@ internal fun SetupFlowScreen(
     /** Whether a model that runs is on the phone now: with none, the voice-test step offers the download instead of
      * a try that can only fail. */
     canDictate: Boolean = true,
+    /** The stored "Show clipboard in password fields" choice, the same one as in Settings, Clipboard. */
+    clipboardInPasswords: Boolean = false,
+    clipboardHistoryOn: Boolean = true,
+    onClipboardInPasswords: (Boolean) -> Unit = {},
     autoAdvancing: Boolean = false,
     initialTryText: String = "",
     onBack: (() -> Unit)?,
@@ -265,6 +269,9 @@ internal fun SetupFlowScreen(
                                 access = snapshot.photosAccess,
                                 denied = photosDenied,
                                 onRequestPhotos = requestPhotos,
+                                inPasswords = clipboardInPasswords,
+                                historyOn = clipboardHistoryOn,
+                                onInPasswordsChange = onClipboardInPasswords,
                             )
                         },
                         primaryText = stringResource(R.string.setup_continue),
@@ -898,6 +905,9 @@ private fun PhotosClipboardStepBody(
     access: ScreenshotRules.Access,
     denied: Boolean,
     onRequestPhotos: () -> Unit,
+    inPasswords: Boolean,
+    historyOn: Boolean,
+    onInPasswordsChange: (Boolean) -> Unit,
 ) {
     val sheet = colorResource(R.color.sheet)
     val rule = colorResource(R.color.rule)
@@ -953,6 +963,30 @@ private fun PhotosClipboardStepBody(
                     )
                 }
             }
+        }
+
+        // Password fields show the saved clips, so without history the switch is locked, as in Settings.
+        val showInPasswords = inPasswords && historyOn
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(HoxRadius.card))
+                .background(sheet)
+                .border(1.dp, rule, RoundedCornerShape(HoxRadius.card))
+                .toggleable(showInPasswords, enabled = historyOn, role = Role.Switch,
+                    onValueChange = onInPasswordsChange)
+                .testTag("setup-clipboard-in-passwords")
+                .padding(HoxSpace.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            LeadingIconBadge(icon = R.drawable.ic_clipboard, modifier = Modifier.align(Alignment.Top))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Label(stringResource(R.string.clipboard_in_passwords), size = 15, weight = FontWeight.SemiBold)
+                Label(stringResource(if (historyOn) R.string.clipboard_in_passwords_detail
+                    else R.string.offer_copied_needs_history), size = 13, muted = true)
+            }
+            SwitchMark(showInPasswords)
         }
     }
 }

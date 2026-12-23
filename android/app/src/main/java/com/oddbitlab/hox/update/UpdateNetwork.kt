@@ -23,6 +23,7 @@ internal object UpdateNetwork {
 
     /** Fetches the canonical manifest first and the GitHub fallback only when that file itself cannot be fetched. */
     fun fetchManifest(): UpdateManifest? {
+        if (!BuildConfig.UPDATES) return null
         var canonicalFetchFailed = false
         for (source in listOf(MANIFEST_URL, FALLBACK_MANIFEST_URL)) {
             if (source == FALLBACK_MANIFEST_URL && !canonicalFetchFailed) return null

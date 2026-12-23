@@ -12,6 +12,7 @@ import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 import com.oddbitlab.hox.problems.HexProblems
 import com.oddbitlab.hox.problems.ProblemArea
 import com.oddbitlab.hox.problems.ProblemLevel
@@ -40,7 +41,7 @@ internal object ClipboardImages {
     private val io = Executors.newSingleThreadExecutor { Thread(it, "Hox clipboard images").apply { isDaemon = true } }
     private val thumbs = Executors.newFixedThreadPool(2) { Thread(it, "Hox clipboard thumbnails").apply { isDaemon = true } }
     private val main by lazy { Handler(Looper.getMainLooper()) }
-    private val cache = object : LruCache<String, Bitmap>(4096) {
+    private val cache = object : LruCache<String, Bitmap>(8192) {
         override fun sizeOf(key: String, value: Bitmap) = maxOf(1, value.byteCount / 1024)
     }
 
@@ -133,6 +134,26 @@ internal object ClipboardImages {
         io.execute { files.filter(::validName).forEach { File(folder, it).delete() } }
     }
 
+    /** The name of the image file Hox last put on the system clipboard (a paste fallback's), or null. It lives
+     * beside the images — a name no image or part file can take, so the orphan purge never deletes it — and goes
+     * with them when history is turned off. The purge reads it to spare that file while the clipboard may still
+     * point at it, and looks at the clipboard only then. Written synchronously: the spare must be in place before
+     * any purge that follows the copy. */
+    private const val SYSTEM_CLIPBOARD_LOAN = "on-system-clipboard"
+
+    fun systemClipboardLoan(context: Context): String? =
+        runCatching { File(dir(context), SYSTEM_CLIPBOARD_LOAN).readText().trim() }
+            .getOrNull()?.takeIf { validName(it) }
+
+    /** Records [image] as the file the system clipboard now points at; replaces any earlier loan. */
+    fun recordSystemClipboardLoan(context: Context, image: CopiedImage) {
+        runCatching { File(dir(context), SYSTEM_CLIPBOARD_LOAN).writeText(image.file) }
+    }
+
+    fun clearSystemClipboardLoan(context: Context) {
+        runCatching { File(dir(context), SYSTEM_CLIPBOARD_LOAN).delete() }
+    }
+
     /** Clipboard history turned off: every copied image goes, pinned or not. */
     fun deleteAll(context: Context) {
         val folder = dir(context)
@@ -164,13 +185,24 @@ internal object ClipboardImages {
         }
         // Never the picture shown here before, while the new one is decoded.
         view.setImageDrawable(null)
+        val topOnly = (view as? RoundedThumbnailView)?.cropTop == true
         thumbs.execute {
-            val bitmap = cache.get(key) ?: decode(app, source, width, height)?.also { cache.put(key, it) }
+            val bitmap = cache.get(key) ?: decode(app, source, width, height, topOnly)?.also { cache.put(key, it) }
             main.post { if (view.tag == token && bitmap != null) view.setImageBitmap(bitmap) }
         }
     }
 
-    private fun decode(context: Context, source: ThumbnailSource, width: Int, height: Int): Bitmap? {
+    /** Power-of-two sampling can leave nearly twice the size per side: scale down until it just covers the target.
+     * A top-cropped view never shows the rows below the target's shape, so those go too. */
+    private fun fit(bitmap: Bitmap, width: Int, height: Int, topOnly: Boolean): Bitmap {
+        val scale = maxOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
+        val scaled = if (scale >= 1f) bitmap else Bitmap.createScaledBitmap(bitmap,
+            maxOf(1, (bitmap.width * scale).roundToInt()), maxOf(1, (bitmap.height * scale).roundToInt()), true)
+        val rows = (scaled.width * height + width - 1) / width
+        return if (topOnly && rows < scaled.height) Bitmap.createBitmap(scaled, 0, 0, scaled.width, rows) else scaled
+    }
+
+    private fun decode(context: Context, source: ThumbnailSource, width: Int, height: Int, topOnly: Boolean): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         if (source.file != null) BitmapFactory.decodeFile(source.file.absolutePath, bounds)
         else if (source.uri != null) runCatching {
@@ -181,10 +213,11 @@ internal object ClipboardImages {
             inSampleSize = ThumbnailRules.sampleSize(bounds.outWidth, bounds.outHeight, width, height)
         }
         return runCatching {
-            if (source.file != null) BitmapFactory.decodeFile(source.file.absolutePath, options)
+            val sampled = if (source.file != null) BitmapFactory.decodeFile(source.file.absolutePath, options)
             else source.uri?.let { uri ->
                 context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
             }
+            sampled?.let { fit(it, width, height, topOnly) }
         }.onFailure {
             HexProblems.record(context, ProblemArea.Clipboard, ProblemLevel.Warn, "clipboard_thumbnail_decode_failed", it)
         }.getOrNull()

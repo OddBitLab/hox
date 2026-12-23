@@ -13,6 +13,8 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.ContentObserver
+import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
@@ -73,8 +75,8 @@ import com.oddbitlab.hox.speech.isMicRecording
 import com.oddbitlab.hox.speech.SpeechOptions
 import com.oddbitlab.hox.speech.Style
 import com.oddbitlab.hox.speech.VoiceCommands
+import com.oddbitlab.hox.speech.DictationSounds
 import com.oddbitlab.hox.speech.SpeechModel
-import com.oddbitlab.hox.speech.trimReleasesModel
 import com.oddbitlab.hox.speech.SpeechPreferences
 import com.oddbitlab.hox.speech.SpeechWordFrequencies
 import com.oddbitlab.hox.speech.Spoken
@@ -89,6 +91,7 @@ import com.oddbitlab.hox.typing.FastTaps
 import com.oddbitlab.hox.typing.PersonalDictionary
 import com.oddbitlab.hox.typing.PersonalWords
 import com.oddbitlab.hox.typing.SpatialDecoder
+import com.oddbitlab.hox.typing.SwipeNet
 import com.oddbitlab.hox.typing.TypingModel
 import com.oddbitlab.hox.typing.TypingPreferences
 import com.oddbitlab.hox.updates.Updates
@@ -209,6 +212,17 @@ class HexKeyboard : InputMethodService() {
             }
         }
     }
+    /** Swipe typing's network, once a process; without it swipes are read by shape alone. */
+    private fun loadSwipeNet() {
+        if (SwipeNet.shared != null) return
+        typingPacks.execute {
+            try {
+                SwipeNet.shared = SwipeNet.load(assets.open("typing/swipe.bin").use { it.readBytes() })
+            } catch (e: Exception) {
+                HexProblems.record(this, ProblemArea.Suggestions, ProblemLevel.Error, "swipe_net_load_failed", e)
+            }
+        }
+    }
     private val dictionaryChanged = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             engine.personalWordsChanged()
@@ -237,7 +251,8 @@ class HexKeyboard : InputMethodService() {
             problem = { message, error -> HexProblems.record(this, ProblemArea.Suggestions, ProblemLevel.Error, message, error) },
             hasLanguage = { TypingModel.hasPack(assets, it) },
             isLanguageReady = { TypingModel.isPackReady(assets, it, noBackupFilesDir) },
-            prepareLanguage = ::prepareTypingPack)
+            prepareLanguage = ::prepareTypingPack,
+            fixer = LateFixerHost.get(this))
     }
     /** Labs › Keyboard › Emoji search's index, read the first time a search opens. */
     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
@@ -282,6 +297,7 @@ class HexKeyboard : InputMethodService() {
         if (key == TypingPreferences.FAST_TAPS_GAIN) engine.fastTapsGainChanged(feedback.fastTapsGain)
         if (key == TypingPreferences.LETTER_SPACES) engine.letterSpacesChanged()
         if (key == TypingPreferences.SHIFTED_WORDS) engine.shiftedWordsChanged()
+        if (key == TypingPreferences.LATE_CORRECTION) engine.lateCorrectionChanged()
         if (key == TypingPreferences.HEX_KEY_LEFT) view?.hexKeySideChanged()
         if (key == TypingPreferences.CLIPBOARD_HISTORY) clipKeeper.sync()
         if (key == TypingPreferences.OFFER_SCREENSHOT) watchScreenshots(isInputViewShown)
@@ -321,7 +337,7 @@ class HexKeyboard : InputMethodService() {
 
     // Labs › Keyboard › Clipboard history: while the lab is on, every copy is looked at as Android announces it,
     // with the keyboard shown or not (Android lets the default keyboard read the clipboard and shows it no notice).
-    // Off, the listener is gone and nothing is read.
+    // Off, the listener is gone and no copy is read.
     private val clipCopied: ClipboardManager.OnPrimaryClipChangedListener =
         ClipboardManager.OnPrimaryClipChangedListener {
             ClipboardDiagnostics.record(this, "clipboard", "clipCopied listener call defaultIme=${defaultImeWord()}", mirrorProblem = false)
@@ -446,7 +462,9 @@ class HexKeyboard : InputMethodService() {
     private var awaitingExpiry = false
     private fun expireClips() {
         expiry.removeCallbacks(expire)
-        applyExpiry(if (feedback.clipboardHistory) ClipboardHistory.purge(this) else null)
+        // The purge runs whatever the history setting: an unreferenced image file is not history (a screenshot
+        // inserted with history off must not stay forever), and purge itself leaves the items alone while it is off.
+        applyExpiry(ClipboardHistory.purge(this))
     }
 
     /** Sets the expiry timer for [next] and refreshes an open strip; runs on the main thread. */
@@ -467,7 +485,7 @@ class HexKeyboard : InputMethodService() {
         val historyOn = feedback.clipboardHistory
         val app = applicationContext
         Thread({
-            val next = if (historyOn) ClipboardHistory.purge(app) else null
+            val next = ClipboardHistory.purge(app)
             if (historyOn) ClipboardOffer.reference(app)
             expiry.post {
                 if (!destroyed) {
@@ -492,10 +510,10 @@ class HexKeyboard : InputMethodService() {
     internal fun pasteCopied(item: CopiedText) {
         if (engine.secure && (!feedback.clipboardInPasswords || item.isImage)) return
         val image = item.image
-        // An editor that takes neither the item's text nor its key presses gets nothing, and nothing else is done (no
-        // message): never the system clipboard's current content, which may be another text (a password) than the one chosen.
+        // An editor that takes neither the item's text nor its key presses gets nothing pasted, and the strip says so:
+        // never the system clipboard's current content, which may be another text (a password) than the one chosen.
         if (image == null) {
-            if (EditorPaste.text(inputTarget, item.text)) engine.pasted()
+            if (!engine.pasteText(item.text)) imageNote(R.string.keyboard_text_not_accepted)
         } else pasteImage(image)
     }
 
@@ -772,6 +790,7 @@ class HexKeyboard : InputMethodService() {
         setTheme(R.style.HoxIme)
         super.onCreate()
         FirstUseWarmUp.start(applicationContext)
+        loadSwipeNet()
         SpeechWordFrequencies.install(applicationContext)
         getSharedPreferences("typing", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(typingChanged)
         if (feedback.keySound == KeySound.On) KeyClick.load(this)
@@ -842,6 +861,12 @@ class HexKeyboard : InputMethodService() {
         // A hidden input view is reused by Android. If the app was recreated or a preference listener missed the
         // theme write while it was hidden, rebuild before the first frame rather than showing the old colours.
         if (themeStale()) rebuildView() else matchNavigationBar()
+        if (feedback.keySound == KeySound.On) KeyClick.load(this)
+    }
+
+    /** A hidden keyboard holds no sounds; a dictation still running keeps them until a later hide or trim. */
+    private fun releaseSounds() {
+        if (SpeechModel.dictatingCount == 0) { KeyClick.release(); DictationSounds.release() }
     }
 
     /** Labs › Keyboard › Hardware keyboard: Android hides the whole input view (mic and strip included) while a
@@ -902,9 +927,7 @@ class HexKeyboard : InputMethodService() {
                 override fun onViewAttachedToWindow(v: View) = Unit
                 override fun onViewDetachedFromWindow(v: View) { viewing = false; watchClipboard() }
             })
-            // A rebuilt strip cannot reuse inflation callbacks aimed at the one it replaces; a response
-            // already accepted for this field is laid out in the new view once it exists.
-            inlineRendering = null
+            // An answer already accepted for this field is laid out in the new view once it exists.
             view = it; engine.surface = it
             it.post { showInlineResponse() }
         }
@@ -1015,6 +1038,7 @@ class HexKeyboard : InputMethodService() {
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         if (!restarting || !inputViewOpen) inputViewEpochs++
+        if (!inputViewOpen) engine.shownAgain()
         inputViewOpen = true
         val restartWord = typingRestart
         typingRestart = false
@@ -1072,22 +1096,24 @@ class HexKeyboard : InputMethodService() {
     // Android itself matches an answer to the field: it asks before onStartInput, once for several fields of a
     // screen (a login's name, then its password), and sends an answer only while its field has the keyboard.
     // So Hox keeps no field of its own for a request: the last answer is the open field's.
+    /** One answer and its drawn chips. Android draws each chip only once and throws on a second try, so the views
+     * are kept for as long as the answer is: the keyboard closed and opened again on the same field shows the same ones. */
+    private class InlineAnswer(val response: InlineSuggestionsResponse) {
+        val views = arrayOfNulls<View>(response.inlineSuggestions.size)
+        /** How many of [views] Android has answered for, with a chip or without one. */
+        var landed = 0
+        var asked = false
+        /** The row shows what it has: every chip landed, or the last ones took too long. */
+        var ready = false
+    }
     /** The open field's last answer. Hiding the keyboard keeps it; another field drops it. */
-    private var inlineResponse: InlineSuggestionsResponse? = null
-    /** The response whose inflation callbacks are in flight, so re-showing the view does not duplicate them. */
-    private var inlineRendering: InlineSuggestionsResponse? = null
-    /** A response's inflation still running when the strip moves on is dropped, not shown late. */
-    private var inlineGeneration = 0
+    private var inlineAnswer: InlineAnswer? = null
     /** The strip's inline chips are taken down but the field's answer is kept, so a response that raced
      * view creation, a rotation or another temporary hide can still appear when the view is back. */
-    private fun hideInline() {
-        inlineGeneration++
-        inlineRendering = null
-        view?.inlineSuggestions(emptyList(), emptyList())
-    }
+    private fun hideInline() { view?.inlineSuggestions(emptyList(), emptyList()) }
     /** The field's chips and its answer both go: another field has the keyboard, or the setting went off. */
     private fun invalidateInline() {
-        inlineResponse = null
+        inlineAnswer = null
         hideInline()
     }
     /** Password manager suggestions changed: off clears the field's chips at once; on restarts the open field's
@@ -1099,28 +1125,31 @@ class HexKeyboard : InputMethodService() {
     }
     /** Lays out the answer that belongs to the field open now, once its strip exists. */
     private fun showInlineResponse() {
-        val response = inlineResponse ?: return
-        if (response === inlineRendering) return
-        val strip = view ?: return
-        val suggestions = response.inlineSuggestions
-        val split = InlineAutofill.split(suggestions.map { it.info.isPinned })
-        // A new answer replaces the old row at once, then each chip appears as its inflation
-        // lands: one that never does cannot keep stale chips up or hold back the rest.
-        val generation = ++inlineGeneration
-        inlineRendering = response
-        strip.inlineSuggestions(emptyList(), emptyList())
-        if (suggestions.isEmpty()) return
-        val views = arrayOfNulls<View>(suggestions.size)
-        for (index in suggestions.indices) {
-            val suggestion = suggestions[index]
-            suggestion.inflate(this, Size(ViewGroup.LayoutParams.WRAP_CONTENT,
-                InlineAutofill.chipHeight(inlineStripPx(), resources.displayMetrics.density)), mainExecutor) { content ->
-                if (generation != inlineGeneration || view !== strip) return@inflate
-                views[index] = content
-                strip.inlineSuggestions(
-                    split.unpinned.mapNotNull { views[it] }, split.pinned.mapNotNull { views[it] })
+        val answer = inlineAnswer ?: return
+        val suggestions = answer.response.inlineSuggestions
+        if (suggestions.isEmpty()) { hideInline(); return }
+        if (!answer.asked) {
+            answer.asked = true
+            val size = Size(ViewGroup.LayoutParams.WRAP_CONTENT,
+                InlineAutofill.chipHeight(inlineStripPx(), resources.displayMetrics.density))
+            suggestions.forEachIndexed { index, suggestion ->
+                suggestion.inflate(this, size, mainExecutor) { content ->
+                    answer.views[index] = content
+                    answer.landed++
+                    if (answer.landed == suggestions.size) answer.ready = true
+                    placeInline(answer)
+                }
             }
+            // The row appears whole, not chip by chip; one that never lands cannot hold back the rest.
+            main.postDelayed({ answer.ready = true; placeInline(answer) }, InlineAutofill.TOGETHER_MS)
         }
+        placeInline(answer)
+    }
+    /** [answer]'s chips on the strip, once they are ready and as long as no newer answer replaced it. */
+    private fun placeInline(answer: InlineAnswer) {
+        if (answer !== inlineAnswer || !answer.ready) return
+        val split = InlineAutofill.split(answer.response.inlineSuggestions.map { it.info.isPinned })
+        view?.inlineSuggestions(split.unpinned.mapNotNull { answer.views[it] }, split.pinned.mapNotNull { answer.views[it] })
     }
     /** Android draws the chips only for a keyboard window that has been laid out once, and asks for them before the
      * first show of a new process: the login screen open after a start, an update or a crash had none at all. The
@@ -1179,22 +1208,23 @@ class HexKeyboard : InputMethodService() {
         if (!windowReady()) return null
         val density = resources.displayMetrics.density
         val heights = InlineAutofill.chipHeights(inlineStripPx(), density)
-        val widths = InlineAutofill.chipWidths(density)
+        // The Hox key and the menu key keep their places beside the chips.
+        val tools = ((KeyboardMetrics.SIDE * 2 + KeyboardMetrics.HEX_KEY + 40) * density).roundToInt()
+        val widths = InlineAutofill.chipWidths(resources.displayMetrics.widthPixels, tools, density)
         // Password managers draw their own chip only when the style bundle carries the androidx
-        // UiVersions they know; its text follows the strip's. Both chip shapes, icon styles and
-        // paddings are set: managers use the single-icon shape for a pinned chip, and without the
-        // key-coloured background they draw a white pill whose dark-mode light text is unreadable.
-        // No vertical padding: a title over a subtitle exactly fills the strip-height chip, which a
-        // 4 dp padding made the managers grow past. The icon-only chip is as narrow as its icon allows.
-        val horizontal = (10 * density).roundToInt()
-        val vertical = 0
-        val iconSide = (5 * density).roundToInt()
-        val icon = (20 * density).roundToInt()
-        val background = Icon.createWithResource(this, R.drawable.autofill_chip).setTint(getColor(R.color.key))
-        val chip = ViewStyle.Builder().setBackground(background)
-            .setPadding(horizontal, vertical, horizontal, vertical).build()
-        val singleIconChip = ViewStyle.Builder().setBackground(background)
-            .setPadding(iconSide, vertical, iconSide, vertical).build()
+        // UiVersions they know. Everything is set to look like the strip's own chips (Copied, Undo dictation): their
+        // height, colour, 14 dp medium text and side padding, all in dp as the strip's other words. The manager's
+        // process draws the chip, so the font is the phone's and not Hox's Inter.
+        // No vertical padding: a title beside a subtitle exactly fills the strip-height chip, which a
+        // 4 dp padding made the managers grow past. A chip that is an icon alone is flat like the strip's tools beside
+        // it; its background is still set, because without one some managers draw a white pill.
+        fun px(dp: Int) = (dp * density).roundToInt()
+        val icon = px(20)
+        val chip = ViewStyle.Builder()
+            .setBackground(Icon.createWithResource(this, R.drawable.autofill_chip).setTint(getColor(R.color.key)))
+            .setPadding(px(12), 0, px(12), 0).build()
+        val singleIconChip = ViewStyle.Builder().setBackgroundColor(Color.TRANSPARENT)
+            .setPadding(px(5), 0, px(5), 0).build()
         val icons = ImageViewStyle.Builder().setScaleType(ImageView.ScaleType.CENTER)
             .setMaxWidth(icon).setMaxHeight(icon).setLayoutMargin(0, 0, 0, 0).build()
         val style = InlineSuggestionUi.newStyleBuilder()
@@ -1203,9 +1233,9 @@ class HexKeyboard : InputMethodService() {
             .setStartIconStyle(icons)
             .setEndIconStyle(icons)
             .setTitleStyle(TextViewStyle.Builder().setTextColor(getColor(R.color.ink))
-                .setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f).build())
+                .setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f).setTypeface("sans-serif-medium", Typeface.NORMAL).build())
             .setSubtitleStyle(TextViewStyle.Builder().setTextColor(getColor(R.color.quiet))
-                .setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f).build())
+                .setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f).setLayoutMargin(px(2), 0, px(2), 0).build())
             .build()
         val styles = UiVersions.newStylesBuilder().addStyle(style).build()
         // HeliBoard sends three because some password managers index past the first; Proton Pass does.
@@ -1221,7 +1251,7 @@ class HexKeyboard : InputMethodService() {
      * a card. The unpinned chips fill the scrolling row and the pinned ones sit at its edge. */
     override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
         if (!feedback.passwordManagerSuggestions || barKind() != null) return false
-        inlineResponse = response
+        inlineAnswer = InlineAnswer(response)
         showInlineResponse()
         return true
     }
@@ -1613,7 +1643,9 @@ class HexKeyboard : InputMethodService() {
                     engine.hardwareBackspace()
                     taken.add(keyCode); return true
                 }
-                HardwareKeyboard.Action.Finish -> engine.hardwareFinish()
+                HardwareKeyboard.Action.Finish -> if (engine.hardwareFinish()) {
+                    taken.add(keyCode); return true
+                }
                 HardwareKeyboard.Action.Type -> if (typesHardwareKeys()) {
                     val char = event.unicodeChar.toChar()
                     val typed = when {
@@ -1642,7 +1674,7 @@ class HexKeyboard : InputMethodService() {
         HardwareKeyboard.attached(resources.configuration.keyboard)
     /** Whether Hox types a physical key into the editor itself: a field the model reads words and corrections for, and
      * never under the voice bar, which has no text to type into. */
-    private fun typesHardwareKeys() = bar == null && engine.hardwareTyping
+    private fun typesHardwareKeys() = bar == null && (engine.hardwareTyping || engine.emojiQuery != null)
     override fun onFinishInputView(finishingInput: Boolean) {
         if (inputViewEpochs > 0) inputViewEpochs--
         if (inputViewEpochs == 0) {
@@ -1672,18 +1704,19 @@ class HexKeyboard : InputMethodService() {
         inputViewEpochs = 0; inputViewOpen = false
         notePrivateFieldLeft()
         watchScreenshots(false); leaveEditor(fieldGone = false); collapsed = opensCollapsed(); super.onWindowHidden()
+        releaseSounds()
     }
-    // The speech model is a few hundred MB while loaded; give it back on real memory pressure. UI_HIDDEN arrives for
-    // every keyboard hide on Android 14+ and is numerically above RUNNING_LOW, so it alone must not reload 253 MB next time.
+    // The speech model is HexApplication's to give back.
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        val memory = android.app.ActivityManager.MemoryInfo()
-        runCatching { getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(memory) }
-        if (trimReleasesModel(level, memory.lowMemory, memory.availMem)) SpeechModel.releaseSoon()
+        if (!isInputViewShown) releaseSounds()
+        // The late-correction model is small and loads fast: gone whenever the process is in the background.
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) LateFixerHost.get(this)?.release()
     }
     override fun onDestroy() {
         destroyed = true
         dropKept()
+        LateFixerHost.get(this)?.release()
         getSharedPreferences("typing", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(typingChanged)
         KeyClick.release()
         contentResolver.unregisterContentObserver(dictionaryChanged); words.shutdownNow(); media.shutdownNow(); mediaCopy.shutdownNow(); typingPacks.shutdownNow()

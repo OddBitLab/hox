@@ -24,7 +24,9 @@ internal object SpokenText {
         val exact = VocabularySpelling.apply(options.vocabulary, fixed, language, frequency)
         val spelled = if (options.translate) exact else VocabularySoundMatch.apply(options.vocabulary, exact, language)
         if (options.style == Style.Verbatim || raw.isBlank()) return finished(style(spelled, options.style, language), options, language, frequency)
-        val spoken = SpokenCleanup.counts(SpokenCleanup.symbols(spelled.trim(), language), language)
+        // Words between "quote" and "unquote" are set apart first, so no later step reads them as a command.
+        val quoted = if (options.spokenPunctuation) SpokenPunctuation.quotedWords(spelled.trim(), language) else spelled.trim()
+        val spoken = SpokenCleanup.counts(SpokenCleanup.symbols(quoted, language), language)
         val cleaned = if (options.clean) SpokenCleanup.clean(spoken, language) else spoken
         val digitized = if (SPOKEN_DIGITS) SpokenDigits.apply(cleaned, language) else cleaned
         val styled = style(digitized, options.style, language, options.endWithPeriod, options.formatLists, options.spokenPunctuation,
@@ -64,7 +66,7 @@ internal object SpokenText {
         val english = code(language) == "en"
         if (style == Style.Verbatim) return collapse(trimmed)
         // Lists first, so "dash … dash …" stays a list and "comma, new line" keeps its comma.
-        val stripped = if (stripFillers) stripFillers(trimmed, fillers(language)) else collapse(trimmed)
+        val stripped = if (stripFillers) stripFillers(trimmed, fillers(language), code(language) == "fr") else collapse(trimmed)
         val listed = if (lists) SpokenLists.format(stripped, language) else stripped
         val punctuated = if (punctuation) SpokenPunctuation.format(listed, language) else listed
         // Spoken marks ("virgule", "comma") can unlock pause-gated self-corrections; re-run cleanup per line only when punctuation changed the text.
@@ -85,25 +87,63 @@ internal object SpokenText {
 
     /** Each language trims only its own hesitation sounds: English "er" is Norwegian "is". */
     fun fillers(language: String?) = when (code(language)) {
-        // "err" is a word (the verb), not an "er" stutter; longer stutters ("errr") still go.
-        "en" -> "um+|uh+(?=[\\s,.!?]|$)(?!\\s+oh\\b)|(?!err\\b)er+m*|ah+"
+        // "err" is a word (the verb) and "ER" a place, not an "er" stutter; longer stutters ("errr") still go.
+        "en" -> "um+|uh+(?=[\\s,.!?]|$)(?!\\s+oh\\b)|(?!err\\b)(?-i:(?!ER\\b))er+m*|ah+"
         "nb", "nn", "no", "da", "sv" -> "e+h+m*|ø+h+m*|ö+h+m*|hm+"
-        "es" -> "e+h+m*|e+m+|m{2,}|hm+"
+        // "mm" right after a number is millimetres.
+        "es" -> "e+h+m*|e+m+|(?!(?<=(?:\\d|\\b(?:${SpokenCleanup.SPANISH_NUMBER}))\\s{1,3})mm(?!\\p{L}))m{2,}|hm+"
         "de" -> "ä+h+m*|ö+h+m*|hm+"
         // Turkish "ııı", "eee", "ımm", "hımm" and "hmm", but never "e", "ee" or the numeral II: case-sensitive, since
         // ignoring case would read I as ı and i alike. A sentence's capital may lead.
         "tr" -> "(?-i:[ıI]ı+|[eE]ee+|[ıI]mm+|[hH]ımm+|[hH]mm*)"
-        // French "euh", "heu", "hum", "hmm", and lowercase "ben" and "bah" ("ben oui"); a capital "Ben" is a
-        // name, and so is a lowercase one after a preposition that takes a person ("chez ben", "le chien de ben").
-        "fr" -> "e+u+h+|h+e+u+h*|hu+m+|hm+|(?<!\\bchez )(?<!\\bde )(?<!\\bdu )(?<!\\bdes )(?<!\\bavec )(?<!\\bà )" +
-            "(?<!\\ba )(?<!\\bau )(?<!\\baux )(?<!\\bpour )(?<!\\bpar )(?<!\\bsans )(?<!\\bvers )(?<!\\bcontre )" +
-            "(?<!\\bentre )(?<!\\bselon )(?-i:ben|bah)"
+        // French "euh", "heu", "hum", "hmm", and lowercase "ben" and "bah": a capital "Ben" is a name, and so is
+        // a lowercase one after any word ("voir ben", "chez ben", "parlé à ben"); the filler goes only at the
+        // start or after a pause ("ben oui", "oui, ben non"), never after a verb or a preposition. After another
+        // hesitation, "et" or "eh" it goes where that opens the clause ("eh ben", "et ben") or before a new
+        // subject ("parti et ben je suis resté"); "marie et ben samedi" is a name.
+        "fr" -> "e+u+h+|h+e+u+h*|hu+m+|hm+|(?<![\\p{L}\\p{N}][ \\t])(?-i:ben|bah)" +
+            "|(?<=(?:^|[,.;:!?…\\n][ \\t]{0,3})(?:$FRENCH_BEN_LEADS),?[ \\t])(?-i:ben|bah)" +
+            "|(?<=(?<![\\p{L}\\p{N}])(?:$FRENCH_BEN_LEADS),?[ \\t])(?-i:ben|bah)(?=,?[ \\t]+(?:$FRENCH_SUBJECT))"
         else -> null
     }
 
-    private fun stripFillers(text: String, fillers: String?): String {
+    /** Whether Clean up what I say changes anything in [language]: cleanup rules, or hesitation sounds to trim. */
+    fun cleans(language: String) = SpokenCleanup.supports(language) || fillers(language) != null
+
+    private const val FRENCH_BEN_LEADS = "e{1,9}u{1,9}h{1,9}|h{1,9}e{1,9}u{1,9}h{0,9}|hu{1,9}m{1,9}|hm{1,9}|et|eh"
+    /** What opens a clause after "ben": a subject or an answer. */
+    internal const val FRENCH_SUBJECT = "(?:je|tu|ils?|elles?|on|nous|vous|ça|ca|ce|oui|non|voilà|voila|alors|donc)(?![\\p{L}\\p{N}])|[jct]['’]"
+
+    private fun stripFillers(text: String, fillers: String?, quotedStays: Boolean = false): String {
         if (fillers == null) return collapse(text)
-        return collapse(text.replace(fillerPattern(fillers), " "))
+        val pattern = fillerPattern(fillers)
+        if (!quotedStays) return collapse(text.replace(pattern, " "))
+        // "The hum of the fridge", "ben is late": a word next to English words, also with Hox set to French.
+        fun swept(from: Int, to: Int) = pattern.replace(text.substring(from, to)) { m ->
+            if (NearbyLanguage.isWord(m.value, text.substring(0, from + m.range.first), text.substring(from + m.range.last + 1)))
+                m.value else " "
+        }
+        // A filler inside a quote pair is the word being talked about (« euh »), not a hesitation:
+        // only the text outside the quotes is swept.
+        val out = StringBuilder(text.length)
+        var plainStart = 0
+        var open = '\u0000'
+        for (i in text.indices) {
+            val c = text[i]
+            if (open == '\u0000') {
+                if (c == '«' || c == '“' || c == '"') {
+                    out.append(swept(plainStart, i)).append(c)
+                    open = c
+                    plainStart = i + 1
+                }
+            } else if (c == '»' && open == '«' || c == '”' && open == '“' || c == '"' && open == '"') {
+                out.append(text, plainStart, i + 1)
+                open = '\u0000'
+                plainStart = i + 1
+            }
+        }
+        out.append(swept(plainStart, text.length))
+        return collapse(out.toString())
     }
 
     private fun collapse(text: String) =
@@ -359,11 +399,33 @@ internal object SpokenText {
 
     // Notes
 
+    /** Words right before "new line" or "bullet" that make it a noun, in either language: "a new line",
+     * "le bullet point", "insert new paragraph". "Son" and "on" are left out: "call my son new line". */
+    private val COMMAND_NOUN_LEADS = ("a an the this that these those my your his her its our their another every each no le la " +
+        "les un une des du ce cet cette ces mon mes tes ses notre nos votre vos leur leurs chaque aucun aucune insert " +
+        "remove delete avoid blank empty double automatic").split(' ').toSet()
+    private val BREAK_NOUN_FOLLOWERS = ("of item items is was are were cook cooks worker workers manager managers staff " +
+        "employee employees supervisor supervisors breaks").split(' ').toSet()
+    private val BULLET_NOUN_FOLLOWERS = ("points proof proofs train trains wound wounds hole holes journal journals " +
+        "casing casings shell shells").split(' ').toSet()
+
+    /** [command] written as [mark], except where the words right around it make it a noun. */
+    private fun replacingCommand(text: String, command: Regex, mark: String, followers: Set<String>): String =
+        command.replace(text) { m ->
+            val lead = text.substring(0, m.range.first + m.value.length - m.value.trimStart().length)
+            val previous = if (lead.lastOrNull()?.let { it == ' ' || it == '\t' } == true)
+                lead.trimEnd(' ', '\t').takeLastWhile { it.isLetter() || it == '\'' || it == '’' }.lowercase(Locale.ROOT) else ""
+            val said = m.value.trimEnd()
+            val next = if (said.last().isLetter()) text.substring(m.range.last + 1).trimStart(' ', '\t')
+                .takeWhile { it.isLetter() || it == '\'' || it == '’' }.lowercase(Locale.ROOT) else ""
+            val quoted = lead.count { it == '“' } > lead.count { it == '”' }
+            if (quoted || previous in COMMAND_NOUN_LEADS || next in followers) m.value else mark
+        }
+
     private fun notes(text: String, english: Boolean, language: String?): String {
         if (text.isEmpty()) return ""
-        val working = text.replace(NEW_PARAGRAPH, "\n\n")
-            .replace(NEW_LINE, "\n")
-            .replace(BULLET_POINT, "\n- ")
+        val working = replacingCommand(replacingCommand(replacingCommand(text, NEW_PARAGRAPH, "\n\n", BREAK_NOUN_FOLLOWERS),
+            NEW_LINE, "\n", BREAK_NOUN_FOLLOWERS), BULLET_POINT, "\n- ", BULLET_NOUN_FOLLOWERS)
         var lines = working.split('\n')
         if (lines.size == 1) {
             val line = fixSpacing(collapse(lines[0]))

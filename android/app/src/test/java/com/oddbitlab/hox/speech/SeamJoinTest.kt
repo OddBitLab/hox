@@ -68,6 +68,43 @@ class SeamJoinTest {
         french("Dis-le comme on. Demain.", "Dis-le comme on.", "Demain.")
     }
 
+    @Test fun aBogusPeriodAfterAFrenchArticleOrPrepositionIsDropped() {
+        french("je voulais parler de la voiture est là.", "je voulais parler de.", "La voiture est là.")
+        french("on a vu le directeur.", "on a vu le.", "directeur.")
+        french("il est dans ma chambre.", "il est dans.", "Ma chambre.")
+        french("je crois que c'est bon.", "je crois que.", "C'est bon.")
+        french("il est venu et il est reparti.", "il est venu et.", "Il est reparti.")
+        french("je suis allé à Lyon.", "je suis allé à.", "Lyon.")
+        french("il faut parler aux Voisins.", "il faut parler aux.", "Voisins.")
+        for (word in listOf("de", "des", "du", "le", "la", "les", "et", "que", "au", "aux", "à", "dans", "chez", "en", "par",
+            "mon", "ma", "mes", "ta", "tes", "sa", "ses", "notre", "votre", "ce", "cet", "cette", "ces"))
+            french("il parle $word voisin.", "il parle $word.", "voisin.")
+    }
+
+    @Test fun aRealFrenchPeriodIsKept() {
+        // Words that end a spoken sentence often enough to keep their period.
+        for (end in listOf("Je viens avec.", "Je suis pour.", "Il a voté contre.", "Mais si.", "J'en veux un.", "Il en reste une.",
+            "Je ne sais pas qui.", "N'importe qui.", "On fera sans.", "Pas très.", "Baisse le son.", "Change de ton.",
+            "C'est à eux.", "Il est là.", "On y va.", "Je le leur dis.", "Il pleut."))
+            french("$end La suite arrive.", end, "La suite arrive.")
+        // The pronoun after a verb, and an elision, are not the article.
+        for (end in listOf("Dis-le.", "Prends-la.", "Range-les.", "Parles-en.", "Va-t'en.", "Est-ce."))
+            french("$end La suite arrive.", end, "La suite arrive.")
+        // Capitals are a name, not the article.
+        for (end in listOf("Il travaille chez Nestlé SA.", "Je vis à LA.", "L'heure est en CET."))
+            french("$end La suite arrive.", end, "La suite arrive.")
+        // The speaker started over: a pronoun can't follow an article, nor "bon," a preposition.
+        french("Je voulais parler de. Je ne sais plus.", "Je voulais parler de.", "Je ne sais plus.")
+        french("C'est la. J'ai oublié.", "C'est la.", "J'ai oublié.")
+        french("Je voulais parler de. Bon, on verra.", "Je voulais parler de.", "Bon, on verra.")
+        french("Il est dans. Non.", "Il est dans.", "Non.")
+        french("C'est le bon moment.", "C'est le.", "bon moment.")
+        french("On parle de... La suite arrive.", "On parle de...", "La suite arrive.")
+        french("Il dit « de. » Paul arrive.", "Il dit « de. »", "Paul arrive.")
+        // English keeps its own list.
+        english("I like la. More items.", "I like la.", "More items.")
+    }
+
     @Test fun otherLanguagesKeepTheirText() {
         assertEquals("ich sehe Haus und Hof.", SeamJoin.join(listOf("ich sehe", "Haus und Hof."), emptyList(), DictationLanguage.German))
         assertEquals("a Word", SeamJoin.join(listOf("a", "Word"), emptyList(), null))

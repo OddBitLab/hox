@@ -7,6 +7,46 @@ import java.util.Locale
  * word before too ("well se" ... "well see" -> "we'll see"). */
 internal data class Correction(val original: String, val replacement: String)
 
+/** How wide late correction looks for other spellings of the word before: [LateWords]' candidate settings. */
+internal class LateSearch(val edits: Int, val editFallback: Double?, val rawTaps: Boolean,
+                          val extra: Map<String, Map<String, List<String>>>?) {
+    companion object {
+        /** Late correction on its own. */
+        fun narrow() = LateSearch(LateWords.EDIT_CANDIDATES, LateWords.EDIT_FALLBACK, LateWords.RAW_TAPS, LateWords.EXTRA)
+        /** The candidates the late-correction model was trained to choose among. */
+        fun forModel(extra: Map<String, Map<String, List<String>>>) = LateSearch(4, 8.0, true, extra)
+    }
+}
+
+/** The word a space finished, left to the late-correction model: what it is asked, the word before as it reads
+ * ([previous]), the word just finished as typed ([token]) and as it went in ([now]), and what Stage 1 would write
+ * over [previous] without the model ([stage1], null to leave it). */
+internal class LateQuestion(val ask: LateAsk, val previous: String, val token: String, val now: String, val stage1: String?) {
+    /** [choice], one of [ask]'s candidates, as it replaces [previous]; null when that word stays. */
+    fun revisedBy(choice: String): String? {
+        if (choice == ask.candidates[0].word) return null
+        val spelled = if (previous.firstOrNull()?.isUpperCase() == true) choice.replaceFirstChar { it.uppercase(Locale.ROOT) }
+            else choice
+        return spelled.takeIf { it != previous }
+    }
+}
+
+/** Benchmark only: one late revision that reached candidate scoring, as [TypingWord.lateDump] reports
+ * it. [left] is the text before the revised word, [word] the word as it read, [next] the word after
+ * it, [candidates] the scored candidates (the current word first), and [chosen] what the revision
+ * returned, null when it kept the word. */
+internal class LateDump(val left: String, val word: String, val next: String,
+    val candidates: List<LateCandidate>, val chosen: String?)
+
+/** Benchmark only: a word late revision left alone without scoring: [left] the text before it, [word] as it
+ * read, [next] the word after it, [reason] why. */
+internal class LateExit(val left: String, val word: String, val next: String, val reason: String)
+
+/** One scored candidate of a late revision: [spatial] its tap cost as used, [lm] its word-pair cost
+ * (lmW times both pairs), [hasNextPair] whether the model stores its pair with the next word, and
+ * [nextDelta] how much that pair favours it over the current word. */
+internal class LateCandidate(val word: String, val spatial: Double, val lm: Double, val hasNextPair: Boolean, val nextDelta: Double)
+
 /** One slot of the suggestion strip. [Kind.Typed] keeps what was typed as typed; [Kind.Fix] is what
  * space will put in its place (shown highlighted); [Kind.Word] a completion or another reading;
  * [Kind.Next] a word that may follow, offered after a space; [Kind.Emoji] the word's own emoji
@@ -90,7 +130,8 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
      * next word may still revise or join it; [anchor] is the text before the cursor right after its space. */
     private class Finished(val text: String, val typed: String, val taps: List<SpatialDecoder.Tap>?,
                            val space: SpatialDecoder.Tap?, val reach: Double, val anchor: String,
-                           val kept: Boolean)
+                           val kept: Boolean, val model: TypingModel? = null,
+                           val rawTyped: String? = null, val rawTaps: List<SpatialDecoder.Tap>? = null)
     private var pending: Finished? = null
     private var finished: Finished? = null
     var suggestSwearWords = false
@@ -118,6 +159,16 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
      * but the model's completions, next words, autocorrection, tap correction and emoji keywords are English's
      * and stay off. */
     var standIn = false
+    /** Late correction: the word after a word can still fix it. */
+    var lateCorrection = false
+    /** Set while the late-correction model can be asked: [finish] then leaves the word before to [question], when this
+     * wider search finds it anything to choose among. */
+    var modelSearch: LateSearch? = null
+    /** What the last [finish] left to the model, or null. */
+    var question: LateQuestion? = null
+        private set
+    /** The most characters before the cursor this word is ever given: a longer text shows only its end. */
+    var windowed = Int.MAX_VALUE
     /** Labs › Keyboard › Adaptive touch while it is on: taps are read on your own key centres once it has them. */
     var adaptive: AdaptiveTouch? = null
     /** Labs › Keyboard › Looser fast taps while it is on: a fast tap is read with a wider spread. Null reads every tap
@@ -230,6 +281,7 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
             if (truncated("$prefix'$rest")) continue
             val full = folded("$prefix'$rest")
             val fullCost = if (full >= 0) model.frequencyCost(full) else -1
+            if (model.language == "fr" && typedIndex < 0 && full < 0) doubledElision(word, prefix)?.let { return it }
             val restIndex = folded(rest)
             val restFrequency = if (restIndex >= 0) model.frequencyCost(restIndex) else Int.MAX_VALUE
             val restCost: Double
@@ -260,6 +312,13 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
                 full < 0 && fix != null && '\'' !in fix && ' ' !in fix) {
                 val fixIndex = model.index(fix.lowercase(Locale.ROOT))
                 if (fixIndex >= 0 && model.unigramCost(fixIndex) + SLIP_OVER_ELISION < restCost) continue
+            }
+            // The letters as typed with a space in are those two words when the second is much commoner
+            // than what the elision would leave ("lemois" is "le mois", not "l'émois").
+            if (model.language == "fr" && typedIndex < 0 && full < 0 && fix != null &&
+                fix.replace(" ", "") == word && fix.substringBefore(' ') in listOf("${prefix}e", "${prefix}a")) {
+                val second = model.index(fix.substringAfter(' '))
+                if (second >= 0 && model.unigramCost(second) + SLIP_OVER_ELISION < restCost) continue
             }
             if (typedIndex >= 0) {
                 if (named) {
@@ -298,6 +357,16 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
             return joined
         }
         return null
+    }
+    // The likeliest reading only doubles a letter and the books list it joined, unlike the spelling as
+    // typed: "lhome" is "l'homme", not "l'home".
+    private fun doubledElision(word: String, prefix: String): String? {
+        if (word != lookup(token.lowercase(Locale.ROOT))) return null
+        val reading = decision().readings.firstOrNull()?.text ?: return null
+        if (!reading.startsWith(prefix) || (1 until reading.length).none {
+                reading[it] == reading[it - 1] && reading.removeRange(it, it + 1) == word }) return null
+        val rest = folded(reading.substring(prefix.length))
+        return if (model.index(reading) >= 0 && rest >= 0) "$prefix'" + model.text(rest) else null
     }
     // Right after j', m', n', s' or t' stands a verb, never its participle: "jeleve" is "j'élève" and
     // "mapprecie" "m'apprécie", though the books write "élevé" and "apprécié" more often.
@@ -617,11 +686,23 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
             elision != null -> cased(elision)
             fix == null -> return null
             othersWord(fix) -> sameLettersReading() ?: return null
-            else -> fix
+            else -> articleAndWord(lower, fix) ?: fix
         }
         if (addsCapitals || token.any { it.isUpperCase() } || decoder.personal?.owns(chosen) == true)
             return chosen.takeIf { it != token }
         return chosen.lowercase(Locale.ROOT).takeIf { it != token }
+    }
+    // A French "le" run into a common word, typed in lowercase, is those two words rather than the very
+    // rare surname spelled so ("lechat"); commoner surnames ("lenoir", "leroy") stay.
+    private fun articleAndWord(word: String, fix: String): String? {
+        if (model.language != "fr" || !word.startsWith("le") || word.length < 5) return null
+        if (token.any { it.isUpperCase() } || fix == token || !fix.equals(word, ignoreCase = true) || !canJoin()) return null
+        val name = model.index(word)
+        if (name < 0 || model.frequencyCost(name) < RARE_SURNAME_COST) return null
+        val rest = word.substring(2)
+        val noun = model.index(rest)
+        if (noun < 0 || model.frequencyCost(noun) > COMMON_AFTER_ARTICLE || (model.capitals?.percent(rest) ?: 0) >= 95) return null
+        return "le $rest"
     }
     // Whether the word may become an elision at all: no capital of its own inside, no apostrophe yet, and
     // not your word, a shortcut, a blocked word, or one the second typing language owns.
@@ -664,6 +745,8 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
     }
     private fun letters(text: String) =
         java.text.Normalizer.normalize(text.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD).filter { it.isLetter() }
+    private fun followsFrench() = before.takeLastWhile { it !in ".!?\n" }.lowercase(Locale.ROOT)
+        .split(' ', ',').filter { it.isNotEmpty() }.takeLast(3).any { it in FRENCH_BEFORE_DONT }
     private fun withCapitals(): String? {
         // A stand-in changes nothing on space or a mark: English's fixes and your own spellings alike wait
         // for a layout or a language with a model. Your shortcuts go in through textReplacement before it.
@@ -679,6 +762,8 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         if (model.language == "en" && lower in shorthand) return null
         // A Portuguese verb after a word that says a verb follows stays the verb ("ela pratica", not "prática").
         if (ContextWords.keepsVerb(model.language, lower, previousText)) return null
+        // "dont" after French words is the French one, not a contraction missing its apostrophe.
+        if (model.language == "en" && lower == "dont" && followsFrench()) return null
         // A word the same letters spell with an apostrophe or an accent, or one that sounds alike,
         // chosen by the word before when it says so clearly ("yes id" -> "yes I'd", "the id" stays).
         if (!allCaps && '\'' !in token && '\u2019' !in token) ContextWords.choice(model, token, previousText, null, sentenceStart)
@@ -696,7 +781,7 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         // A name, day or place typed in lowercase takes its capital ("mary" -> "Mary", "paros" -> "Paris"),
         // a German noun takes its capital ("haus" -> "Haus"), English "i'm"/"i'll" take "I", and a word with
         // a spelling of its own takes it ("github" -> "GitHub", "Chatgpt" -> "ChatGPT").
-        val fix = decision().replace?.let { if (decoder.personal?.owns(it) == true) yours(it) else cased(it) } ?: return capitalised(token)
+        val fix = decision().replace?.let { if (decoder.personal?.owns(it) == true) yours(it) else cased(it) } ?: return capitalised(token)?.takeUnless { secondHalfOfLowercaseName() }
         if (' ' in fix) {
             val words = fix.split(' ')
             return words.mapIndexed { i, w ->
@@ -707,6 +792,12 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         }
         return capitalised(fix) ?: fix
     }
+
+    // "jean" and "marie" stay lowercase as ordinary words, so the name right after one typed that way does
+    // too: never "jean Luc". A spelling of the word's own still applies.
+    private fun secondHalfOfLowercaseName() = model.language == "fr" &&
+        before.trimEnd().substringAfterLast(' ') in LOWERCASE_FIRST_NAMES &&
+        model.spellings?.of(lookup(token.lowercase(Locale.ROOT))) == null
 
     /** Labs › Keyboard › Hardware keyboard: the word as space should spell it ([HardwareFixes]), cased as the strip shows
      * it — a name or a brand with its own spelling, a capital typed kept — or null to leave it exactly as typed. */
@@ -728,7 +819,11 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         if (!addsCapitals) return if (own) reading else reading.lowercase(Locale.ROOT)
         if (own) return if (reading.drop(1).none { it.isUpperCase() } && ordinary(reading)) reading.lowercase(Locale.ROOT) else reading
         val lower = reading.lowercase(Locale.ROOT)
-        return modelCased(lower, previous, allowDeterminer = true) ?: lower
+        modelCased(lower, previous, allowDeterminer = true)?.let { return it }
+        // A joined form the list lacks ("l'angleterre"): the word after the apostrophe takes its own capital.
+        val at = lower.indexOf('\'')
+        if (model.language != "fr" || at <= 0 || model.index(lower) >= 0) return lower
+        return lower.substring(0, at + 1) + swiped(lower.substring(at + 1), null)
     }
 
     // Canonical mid-sentence model casing across display, tap autocorrect, multi-word splits and swipes.
@@ -763,7 +858,7 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
                commit: (String) -> String = { it },
                blocked: (String, String) -> Boolean = { _, _ -> false }): Correction? {
         val word = finished
-        finished = null; pending = null
+        finished = null; pending = null; question = null
         if (standIn || token.isEmpty() || (ending == '.' && token.lowercase(Locale.ROOT) in abbreviations)) return null
         var result: Correction? = null
         // Joins read the taps on the drawn keys alone: Adaptive touch never joins two words its own way.
@@ -786,9 +881,24 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
             // is straight or the smart ’ (Labs › Keyboard › Smart quotes), and so is a Portuguese word
             // typed with an accent held for it.
             val revised = if (word != null && !word.kept && '\'' !in lookup(word.typed) &&
-                !ContextWords.keepsTypedAccent(model.language, word.typed))
-                revision(word.text, now)?.takeUnless { blocked(word.text + " " + token, commit("$it $now")) }
-            else null
+                !ContextWords.keepsTypedAccent(model.language, word.typed)) {
+                val own = revision(word.text, now)
+                when {
+                    own != null -> { lateSkip(word, now, "contextwords"); own.takeUnless { blocked(word.text + " " + token, commit("$it $now")) } }
+                    lateCorrection -> {
+                        val late = if (sampleLateRevision) {
+                            val started = System.nanoTime()
+                            lateRevision(word, now).also { lateRevisionSamples.add(System.nanoTime() - started) }
+                        } else lateRevision(word, now)
+                        modelSearch?.let { question = question(word, now, it, late) }
+                        if (question != null) null else late?.takeUnless { blocked(word.text + " " + token, commit("$it $now")) }
+                    }
+                    else -> null
+                }
+            } else {
+                if (word != null) lateSkip(word, now, if (word.kept) "kept-flag" else "typed-apostrophe-or-accent")
+                null
+            }
             if (fix != null || revised != null)
                 result = Correction((if (revised != null) word!!.text + " " else "") + token, (revised?.let { "$it " } ?: "") + now)
         }
@@ -816,6 +926,188 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         return if (addsCapitals || text.first().isUpperCase()) choice else choice.lowercase().takeIf { it != key }
     }
 
+    // Benchmark only: tells [lateExit] why the word before was left alone without scoring; always null.
+    private fun skip(word: Finished, next: String, reason: String): String? { lateSkip(word, next, reason); return null }
+    private fun lateSkip(word: Finished, next: String, reason: String) {
+        val hook = lateExit ?: return
+        val left = if (before.length >= word.text.length + 1) before.dropLast(word.text.length + 1) else ""
+        hook(LateExit(left, word.text, next.substringBefore(' '), reason))
+    }
+
+    // The same word before, read by the wider search for the model: null when there is nothing to choose among.
+    private fun question(word: Finished, next: String, search: LateSearch, stage1: String?): LateQuestion? {
+        val started = if (sampleLateRevision) System.nanoTime() else 0L
+        var scored: LateDump? = null
+        lateRevision(word, next, search, quiet = true) { scored = it }
+        if (sampleLateRevision) lateSearchSamples.add(System.nanoTime() - started)
+        val d = scored ?: return null
+        if (d.candidates.size < 2) return null
+        return LateQuestion(LateAsk(model.language, d.left, d.word, d.next, d.candidates, before.length >= windowed),
+            word.text, token, next, stage1)
+    }
+
+    /** The word before the one just finished was rewritten after its space: the text before the cursor read
+     * [previous], that word and a space, and now reads [revised] there. */
+    fun lateApplied(previous: String, revised: String) {
+        val p = pending ?: return
+        val tail = p.text + " "
+        if (!p.anchor.endsWith("$previous $tail")) return
+        val anchor = p.anchor.dropLast(previous.length + 1 + tail.length) + "$revised $tail"
+        pending = Finished(p.text, p.typed, p.taps, p.space, p.reach, anchor, p.kept, p.model, p.rawTyped, p.rawTaps)
+    }
+
+    // The word a space finished, revised now that `next` shows it was wrong ("I want to by some" ->
+    // "buy"), or null to leave it. Candidates: the word as it reads, the typed letters, the taps'
+    // own spatial readings and its LateWords confusion spellings, each scored by its taps plus the
+    // word pairs on both sides. The cheapest beats the current reading by LateWords.margin, has a
+    // stored pair with the next word, and that pair must favour it over the current reading.
+    // [report] gets the scored candidates; [quiet] keeps the benchmark's exit hook out of a second search.
+    private fun lateRevision(word: Finished, next: String, search: LateSearch = LateSearch.narrow(), quiet: Boolean = false,
+                             report: ((LateDump) -> Unit)? = lateDump): String? {
+        fun skip(word: Finished, next: String, reason: String): String? { if (!quiet) lateSkip(word, next, reason); return null }
+        if (standIn || word.kept || model.language !in LateWords.enabledLanguages) return skip(word, next, "disabled-or-standin")
+        // A second-language switch keeps the finished word revisable, but it was read with the other model:
+        // its taps' key codes are not this model's, and its words are not this language's.
+        if (word.model !== model) return skip(word, next, "other-model")
+        if ('\'' in lookup(word.typed)) return skip(word, next, "typed-apostrophe")
+        val nextWord = next.substringBefore(' ').trimEnd { endsWord(it) }
+        if (nextWord.isEmpty() || nextWord.any { !it.isLetter() && it != '\'' && it != '\u2019' }) return skip(word, next, "next-not-letters")
+        val text = word.text
+        val c0 = lookup(text.lowercase(Locale.ROOT))
+        if (model.language == "en" && c0.length < 2) return skip(word, next, "c0-one-letter")
+        val raw = search.rawTaps && word.taps == null && word.rawTaps != null
+        val typedLower = lookup((if (raw) word.rawTyped!! else word.typed).lowercase(Locale.ROOT))
+        // Your own words, the keep list, shorthand and capitals stay as they are.
+        val personal = decoder.personal
+        if (personal?.owns(text) == true || personal?.owns(lookup(word.typed)) == true) return skip(word, next, "kept-personal-keep")
+        if ((personal?.index(c0) ?: -1) >= 0 || (personal?.index(typedLower) ?: -1) >= 0) return skip(word, next, "kept-personal-keep")
+        if (model.kept(c0) || model.kept(typedLower)) return skip(word, next, "kept-personal-keep")
+        if (model.language == "en" && c0 in shorthand) return skip(word, next, "kept-personal-keep")
+        if (text.any { it.isLetter() } && text.all { !it.isLetter() || it.isUpperCase() }) return skip(word, next, "all-capitals")
+        if (before.length < text.length + 1) return skip(word, next, "before-too-short")
+        val rest = before.dropLast(text.length + 1)
+        // A capital mid-sentence is a name; one at a sentence's start carries over to the fix.
+        if (text.any { it.isUpperCase() } && !startsSentence(rest)) return skip(word, next, "capital-mid-sentence")
+        val prev = previousWord(rest).takeIf { it.isNotEmpty() }
+        val prevIdx = if (prev == null) -1 else model.context(prev)
+        val nextLower = lookup(nextWord.lowercase(Locale.ROOT))
+        val nextIdx = model.index(nextLower)
+        if (nextIdx < 0) return skip(word, next, "next-word-unknown")
+        val c0Idx = model.index(c0)
+        if (c0Idx < 0) return skip(word, next, "c0-unknown")
+        val taps = if (raw) word.rawTaps else word.taps
+        val spatialC0 = if (taps == null) 0.0 else decoder.spatialCost(c0, taps)
+        // The taps cannot read as the current word (a rule wrote it): no margin can be measured, leave it.
+        if (spatialC0.isInfinite()) return skip(word, next, "spatialC0-infinite")
+        // Each candidate with the spatial cost it reads at; a spelling reached twice keeps the cheaper read.
+        val spatial = LinkedHashMap<String, Double>()
+        val indices = HashMap<String, Int>()
+        fun index(spelling: String) = indices.getOrPut(spelling) { model.index(spelling) }
+        fun add(candidate: String, cost: Double) {
+            val old = spatial[candidate]
+            if (old == null || cost < old) spatial[candidate] = cost
+        }
+        fun usable(candidate: String): Boolean {
+            val idx = index(candidate)
+            return idx >= 0 && !model.neverSuggest.blocks(idx, suggestSwearWords, prevIdx) &&
+                personal?.owns(candidate) != true
+        }
+        add(c0, spatialC0)
+        if (typedLower != c0 && usable(typedLower))
+            add(typedLower, if (taps == null) 0.0 else decoder.spatialCost(typedLower, taps))
+        val lmW = decoder.lmWeight
+        // A pair the model does not store after a known word costs LateWords.unseenPair more.
+        val unseen = LateWords.unseenPair(model.language)
+        fun pairs(a: Int, b: Int) = model.languageCost(a, b) +
+            if (a >= 0 && model.pairCost(a, b) < 0) unseen else 0.0
+        if (taps != null) {
+            val pool = maxOf(LateWords.READING_POOL, LateWords.MAX_READINGS)
+            // English apostrophe words and one-letter words stay with ContextWords, as in LateWords.candidates.
+            val readings = decoder.alternatives(typedLower, taps, prevIdx, suggestSwearWords, pool)
+                .map { (reading, sp) -> lookup(reading.lowercase(Locale.ROOT)) to sp }.distinctBy { it.first }
+                .filter { (reading, _) -> usable(reading) && reading != c0 &&
+                    !(model.language == "en" && ('\'' in reading || reading.length < 2)) }
+            // Rank by the search's own tap cost plus both pairs (key computed once); measure only the kept ones.
+            val kept = if (LateWords.READING_POOL <= 0) readings.map { it.first } else readings
+                .map { (reading, sp) -> val idx = index(reading); reading to sp + lmW * (pairs(prevIdx, idx) + pairs(idx, nextIdx)) }
+                .sortedBy { it.second }.take(LateWords.MAX_READINGS).map { it.first }
+            for (reading in kept) {
+                val sp = decoder.spatialCost(reading, taps)
+                if (sp.isFinite()) add(reading, sp)
+            }
+        }
+        for (source in listOf(c0, typedLower)) {
+            for (candidate in LateWords.candidates(model.language, source, model, search.extra)) {
+                if (!usable(candidate)) continue
+                // A confusion spelling costs what its taps read, or what typing the current word
+                // exactly and meaning the other one costs, whichever is cheaper.
+                val own = if (taps != null) decoder.spatialCost(candidate, taps) else Double.POSITIVE_INFINITY
+                add(candidate, minOf(own, spatialC0 + LateWords.confusionCost(model.language)))
+            }
+        }
+        // Spellings one edit from the current word and from the letters typed, the cheapest search.edits by
+        // taps plus both word pairs (as the kept readings), apart from those already in. A spelling the taps cannot
+        // read at all (a slipped key far from the one meant) costs what its source costs plus editFallback, when set.
+        if (search.edits > 0 && taps != null) {
+            val near = LinkedHashMap<String, Double>()
+            val twoEdits = LateWords.EDIT2_MIN_LEN > 0
+            for (source in listOf(c0, typedLower).distinct()) {
+                val base = spatial[source] ?: decoder.spatialCost(source, taps)
+                val found = LateWords.edits(model, source, if (twoEdits && source.length >= LateWords.EDIT2_MIN_LEN) 2 else 1)
+                    .let { if (model.language == "fr") it + LateWords.accents(model, source) else it }
+                for (candidate in found) near.merge(candidate, base) { a, b -> minOf(a, b) }
+            }
+            val fallback = search.editFallback
+            val ranked = ArrayList<Triple<String, Double, Double>>()
+            for ((candidate, base) in near) {
+                if (candidate in spatial || !usable(candidate) || (model.language == "en" && candidate.length < 2)) continue
+                var sp = decoder.spatialCost(candidate, taps)
+                if (sp.isInfinite() && fallback != null && base.isFinite()) sp = base + fallback
+                if (sp.isInfinite()) continue
+                val idx = index(candidate)
+                ranked.add(Triple(candidate, sp, sp + lmW * (pairs(prevIdx, idx) + pairs(idx, nextIdx))))
+            }
+            ranked.sortBy { it.third }
+            for ((candidate, sp) in ranked.take(search.edits)) add(candidate, sp)
+        }
+        fun cost(spelling: String, idx: Int) =
+            spatial.getValue(spelling) + lmW * (pairs(prevIdx, idx) + pairs(idx, nextIdx))
+        val costC0 = cost(c0, c0Idx)
+        // Report the scored candidates at every exit from here on (the benchmark's [lateDump], or the model's
+        // question); with nowhere to report, one null check runs and nothing else. c0 leads the map (added first).
+        val hook = report
+        fun report(chosen: String?): String? {
+            if (hook == null) return chosen
+            val list = ArrayList<LateCandidate>(spatial.size)
+            for ((candidate, sp) in spatial) {
+                val idx = index(candidate)
+                if (idx < 0) continue
+                list.add(LateCandidate(candidate, sp, lmW * (pairs(prevIdx, idx) + pairs(idx, nextIdx)),
+                    model.hasPair(candidate, nextLower), pairs(c0Idx, nextIdx) - pairs(idx, nextIdx)))
+            }
+            hook(LateDump(rest, text, nextWord, list, chosen))
+            return chosen
+        }
+        var best: String? = null
+        var bestIdx = -1
+        var bestCost = Double.POSITIVE_INFINITY
+        for ((candidate, sp) in spatial) {
+            if (candidate == c0) continue
+            val idx = index(candidate)
+            if (idx < 0) continue
+            val c = sp + lmW * (pairs(prevIdx, idx) + pairs(idx, nextIdx))
+            if (c < bestCost) { bestCost = c; best = candidate; bestIdx = idx }
+        }
+        val chosen = best ?: return report(null)
+        if (costC0 - bestCost < LateWords.margin(model.language)) return report(null)
+        // The next word must be real evidence: a stored pair with the candidate that favours it.
+        if (!model.hasPair(chosen, nextLower)) return report(null)
+        if (pairs(c0Idx, nextIdx) - pairs(bestIdx, nextIdx) <= 0) return report(null)
+        val result = if (text.firstOrNull()?.isUpperCase() == true)
+            chosen.replaceFirstChar { it.uppercase(Locale.ROOT) } else chosen
+        return report(result.takeIf { it != text })
+    }
+
     /** Whether a dictionary has this spelling: the model's words, its spellings list, its shorthand or your own words. */
     fun knows(spelling: String) = lookup(spelling.lowercase()).let {
         model.index(it) >= 0 || model.known(it) || it in shorthand || (decoder.personal?.index(it) ?: -1) >= 0
@@ -833,7 +1125,12 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         val spaceTap = if (wordTaps != null && space != null && grid != null) decoder.score(grid, space.x, space.y) else null
         val reach = if (spaceTap != null) decoder.rowCost(grid!!, space!!.x, space.y) else Double.POSITIVE_INFINITY
         val kept = result == null && (literalOnly || decoder.personal?.owns(text) == true)
-        pending = Finished(text, if (sameLetters) token else text, wordTaps, spaceTap, reach, after, kept)
+        // The letters and taps as typed when the instant fix changed their count (the word reads "hat" for a typed
+        // "that"): only late correction's RAW_TAPS reads them, nothing else.
+        val sameWord = result == null || (result.original == token && ' ' !in result.replacement)
+        val rawTaps = if (!sameLetters && sameWord && spatial && !literalOnly && drawn.size == token.length) ArrayList(drawn) else null
+        pending = Finished(text, if (sameLetters) token else text, wordTaps, spaceTap, reach, after, kept, model,
+            if (rawTaps != null) token else null, rawTaps)
     }
     fun suggestions(): List<String> {
         if (standIn || token.length !in 1..MAX_LENGTH) return emptyList()
@@ -846,6 +1143,16 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
     }
     companion object {
         const val MAX_LENGTH = 32
+        /** Benchmark only: when on, [finish] records each late revision's own running time. */
+        internal var sampleLateRevision = false
+        /** Benchmark only: when set, each late revision that reaches scoring reports its candidates here. */
+        internal var lateDump: ((LateDump) -> Unit)? = null
+        /** Benchmark only: when set, each word late revision leaves alone before scoring reports why here. */
+        internal var lateExit: ((LateExit) -> Unit)? = null
+        /** Nanoseconds per late revision while [sampleLateRevision] is on; the benchmark clears it per run. */
+        internal val lateRevisionSamples = ArrayList<Long>()
+        /** The same for the model's wider search, on top of it. */
+        internal val lateSearchSamples = ArrayList<Long>()
         /** How far past its own touch area a likelier letter may reach, in dp, and the nats of odds
          * (ln of how many times likelier) it needs for each dp it claims (iOS letterReach, letterOddsPerPoint). */
         const val REACH = 5.0
@@ -944,7 +1251,12 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         private const val ELISION_RUN_TOGETHER = 4.0
         // How much commoner than the elision's remainder a one-slip fix must be to win over the
         // elision ("selement" -> "seulement", never "s'élément").
+        private val LOWERCASE_FIRST_NAMES = setOf("jean", "marie")
+        private val FRENCH_BEFORE_DONT =
+            setOf("le", "la", "les", "une", "des", "ce", "ces", "cette", "celui", "celle", "ceux", "celles", "façon")
         private const val SLIP_OVER_ELISION = 1.0
+        private const val RARE_SURNAME_COST = 120
+        private const val COMMON_AFTER_ARTICLE = 90
         // A fold-mate at this frequency cost or rarer is book noise, not a word the spelling is an
         // accentless form of ("jaen" folds to "jaén", 121): the one-slip guard above still applies.
         private const val RARE_FOLD_MATE_COST = 105

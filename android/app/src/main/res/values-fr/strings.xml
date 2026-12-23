@@ -4,8 +4,11 @@
     <string name="clipboard_summary_off">Désactivé</string>
     <string name="clipboard_section_history">Historique</string>
     <string name="clipboard_section_suggestions">Suggestions</string>
+    <string name="clipboard_section_privacy">Confidentialité</string>
+    <string name="clipboard_in_passwords">Afficher le presse-papiers dans les champs de mot de passe</string>
+    <string name="clipboard_in_passwords_detail">Permet de coller vos éléments enregistrés dans un champ de mot de passe. Les mots de passe et éléments sensibles ne sont jamais enregistrés.</string>
     <string name="clipboard_history">Historique du presse-papiers</string>
-    <string name="clipboard_history_detail">Garde les textes et images récemment copiés sur ce téléphone</string>
+    <string name="clipboard_history_detail">Garde les textes et images récemment copiés sur ce téléphone. Les captures demandent « Proposer une nouvelle capture »</string>
     <string name="clipboard_retention">Garder les éléments copiés</string>
     <string name="clipboard_retention_detail">Hox garde les 20 textes et 10 images les plus récents. Les éléments épinglés restent jusqu’à ce que vous les désépingliez ou les supprimiez.</string>
     <string name="clipboard_keep_10_minutes">10 minutes</string>
@@ -19,6 +22,7 @@
     <string name="clipboard_clear_history">Effacer l’historique</string>
     <string name="offer_copied">Proposer ce que je viens de copier</string>
     <string name="offer_copied_detail">Propose une copie récente une fois dans la barre de suggestions</string>
+    <string name="offer_copied_needs_history">Nécessite l’historique du presse-papiers</string>
     <string name="offer_screenshot">Proposer une nouvelle capture</string>
     <string name="offer_screenshot_detail">Montre une capture récente au-dessus des touches. Si l’app n’accepte pas les images, un appui la copie</string>
     <string name="clipboard_gallery_access">Accès à la galerie</string>
@@ -27,7 +31,7 @@
     <string name="clipboard_grant">Autoriser</string>
 
     <string name="full_keyboard">Clavier complet</string>
-    <string name="voice_only">Voix seule</string>
+    <string name="voice_only">Clavier vocal</string>
     <string name="back">Retour</string>
     <string name="setup_settings">Réglages</string>
     <string name="model_title">Modèle vocal</string>
@@ -134,7 +138,7 @@
     <string name="settings_privacy_detail">Hox transforme la voix en texte sur ce téléphone et n’envoie jamais votre voix ni ce que vous écrivez avec son clavier. Il ne garde ni les touches frappées ni les transcriptions.</string>
     <string name="settings_privacy_labs">Hox conserve ceci sur ce téléphone et ne l’envoie jamais&#160;:</string>
     <string name="settings_privacy_lab_fixes">Les paires de mots que vous avez corrigées après la dictée, gardées avec les mots juste avant et juste après. « Tout oublier de ce qui a été appris » les efface.</string>
-    <string name="settings_privacy_lab_clipboard">Lit ce que vous copiez et garde jusqu’à 20 textes et 10 images pour la durée de votre choix, 1 heure sauf si vous la changez, et les éléments épinglés jusqu’à ce que vous les désépingliez ou les supprimiez, en ignorant les éléments qu’une appli marque comme sensibles, les copies de Hox elles-mêmes, et tout ce qui est copié pendant que le clavier de Hox est ouvert dans un champ de mot de passe ou un onglet privé du navigateur. Désactivée, elle les efface.</string>
+    <string name="settings_privacy_lab_clipboard">Lit ce que vous copiez et garde jusqu’à 20 textes et 10 images pour la durée de votre choix, 1 heure sauf si vous la changez, et les éléments épinglés jusqu’à ce que vous les désépingliez ou les supprimiez, en ignorant les éléments qu’une appli marque comme sensibles, les copies de Hox elles-mêmes, et tout ce qui est copié pendant que le clavier de Hox est ouvert dans un champ de mot de passe ou un onglet privé du navigateur. Clavier fermé, une copie est gardée comme les autres. Désactivée, elle les efface.</string>
     <string name="settings_privacy_typing">Les corrections que vous avez refusées et l’endroit où vos doigts touchent les touches. « Tout oublier de ce qui a été appris » les efface.</string>
     <string name="settings_privacy_dictionary">Un mot inconnu que vous gardez tel quel rejoint la liste d’Android. Vous pouvez l’y supprimer.</string>
     <string name="settings_privacy_names">Les noms et termes écrits dans Mes mots, pour que Hox les orthographie à votre façon quand vous dictez. Vous les modifiez dans Mes mots.</string>
@@ -160,6 +164,7 @@
     <string name="learn_fixes_cancel">Annuler</string>
     <string name="signature">Signature</string>
     <string name="signature_detail">Ajoute une ligne comme «&#160;Envoyé depuis Hox&#160;» après chaque dictée</string>
+    <string name="signature_default">Envoyé depuis Hox</string>
     <string name="signature_one_line">Utilisez une seule ligne</string>
     <string name="signature_too_long">Utilisez 200 caractères ou moins</string>
     <string name="letter_symbols">Symboles sur les lettres</string>
@@ -168,6 +173,8 @@
     <string name="number_row_detail">Affiche les chiffres 1 à 0 au-dessus des lettres</string>
     <string name="smart_quotes">Guillemets typographiques</string>
     <string name="smart_quotes_detail">Écrit ’ ‘ “ ” pour \' et \"</string>
+    <string name="late_correction">Corriger les mots d\'avant</string>
+    <string name="late_correction_detail">Anglais et français : le mot suivant peut corriger le précédent</string>
     <string name="hold_delay">Durée d’appui</string>
     <string name="hold_delay_detail">Durée d’appui avant l’affichage des accents et symboles, et avant l’action de la barre d’espace</string>
     <string name="hold_delay_very_short">Très court</string>
@@ -281,7 +288,7 @@
     <string name="words_skip_over_limit">au-delà de la limite du fichier</string>
     <string name="words_cancel">Annuler</string>
     <string name="words_done">Terminé</string>
-    <string name="words_undo">Annuler</string>
+    <string name="words_undo">Annuler l’import</string>
     <string name="words_added_title">Mots ajoutés</string>
     <plurals name="words_terms">
         <item quantity="one">%d terme</item>

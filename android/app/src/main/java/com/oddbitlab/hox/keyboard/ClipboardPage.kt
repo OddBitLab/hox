@@ -46,6 +46,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
     /** Transient sheet/dialog state. [holding] is the held item's id; the filter state is memory-only. */
     var holding: String? = null
     var clearing = false
+    private var pinRefused = false
     var filter = ClipboardFilter.All
         private set
     private var entrance = true
@@ -61,7 +62,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
 
     /** A fresh opening resets transient actions and in-memory filters, then plays one subtle content fade. */
     fun open() {
-        holding = null; clearing = false; filter = ClipboardFilter.All
+        holding = null; clearing = false; pinRefused = false; filter = ClipboardFilter.All
         entrance = true; list = null; listScroll = 0; listContent = null
     }
 
@@ -112,6 +113,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
         })
 
         if (clearing) clearDialog(root, items.count { !it.pinned })
+        else if (pinRefused) pinLimitDialog(root)
         else held?.let { actionSheet(root, it) }
 
         if (entrance) {
@@ -207,7 +209,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
                 redraw(); true
             }
             ViewCompat.addAccessibilityAction(this, s(if (item.pinned) R.string.keyboard_clipboard_unpin else R.string.keyboard_clipboard_pin)) { _, _ ->
-                ClipboardHistory.pin(context, item.id, !item.pinned); redraw(); true
+                pinRefused = !ClipboardHistory.pin(context, item.id, !item.pinned); redraw(); true
             }
             ViewCompat.addAccessibilityAction(this, s(R.string.keyboard_clipboard_delete)) { _, _ ->
                 ClipboardHistory.delete(context, item.id); redraw(); true
@@ -391,6 +393,30 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
         })
     }
 
+    /** The strip's notes are hidden while this page is open, so the refused pin is said here. */
+    private fun pinLimitDialog(root: FrameLayout) {
+        val overlay = modal(root) { pinRefused = false; redraw() }
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(color(R.color.key), dp(16f).toFloat())
+            setPadding(dp(16f), dp(14f), dp(16f), dp(6f))
+        }
+        card.addView(text(s(R.string.keyboard_clipboard_pin_limit), 15f, 600, R.color.ink).apply {
+            maxLines = 3; ellipsize = TextUtils.TruncateAt.END
+        })
+        val buttons = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        buttons.addView(textAction(s(R.string.keyboard_note_dismiss), R.color.ink) {
+            pinRefused = false; redraw()
+        }, LinearLayout.LayoutParams(-2, dp(42f)))
+        card.addView(buttons, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8f) })
+        overlay.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply {
+            leftMargin = dp(28f); rightMargin = dp(28f)
+        })
+    }
+
     private fun actionSheet(root: FrameLayout, item: CopiedText) {
         val overlay = modal(root) { holding = null; redraw() }
         val sheet = LinearLayout(context).apply {
@@ -411,7 +437,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
         val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         val pinLabel = s(if (item.pinned) R.string.keyboard_clipboard_unpin else R.string.keyboard_clipboard_pin)
         actions.addView(sheetAction(R.drawable.ic_pin, pinLabel) {
-            ClipboardHistory.pin(context, item.id, !item.pinned); holding = null; redraw()
+            pinRefused = !ClipboardHistory.pin(context, item.id, !item.pinned); holding = null; redraw()
         }, LinearLayout.LayoutParams(0, dp(64f), 1f))
         actions.addView(sheetAction(R.drawable.ic_copy, s(R.string.keyboard_clipboard_copy)) {
             ClipboardSystemCopy.copy(context, item)

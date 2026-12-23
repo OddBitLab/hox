@@ -5,8 +5,8 @@ import java.security.MessageDigest
 
 /** Small, dependency-free Ed25519 verifier (RFC 8032). Only verification is implemented; Hox never handles a private key. */
 internal object Ed25519 {
-    private val P = BigInteger.TWO.pow(255).subtract(BigInteger.valueOf(19))
-    private val Q = BigInteger.TWO.pow(252).add(BigInteger("27742317777372353535851937790883648493"))
+    private val P = BigInteger.valueOf(2).pow(255).subtract(BigInteger.valueOf(19))
+    private val Q = BigInteger.valueOf(2).pow(252).add(BigInteger("27742317777372353535851937790883648493"))
     private val D = BigInteger("37095705934669439343138083508754565189542113879843219016388785533085940283555")
     private val I = BigInteger("19681161376707505956807079304988542015446066515923890162744021073123829784752")
     private val ZERO = BigInteger.ZERO

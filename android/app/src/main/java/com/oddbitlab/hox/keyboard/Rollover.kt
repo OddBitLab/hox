@@ -22,6 +22,9 @@ internal class Rollover {
         return true
     }
 
+    /** Whether [key] is the key still held: false once another key (or a strip tap) made it type early. */
+    fun holds(key: Any): Boolean = held === key
+
     /** Commits and clears any held key before an out-of-plane action (such as a strip tap). */
     fun flush() {
         val earlier = commit; val other = held

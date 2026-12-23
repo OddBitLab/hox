@@ -10,8 +10,10 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.oddbitlab.hox.R
 import com.oddbitlab.hox.label
+import com.oddbitlab.hox.speech.CustomModels
 import com.oddbitlab.hox.speech.DictationLanguage
-import com.oddbitlab.hox.speech.SpokenCleanup
+import com.oddbitlab.hox.speech.Mox
+import com.oddbitlab.hox.speech.SpokenText
 import com.oddbitlab.hox.speech.Style
 import com.oddbitlab.hox.useInter
 import kotlin.math.roundToInt
@@ -107,9 +109,8 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
                 row(s(R.string.keyboard_menu_style), more(s(prefs.style.label))) { show(Page.Style) }
                 row(s(R.string.keyboard_menu_language), more(prefs.language?.label ?: automatic())) { show(Page.Language) }
                 row(s(R.string.keyboard_menu_feedback), s(R.string.keyboard_menu_arrow)) { show(Page.Feedback) }
-                // Cleanup repairs English, French, Spanish, German and Norwegian: another language says so rather
-                // than an On that would never run (SpokenCleanup.supports).
-                if ((prefs.language?.let { listOf(it) } ?: prefs.automaticCandidates).all { SpokenCleanup.supports(it.code) })
+                // A language with nothing to clean says so rather than an On that would never run (SpokenText.cleans).
+                if ((prefs.language?.let { listOf(it) } ?: prefs.automaticCandidates).any { SpokenText.cleans(it.code) })
                     row(s(R.string.keyboard_menu_clean), onOff(prefs.clean)) { prefs.clean = !prefs.clean; home() }
                 else row(s(R.string.keyboard_menu_clean), s(R.string.keyboard_menu_clean_unavailable)) {}
                 // Small voice bar › From the Hox menu: the keys collapse into a dictation bar in this field.
@@ -137,9 +138,27 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
             // order is fixed and nothing is recorded.
             Page.Language -> {
                 val recent = ime.feedback.recentLanguagesFirst
-                val languages = if (recent) DictationLanguage.recentFirst(prefs.recentLanguages) else DictationLanguage.entries
-                (listOf(null) + languages).forEach { value ->
-                    row(value?.label ?: automatic(choices = true), if (prefs.language == value) chosen else "",
+                // The active custom model writes only the languages its own metadata lists, so the menu offers
+                // those — as Settings' Language page does for Mox — and a saved one it cannot write stays listed,
+                // marked when the model is Mox (the string names Mox). Built-in models and imports that recorded no
+                // languages offer every language, as before.
+                val model = CustomModels.selected(context)
+                val codes = when {
+                    model == null -> emptyList()
+                    model.languages.isNotEmpty() -> model.languages
+                    Mox.isMox(model) -> Mox.languages(context)
+                    else -> emptyList()
+                }
+                val writes = codes.mapNotNull { DictationLanguage.matching(it) }.toSet()
+                val ordered = if (recent) DictationLanguage.recentFirst(prefs.recentLanguages) else DictationLanguage.entries
+                val choices = if (writes.isEmpty()) listOf(null) + ordered
+                    else listOf(null) + ordered.filter { it in writes } +
+                        listOfNotNull(prefs.language?.takeIf { it !in writes })
+                choices.forEach { value ->
+                    val cannotWrite = value != null && writes.isNotEmpty() && value !in writes &&
+                        model?.let { Mox.isMox(it) } == true
+                    row(value?.label ?: automatic(choices = true),
+                        if (cannotWrite) s(R.string.mox_cannot_write) else if (prefs.language == value) chosen else "",
                         selected = prefs.language == value) {
                         prefs.language = value
                         if (recent && value != null) prefs.recentLanguages = DictationLanguage.recorded(prefs.recentLanguages, value)
@@ -158,7 +177,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
             minimumHeight = dp(44); isFocusable = true
             // The current choice is announced as selected, not read out as a ✓ character; the visible ✓ stays.
             this.isSelected = selected
-            contentDescription = if (value.isEmpty() || selected) label else label + ", " + value.trimEnd(' ', '›')
+            contentDescription = if (value.isEmpty() || value == chosen) label else label + ", " + value.trimEnd(' ', '›')
             if (selected) {
                 setAccessibilityDelegate(object : View.AccessibilityDelegate() {
                     override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {

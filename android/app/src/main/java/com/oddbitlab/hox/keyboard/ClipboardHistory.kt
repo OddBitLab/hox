@@ -2,6 +2,7 @@ package com.oddbitlab.hox.keyboard
 
 import android.content.ClipData
 import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
 import android.os.PersistableBundle
@@ -161,6 +162,12 @@ internal object ClipboardRules {
     fun pin(items: List<CopiedText>, id: String, on: Boolean) =
         ordered(items.map { if (it.id == id) it.copy(pinned = on) else it })
 
+    /** Whether [id] may be pinned: a new pin above [PINNED] would make [current] drop a pinned item. */
+    fun canPin(items: List<CopiedText>, id: String): Boolean {
+        val item = items.firstOrNull { it.id == id } ?: return true
+        return item.pinned || items.count { it.pinned } < PINNED
+    }
+
     /** [items] within [MAX_IMAGE_TOTAL_BYTES] of kept image bytes: the oldest unpinned images go first, then the
      * oldest pinned ones, until the rest fits. Text items are never touched. [bytes] measures one image's file. */
     fun capImageBytes(items: List<CopiedText>, bytes: (CopiedImage) -> Long): List<CopiedText> {
@@ -227,8 +234,9 @@ internal object ClipboardSeen {
     }
 }
 
-/** Whether Hox listens for copies at all: only while the setting is on. Off, the listener is never added and the
- * clipboard is never read; turning it off removes the listener and deletes every item. */
+/** Whether Hox listens for copies at all: only while the setting is on. Off, the listener is never added and no
+ * copy is read into history; turning it off removes the listener and deletes every item. (The orphan purge looks
+ * at the current clip only when Hox itself put an image on it, to spare that file for the advertised paste.) */
 internal class ClipboardKeeper(private val enabled: () -> Boolean, private val listen: (Boolean) -> Unit,
                                private val read: (Boolean) -> Unit, private val forget: () -> Unit) {
     var listening = false
@@ -421,8 +429,15 @@ internal object ClipboardHistory {
     private fun lifetimeMs(context: Context): Long =
         TypingPreferences(context.applicationContext).clipboardKeep.lifetimeMs
 
-    /** Expired items leave the file now, not when someone next looks; returns when the next one expires, if any. */
+    /** Expired items leave the file now, not when someone next looks; returns when the next one expires, if any.
+     * Orphan image files are not history, so they are purged whatever the setting (a screenshot inserted with
+     * history off leaves one); the items and their expiry are history's own and stay untouched while it is off. */
     @Synchronized fun purge(context: Context, now: Long = System.currentTimeMillis()): Long? {
+        val historyOn = TypingPreferences(context.applicationContext).clipboardHistory
+        if (!historyOn) {
+            purgeImageOrphans(context, emptyList(), now)
+            return null
+        }
         val kept = items(context, now)
         purgeImageOrphans(context, kept, now)
         return ClipboardRules.nextExpiry(kept, now, lifetimeMs(context))
@@ -517,7 +532,8 @@ internal object ClipboardHistory {
         // the text remains the item; an explicitly declared image wins (Chrome's Copy image often carries both).
         val inspectImage = uri != null && (declaredImage != null || item.text == null)
         // The first item's own text only: coerceToText would open a content: address.
-        val text = item.text?.toString()
+        // An image's over-long caption is left out altogether: the image is kept without hashing it.
+        val text = item.text?.takeUnless { inspectImage && it.length > ClipboardRules.MAX_LENGTH }?.toString()
         // A very long text is refused before the fingerprint below hashes it: the hash covers the whole text and
         // a clip can arrive near the binder's cap. An image clip keeps its own path — its bytes, not its text,
         // identify it.
@@ -625,8 +641,13 @@ internal object ClipboardHistory {
     @Synchronized fun diagnosticState(context: Context): ClipboardHistoryState =
         ClipboardHistoryState(seen, items(context).count { it.offerDone }.toLong(), items(context).size)
 
-    @Synchronized fun pin(context: Context, id: String, on: Boolean) =
-        update(context, ClipboardRules.pin(items(context), id, on))
+    /** False when a new pin is refused, see [ClipboardRules.canPin]; nothing changes then. */
+    @Synchronized fun pin(context: Context, id: String, on: Boolean): Boolean {
+        val items = items(context)
+        if (on && !ClipboardRules.canPin(items, id)) return false
+        update(context, ClipboardRules.pin(items, id, on))
+        return true
+    }
     @Synchronized fun delete(context: Context, id: String) {
         items(context).firstOrNull { it.id == id }?.let {
             ClipboardOffer.clearIf(context, it.copiedAt, it.isImage, durable = false)
@@ -672,11 +693,44 @@ internal object ClipboardHistory {
         ClipboardRules.capImageBytes(items) { image -> ClipboardImages.file(context, image)?.length() ?: 0L }
 
     /** Screenshot insertions with history off and interrupted copies are unreferenced files, not history: they keep
-     * exactly [ClipboardRules.ORPHAN_IMAGE_LIFETIME_MS], whatever the chosen keep time. An image a kept item
-     * refers to is never touched here. */
+     * exactly [ClipboardRules.ORPHAN_IMAGE_LIFETIME_MS], whatever the chosen keep time. An image a kept item refers
+     * to is never touched here, and neither is one the system clipboard's current clip still points at: the
+     * advertised long-press paste reads that file through ClipboardImageProvider, so purging it would break the
+     * paste silently. */
     private fun purgeImageOrphans(context: Context, kept: List<CopiedText>, now: Long) {
-        ClipboardImages.purgeOrphans(context, kept.mapNotNull { it.image?.file }.toSet(),
+        ClipboardImages.purgeOrphans(context, referencedImageFiles(context, kept),
             now - ClipboardRules.ORPHAN_IMAGE_LIFETIME_MS)
+    }
+
+    /** The image files the orphan purge must spare: those a kept item refers to, and those the system clipboard's
+     * current clip points at through ClipboardImageProvider (a paste fallback's file). The clipboard is looked at
+     * only when Hox itself put an image on it ([ClipboardImages.systemClipboardLoan]) — the only writer of such
+     * URIs — so with history off, where no copy is ever read, the clipboard stays untouched unless one of its own
+     * files may still be pasted. A read that is denied spares nothing extra and clears no loan; the age guard
+     * still bounds the file. */
+    private fun referencedImageFiles(context: Context, kept: List<CopiedText>): Set<String> {
+        val referenced = kept.mapNotNullTo(HashSet()) { it.image?.file }
+        val loan = ClipboardImages.systemClipboardLoan(context)
+        if (loan == null) return referenced
+        var read = false
+        var found = false
+        runCatching {
+            val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip ?: return@runCatching
+            read = true
+            val authority = ClipboardImageProvider.authority(context)
+            for (i in 0 until clip.itemCount) {
+                val uri = clip.getItemAt(i).uri ?: continue
+                if (uri.scheme == ContentResolver.SCHEME_CONTENT && uri.authority == authority) {
+                    uri.lastPathSegment?.takeIf { ClipboardImages.validName(it) }?.let {
+                        referenced += it
+                        if (it == loan) found = true
+                    }
+                }
+            }
+        }
+        // The clip moved on to something else: the loan is over and the file ages out as an orphan.
+        if (read && !found) ClipboardImages.clearSystemClipboardLoan(context)
+        return referenced
     }
 
     private fun read(context: Context): List<CopiedText> = runCatching {

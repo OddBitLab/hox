@@ -67,7 +67,7 @@
     <string name="words_unsupported_title">Kan ikke åpne denne filen</string>
     <string name="words_open_label">Åpne med Hox</string>
     <string name="speech_models_yours">Modellene dine</string>
-    <string name="speech_models_builtin">Innebygd</string>
+    <string name="speech_models_builtin">Andre modeller</string>
     <string name="speech_models_add">Legg til en modell</string>
     <string name="speech_model_custom_detail">%1$d MB · %2$s</string>
     <string name="speech_model_active">Aktiv modell</string>
@@ -78,11 +78,6 @@
     <string name="speech_model_rename_title">Gi modellen nytt navn</string>
     <string name="speech_model_delete_title">Slette modellen?</string>
     <string name="speech_model_delete_detail">Slett %1$s og frigjør %2$d MB på denne telefonen.</string>
-    <string name="speech_model_delete_active">Den er aktiv. Hox bruker den innebygde modellen til diktering.</string>
+    <string name="speech_model_delete_active">Den er aktiv. Hox bruker en annen modell på telefonen, eller ber deg laste ned en.</string>
     <string name="clipboard_permission_partial_detail">Bare valgte bilder deles. Velg Tillat alle slik at Hox kan se skjermbilder.</string>
-    <string name="keyboard_clipboard_screenshot_partial">Bare valgte bilder deles. Tillat alle kreves for skjermbilder.</string>
-    <string name="keyboard_image_copied">Bildet er kopiert, lim inn med et langt trykk</string>
-    <string name="keyboard_screenshot">Skjermbilde</string>
-    <string name="keyboard_screenshot_offer">Lim inn det nyeste skjermbildet</string>
-    <string name="keyboard_clipboard_type_image">Bilde</string>
 </resources>

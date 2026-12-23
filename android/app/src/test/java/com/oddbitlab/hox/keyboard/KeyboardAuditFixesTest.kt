@@ -20,6 +20,7 @@ import com.oddbitlab.hox.typing.TypingPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -589,6 +590,149 @@ class KeyboardAuditFixesTest {
         h.engine.type(".")
         h.engine.space()
         assertEquals("cant. you do ", h.typed("you", "do").lowercase())
+    }
+
+    private fun Harness.swipe(vararg words: String): String {
+        for (w in words) engine.beginSwipe().let { assertNotNull(it); engine.endSwipe(listOf(w), it!!.reader) }
+        return editor.text.toString()
+    }
+    /** A finger drawn over [words]' keys, read as the keyboard reads it at lift. */
+    private fun Harness.drawn(vararg words: String): String {
+        for (w in words) {
+            val s = engine.beginSwipe()!!
+            val keys = w.map { grid.centres.getValue(it) }
+            val path = listOf(keys[0]) + keys.zipWithNext().flatMap { (a, b) ->
+                (1..6).map { KeyPoint(a.x + (b.x - a.x) * it / 6, a.y + (b.y - a.y) * it / 6) } }
+            val read = s.reader.read(DoubleArray(path.size) { path[it].x }, DoubleArray(path.size) { path[it].y },
+                DoubleArray(path.size) { it * .015 }, path.size, grid, s.previous, s.other)
+            engine.endSwipe(read.words, read.by)
+        }
+        return editor.text.toString()
+    }
+    private fun Harness.swipeLanguage(): String? =
+        engine.beginSwipe()?.reader?.model?.language.also { engine.cancelSwipe() }
+
+    @Test fun aSwipeReadsWithTheLanguageOfTheSentenceBeforeIt() {
+        val h = bilingual()
+        h.swipe("you", "are")
+        assertEquals("en", h.swipeLanguage())
+        // A French sentence after it goes back to French, and a shared word changes nothing.
+        h.engine.type(".")
+        h.swipe("je", "pense")
+        assertEquals("fr", h.swipeLanguage())
+        val shared = bilingual()
+        shared.swipe("taxi")
+        assertEquals("fr", shared.swipeLanguage())
+        // The strip and the next tapped word follow the same list.
+        val next = bilingual()
+        next.swipe("you", "are")
+        next.swipeLanguage()
+        next.tap("cannt"); next.engine.space()
+        assertTrue(next.editor.text.toString(), next.editor.text.toString().endsWith(" can't "))
+    }
+
+    @Test fun theFirstSwipedWordIsReadInEitherLanguage() {
+        assertEquals("Hello how are you today", bilingual().drawn("hello", "how", "are", "you", "today"))
+        assertEquals("Bonjour tu vas bien", bilingual().drawn("bonjour", "tu", "vas", "bien"))
+        // From one language to the other and back, a sentence each.
+        val h = bilingual()
+        h.drawn("thank", "you"); h.engine.type("."); h.drawn("merci", "beaucoup"); h.engine.type("."); h.drawn("hello")
+        assertEquals("Thank you. Merci beaucoup. Hello", h.editor.text.toString())
+        // Once the sentence is clear, one list reads: no second decode.
+        assertNotNull(bilingual().engine.beginSwipe()!!.other)
+        assertNull(bilingual().also { it.swipe("je", "pense") }.engine.beginSwipe()!!.other)
+    }
+
+    @Test fun withoutASecondLanguageASwipeKeepsItsList() {
+        val h = Harness(lang = Spoken.French)
+        h.swipe("you", "are", "the")
+        assertEquals("fr", h.swipeLanguage())
+        assertNull(h.engine.beginSwipe()!!.other)
+    }
+
+    // French typography: the space before ? ! ; : after a word that brought its own space.
+    private val narrow = '\u202F'
+    private val noBreak = '\u00A0'
+    private fun Harness.picked(word: String): Harness { tap(word.take(3)); engine.pickSuggestion(word); return this }
+    private fun Harness.marks(marks: String): String { for (m in marks) engine.type(m.toString()); return editor.text.toString() }
+    private fun Harness.field(type: Int): Harness {
+        engine.startInput(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT or type; initialSelStart = editor.cursorStart; initialSelEnd = editor.cursorEnd })
+        engine.configureTyping(); return this
+    }
+    private fun french() = Harness(lang = Spoken.French)
+
+    @Test fun frenchMarksKeepTheirSpaceAfterAPickedOrSwipedWord() {
+        for ((mark, space) in listOf('?' to narrow, '!' to narrow, ';' to narrow, ':' to noBreak)) {
+            assertEquals("Bonjour$space$mark", french().picked("Bonjour").marks("$mark"))
+            assertEquals("Bonjour$space$mark", french().also { it.swipe("bonjour") }.marks("$mark"))
+        }
+        for (mark in listOf(',', '.', ')')) {
+            assertEquals("Bonjour$mark", french().picked("Bonjour").marks("$mark"))
+            assertEquals("Bonjour$mark", french().also { it.swipe("bonjour") }.marks("$mark"))
+        }
+        assertEquals("Bonjour$narrow?!", french().picked("Bonjour").marks("?!"))
+        assertEquals("Bonjour$narrow!!!", french().also { it.swipe("bonjour") }.marks("!!!"))
+        assertEquals("Bonjour...", french().picked("Bonjour").marks("..."))
+        assertEquals("Bonjour$noBreak:)", french().picked("Bonjour").marks(":)"))
+        // The next word follows as ever.
+        val next = french().picked("Bonjour"); next.marks("!"); next.swipe("ça")
+        assertEquals("Bonjour$narrow! Ça", next.editor.text.toString())
+    }
+
+    @Test fun frenchMarksKeepTheirSpaceFromTheSymbolPage() {
+        for ((mark, space) in listOf('?' to narrow, '!' to narrow, ';' to narrow, ':' to noBreak)) {
+            for (h in listOf(french().picked("Bonjour"), french().also { it.swipe("bonjour") })) {
+                h.engine.mode()
+                assertEquals("Bonjour$space$mark", h.marks("$mark"))
+                h.engine.delete()
+                assertEquals("Bonjour", h.editor.text.toString())
+            }
+            // There and back, the word is still the one that just ended.
+            val back = french().also { it.swipe("bonjour") }; back.engine.mode(); back.engine.mode()
+            assertEquals("Bonjour$space$mark", back.marks("$mark"))
+        }
+        // Everything else on that page types as before.
+        val digit = french().picked("Bonjour"); digit.engine.mode()
+        assertEquals("Bonjour 8:", digit.marks("8:"))
+        val address = french().field(InputType.TYPE_TEXT_VARIATION_URI).also { it.swipe("bonjour") }; address.engine.mode()
+        assertEquals("bonjour:", address.marks(":"))
+        val english = Harness().also { it.swipe("hello") }; english.engine.mode()
+        assertEquals("Hello!", english.marks("!"))
+    }
+
+    @Test fun typedTextTimesAndAddressesKeepTheirMarks() {
+        val typed = french(); typed.tap("bonjour")
+        assertEquals("Bonjour?", typed.marks("?"))
+        assertEquals("10:30", french().marks("10:30"))
+        assertEquals("https:", french().picked("https").marks(":"))
+    }
+
+    @Test fun englishAndExactFieldsKeepMarksAgainstTheWord() {
+        for (mark in "?!;:") {
+            assertEquals("Hello$mark", Harness().picked("Hello").marks("$mark"))
+            assertEquals("Hello$mark", Harness().also { it.swipe("hello") }.marks("$mark"))
+            for (type in listOf(InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)) {
+                assertEquals("bonjour$mark", french().field(type).picked("bonjour").marks("$mark"))
+                assertEquals("bonjour$mark", french().field(type).also { it.swipe("bonjour") }.marks("$mark"))
+            }
+            for (type in listOf(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD))
+                assertEquals("$mark", french().field(type).marks("$mark"))
+            // The second typing language decides, not the layout.
+            val english = bilingual(); english.typed("you", "are"); english.picked("here")
+            assertEquals("You are here$mark", english.marks("$mark"))
+        }
+    }
+
+    @Test fun deleteTakesBackAFrenchMarkWithTheSpaceItBrought() {
+        for (h in listOf(french().picked("Bonjour"), french().also { it.swipe("bonjour") })) {
+            h.marks("?"); h.engine.delete()
+            assertEquals("Bonjour", h.editor.text.toString())
+            h.engine.delete()
+            assertEquals("Bonjou", h.editor.text.toString())
+        }
+        // Later deletes go a character at a time.
+        val later = french().picked("Bonjour"); later.marks("?!"); later.engine.delete()
+        assertEquals("Bonjour$narrow?", later.editor.text.toString())
     }
 
     @Test fun unreadyPrimaryLanguageUsesStandInUntilPrepared() {

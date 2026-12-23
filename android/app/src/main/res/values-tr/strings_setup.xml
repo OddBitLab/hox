@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="setup_step_count">%2$d adımdan %1$d.</string>
-    <string name="setup_welcome_heading">Hox’a hoş geldin</string>
-    <string name="setup_welcome_subtitle">Sesli klavyen, doğrudan telefonunda.</string>
+    <string name="setup_welcome_heading">Hox\'a hoş geldiniz</string>
+    <string name="setup_welcome_subtitle">Sesli klavyeniz, doğrudan telefonunuzda.</string>
     <string name="setup_welcome_notice">Hox ücretsiz ve açık kaynaklıdır, olduğu gibi ve garantisiz sunulur. Kendi sorumluluğunuzda kullanırsınız. The OddBit Lab telefonunuza, verilerinize veya metinlerinize gelebilecek bir zarar ya da kayıptan sorumlu değildir. Önemli bir metni göndermeden önce her zaman kontrol edin.</string>
     <string name="setup_accept_notice">Anladım, devam et</string>
     <string name="setup_continue">Devam et</string>
@@ -34,7 +34,7 @@
     <string name="setup_layout_less">Daha az düzen</string>
     <string name="setup_photos_title">Fotoğraflar ve pano</string>
     <string name="setup_photos_detail">Ekran görüntülerini ve kopyaları daha hızlı yapıştırmak için isteğe bağlı kısayollar.</string>
-    <string name="setup_photos_card_title">Son ekran görüntüleri ve görseller</string>
+    <string name="setup_photos_card_title">Son ekran görüntüleri ve resimler</string>
     <string name="setup_photos_card_detail">Klavyenin son ekran görüntülerini doğrudan sunabilmesi için fotoğraflara izin verin.</string>
     <string name="setup_photos_allow">Fotoğraflara izin ver</string>
     <string name="setup_photos_allowed">Fotoğraf izni verildi</string>
@@ -53,7 +53,7 @@
     <string name="setup_mox_interrupted">%%%1$d düzeyinde durdu. Kaldığı yerden devam edecek.</string>
     <string name="setup_mox_pause">İndirmeyi duraklat</string>
     <string name="setup_mox_resume">İndirmeyi sürdür</string>
-    <string name="setup_mox_retry">Tekrar dene</string>
+    <string name="setup_mox_retry">İndirmeyi yeniden dene</string>
     <string name="setup_mox_mobile_data">Mobil veriyi kullan</string>
     <string name="setup_mox_cancel">İndirmeyi iptal et</string>
     <string name="setup_mox_failed_connection">Bağlantı yok. Yeniden denediğinizde indirme kaldığı yerden devam eder.</string>

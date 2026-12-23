@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="words_open_label">用 Hox Test 打开</string>
+    <string name="quick_tile">Hox Test 听写</string>
+</resources>

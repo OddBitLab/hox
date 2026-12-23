@@ -1,7 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
-    <!-- Hox's interface is in English, Simplified Chinese (values-zh-rCN), as iPhone Hox's is, and Turkish
-         (values-tr). German, Spanish, French, Italian and Norwegian have only the emoji picker's titles, so lint is
-         told not to expect the rest there (MissingTranslation); every string here has a Chinese and a Turkish one. -->
+    <!-- Hox's interface is in English, French, German, Italian, Norwegian, Spanish, Turkish and Simplified
+         Chinese; every string here has one in each (ResourceTranslationsTest). -->
     <string name="app_name" translatable="false">Hox</string>
     <string name="full_keyboard">Full keyboard</string>
     <string name="voice_only">Voice only</string>
@@ -137,7 +136,7 @@
     <string name="settings_privacy_detail">Hox turns speech into text on this phone and never uploads your voice or what you type with its keyboard. It keeps no keystrokes or transcripts.</string>
     <string name="settings_privacy_labs">Hox keeps these on this phone and never sends them:</string>
     <string name="settings_privacy_lab_fixes">The word pairs you corrected after dictating, kept with the words just before and after each fix. Forget everything learned removes them.</string>
-    <string name="settings_privacy_lab_clipboard">Reads what you copy and keeps up to 20 texts and 10 images for the time you choose, 1 hour unless you change it, and pinned ones until you unpin or delete them, skipping items an app marks as sensitive, Hox’s own copies, and anything copied while Hox’s keyboard is open in a password field or a browser’s private tab. Turning it off deletes them.</string>
+    <string name="settings_privacy_lab_clipboard">Reads what you copy and keeps up to 20 texts and 10 images for the time you choose, 1 hour unless you change it, and pinned ones until you unpin or delete them, skipping items an app marks as sensitive, Hox’s own copies, and anything copied while Hox’s keyboard is open in a password field or a browser’s private tab. A copy made while the keyboard is closed is kept like any other. Turning it off deletes them.</string>
     <string name="settings_privacy_typing">The corrections you refused and where your fingers land on the keys. Forget everything learned removes them.</string>
     <string name="settings_privacy_dictionary">An unknown word you keep as you typed it joins Android’s own list. You can delete it there.</string>
     <string name="settings_privacy_names">The names and terms you write on the My words page, so Hox spells them your way when you dictate. You edit them there.</string>
@@ -173,6 +172,7 @@
     <string name="learn_fixes_cancel">Cancel</string>
     <string name="signature">Signature</string>
     <string name="signature_detail">Adds a line such as “Sent from Hox” after each dictation</string>
+    <string name="signature_default">Sent from Hox</string>
     <string name="signature_one_line">Use one line</string>
     <string name="signature_too_long">Use 200 characters or fewer</string>
     <string name="signature_same_line">Put it on the same line</string>
@@ -182,6 +182,8 @@
     <string name="number_row_detail">Shows the digits 1 to 0 above the letters</string>
     <string name="smart_quotes">Smart quotes</string>
     <string name="smart_quotes_detail">Types ’ ‘ “ ” for \' and \"</string>
+    <string name="late_correction">Fix earlier words</string>
+    <string name="late_correction_detail">English and French: the next word can fix the one before</string>
     <!-- Labs › Keyboard › Hold space: one choice for what a still hold of the space bar does. -->
     <string name="theme">Theme</string>
     <string name="theme_system">Same as phone</string>
@@ -208,15 +210,19 @@
     <string name="delete_words">Delete words when held</string>
     <string name="delete_words_detail">Holding Delete removes whole words, faster the longer you hold</string>
     <string name="clipboard_history">Clipboard history</string>
-    <string name="clipboard_history_detail">Keeps recent copied text and images on this phone</string>
+    <string name="clipboard_history_detail">Keeps recent copied text and images on this phone. Screenshots need “Offer a new screenshot”</string>
     <string name="offer_copied">Offer what I just copied</string>
     <string name="offer_screenshot">Offer a new screenshot</string>
     <string name="offer_screenshot_detail">Shows a fresh screenshot above the keys. Where an app takes no images, a tap copies it</string>
     <string name="offer_copied_detail">Shows a fresh copy once in the strip</string>
+    <string name="offer_copied_needs_history">Needs clipboard history</string>
     <string name="clipboard_summary_on">On, %1$s</string>
     <string name="clipboard_summary_off">Off</string>
     <string name="clipboard_section_history">History</string>
     <string name="clipboard_section_suggestions">Suggestions</string>
+    <string name="clipboard_section_privacy">Privacy</string>
+    <string name="clipboard_in_passwords">Show clipboard in password fields</string>
+    <string name="clipboard_in_passwords_detail">Allows pasting saved clips in password fields. Passwords and sensitive clips are still never saved.</string>
     <string name="clipboard_retention">Keep copied items</string>
     <string name="clipboard_retention_detail">Hox keeps the newest 20 texts and 10 images. Pinned items stay until you unpin or delete them.</string>
     <string name="clipboard_keep_10_minutes">10 minutes</string>

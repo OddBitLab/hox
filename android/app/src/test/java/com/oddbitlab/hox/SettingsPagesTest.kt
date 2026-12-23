@@ -70,7 +70,7 @@ class SettingsPagesTest {
         "Key colors", "Test keyboard on Home", "SwiftKey words", "Try new versions early",
         "Check for updates automatically", "Voice-only mode", "Voice bar from the Hox menu",
         "Open as the voice bar", "Speech recognizer for apps", "Answer apps’ speech requests",
-        "Dictation sounds", "Show clipboard in password fields", "Clipboard diagnostics",
+        "Dictation sounds", "Clipboard diagnostics",
         "Keyboard settings", "Type here to test", "Initial delay", "Acceleration",
     )
 
@@ -116,7 +116,7 @@ class SettingsPagesTest {
     @Test fun moreOptionsRows() {
         open("MoreOptions")
         rows("Typing", "Hold the space bar", "Hold time", "Delete words when held", "Smart quotes",
-            "Suggest swear words", "Emoji extras", "Physical keyboard",
+            "Fix earlier words", "Suggest swear words", "Emoji extras", "Physical keyboard",
             "Dictation", "Sounds", "Signature", "Hox key on the left", "Small voice bar",
             "Quick Settings tile", "Let other apps dictate with Hox")
         // The toggle plus the service chooser row that only shows while it is on.
@@ -134,7 +134,8 @@ class SettingsPagesTest {
 
     @Test fun clipboardRows() {
         open("ClipboardSettings")
-        rows("History", "Clipboard history", "Offer what I just copied", "Offer a new screenshot")
+        rows("History", "Clipboard history", "Offer what I just copied", "Offer a new screenshot",
+            "Show clipboard in password fields")
         noneRemoved()
     }
 

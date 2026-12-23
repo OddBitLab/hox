@@ -411,4 +411,154 @@ class TypingCorrectionsTest {
         assertEquals("KKT", spellings?.of("kkt"))
         assertEquals("TelePrompter", spellings?.of("teleprompter"))
     }
+
+    private fun assertTyped(language: String, cases: List<Pair<String, String>>) {
+        val bad = cases.mapNotNull { (typed, want) ->
+            val got = type(typed, language)
+            if (got == want) null else "'$typed' -> '$got', want '$want'"
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    @Test fun verbFormsMissingOnlyTheirAccentsKeepTheirTense() {
+        assertTyped("fr", listOf(
+            "vous ecoutiez " to "vous écoutiez ",
+            "nous repondions " to "nous répondions ",
+            "je reussirais " to "je réussirais ",
+            "nous reflechissions " to "nous réfléchissions ",
+            "vous prepariez " to "vous prépariez ",
+            "les voitures sont fatiguees " to "les voitures sont fatiguées "
+        ))
+    }
+
+    @Test fun aWordReachedOnlyByItsAccentIsFound() {
+        assertTyped("fr", listOf(
+            "petes " to "pètes ",
+            "Ne petes pas comme ca " to "Ne pètes pas comme ça "
+        ))
+    }
+
+    @Test fun accentRestorationKeepsWhatAlreadyWorked() {
+        assertTyped("fr", listOf(
+            "vous etiez " to "vous étiez ",
+            "nous etions " to "nous étions ",
+            "velo " to "vélo ",
+            "vous aviez " to "vous aviez ",
+            "vous parliez " to "vous parliez ",
+            "nous finissions " to "nous finissions ",
+            "nous parlerions " to "nous parlerions ",
+            "il cote les actions en bourse " to "il cote les actions en bourse ",
+            "le chat dort sur le mur " to "le chat dort sur le mur ",
+            "un peti " to "un petit ",
+            "a dix huit heres " to "a dix huit heures ",
+            "que nousu aimions " to "que nous aimions "
+        ))
+    }
+
+    @Test fun temuIsKeptAsTyped() {
+        assertTyped("fr", listOf("temu " to "temu ", "sur temu " to "sur temu ", "un colis temu " to "un colis temu ",
+            "Temu " to "Temu "))
+    }
+
+    @Test fun jppIsKeptAsTyped() {
+        assertTyped("fr", listOf("jpp " to "jpp ", "jpp de ouf " to "jpp de ouf "))
+    }
+
+    @Test fun aCompoundFirstNameTypedInLowercaseIsNotHalfCapitalised() {
+        assertTyped("fr", listOf(
+            "jean luc " to "jean luc ",
+            "marie claude " to "marie claude ",
+            "marie france " to "marie france ",
+            "jean luc et jean pierre " to "jean luc et jean pierre "
+        ))
+    }
+
+    @Test fun namesAroundACompoundFirstNameKeepTheirCapitals() {
+        assertTyped("fr", listOf(
+            "anne sophie " to "Anne Sophie ",
+            "Jean luc " to "Jean Luc ",
+            "Marie claude " to "Marie Claude ",
+            "je vois luc " to "je vois Luc ",
+            "Je porte un jean bleu " to "Je porte un jean bleu "
+        ))
+    }
+
+    @Test fun lhomeIsTheManNotTheEnglishHome() {
+        assertTyped("fr", listOf("lhome " to "l'homme ", "lhome est grand " to "l'homme est grand "))
+    }
+
+    @Test fun homeAndTheOtherElisionsAreUnchanged() {
+        assertTyped("fr", listOf("home " to "home ", "un home " to "un home ", "lhomme " to "l'homme ",
+            "lhistoire " to "l'histoire ", "lhotel " to "l'hôtel "))
+    }
+
+    @Test fun slangBrandsContractionsAndCommonVerbFormsAreUnchanged() {
+        assertTyped("fr", listOf("mdr", "jsp", "tkt", "chui", "wesh", "bsr", "slt", "cc", "bjr", "stp", "svp", "lol",
+            "omg", "dsl", "bizz", "tqt", "tjs", "oklm", "dar", "mwa", "xptdr", "mdrr", "leboncoin", "vinted", "shein",
+            "nous ferions", "nous serons", "le livre dont je parle est sur la table").map { "$it " to "$it " })
+        assertTyped("en", listOf("cant" to "can't", "wont" to "won't", "whys" to "why's", "hows" to "how's",
+            "hes" to "he's", "shes" to "she's", "whats" to "what's", "heres" to "here's", "wheres" to "where's")
+            .map { (typed, fixed) -> "$typed " to "$fixed " })
+    }
+
+    @Test fun dontAfterFrenchWordsStaysOnTheEnglishKeyboard() {
+        for ((typed, kept) in listOf("le livre dont " to "dont ", "la façon dont " to "dont ", "ce dont " to "dont ",
+            "celui dont " to "dont ", "une chose dont " to "dont ")) {
+            val got = type(typed, "en")
+            assertTrue("'$typed' -> '$got'", got.endsWith(kept))
+        }
+    }
+
+    @Test fun dontInEnglishStillGetsItsApostrophe() {
+        assertTyped("en", listOf(
+            "dont " to "don't ",
+            "i dont " to "I don't ",
+            "we dont " to "we don't ",
+            "please dont " to "please don't ",
+            "the one i dont " to "the one I don't ",
+            "la la. we dont " to "la la. we don't "
+        ))
+    }
+
+    @Test fun anArticleRunIntoItsWordSplitsRatherThanElides() {
+        assertTyped("fr", listOf(
+            "lemail " to "le mail ",
+            "je vois lemail ici " to "je vois le mail ici ",
+            "levert " to "le vert ",
+            "lemois " to "le mois "
+        ))
+    }
+
+    @Test fun anArticleRunIntoItsWordIsNotARareSurname() {
+        assertTyped("fr", listOf(
+            "lechat " to "le chat ",
+            "je vois lechat ici " to "je vois le chat ici ",
+            "lerouge " to "le rouge ",
+            "Lechat " to "Lechat "
+        ))
+    }
+
+    @Test fun splitsElisionsAndRunTogetherWordsKeepWhatAlreadyWorked() {
+        assertTyped("fr", listOf(
+            "lamaison " to "la maison ",
+            "lejardin " to "le jardin ",
+            "unevoiture " to "une voiture ",
+            "avecelle " to "avec elle ",
+            "pourlui " to "pour lui ",
+            "jai " to "j'ai ",
+            "jesuis " to "je suis ",
+            "jetais " to "j'étais ",
+            "lecole " to "l'école ",
+            "lavion " to "l'avion ",
+            "parceque " to "parceque ",
+            "ilest " to "ilest ",
+            "dela " to "dela ",
+            "lamoureux " to "Lamoureux ",
+            "leroy " to "Leroy ",
+            "selement " to "seulement ",
+            "devent " to "devient ",
+            "myens " to "moyens ",
+            "jaen " to "jean "
+        ))
+    }
 }

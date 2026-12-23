@@ -3,11 +3,15 @@ package com.oddbitlab.hox
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -22,6 +26,7 @@ import com.oddbitlab.hox.speech.ModelImportJob
 import com.oddbitlab.hox.speech.Spoken
 import com.oddbitlab.hox.typing.TypingPreferences
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -211,5 +216,53 @@ class SetupFlowScreenTest {
         compose.onNodeWithText("No problem. You can turn this on later in Settings.").assertIsDisplayed()
         compose.onNodeWithTag("setup-allow-photos").performScrollTo().performClick()
         assertTrue(photosRequested)
+    }
+
+    @Test fun photosClipboardStepTurnsOnTheClipboardInPasswordFields() {
+        val typing = TypingPreferences(compose.activity)
+        assertFalse(typing.clipboardInPasswords)
+        showPhotosClipboard(typing, historyOn = true)
+        val card = compose.onNodeWithTag("setup-clipboard-in-passwords")
+        card.performScrollTo().assertIsDisplayed().assertIsOff()
+        compose.onNodeWithText("Show clipboard in password fields").assertIsDisplayed()
+        card.performClick()
+        card.assertIsOn()
+        assertTrue(typing.clipboardInPasswords)
+        card.performClick()
+        card.assertIsOff()
+        assertFalse(typing.clipboardInPasswords)
+    }
+
+    @Test fun clipboardInPasswordFieldsIsLockedWithoutHistory() {
+        val typing = TypingPreferences(compose.activity)
+        typing.clipboardInPasswords = true
+        showPhotosClipboard(typing, historyOn = false)
+        compose.onNodeWithTag("setup-clipboard-in-passwords").performScrollTo().assertIsOff().assertIsNotEnabled()
+        assertTrue(typing.clipboardInPasswords)
+    }
+
+    private fun showPhotosClipboard(typing: TypingPreferences, historyOn: Boolean) {
+        compose.setContent {
+            var on by remember { mutableStateOf(typing.clipboardInPasswords) }
+            HexTheme {
+                SetupFlowScreen(
+                    step = SetupStep.PhotosClipboard,
+                    snapshot = SetupSnapshot(disclaimerAccepted = true, photosAccess = ScreenshotRules.Access.None),
+                    selectedLayout = null,
+                    arabicLayout = false,
+                    photosDenied = false,
+                    transfer = ModelImportJob.State.Idle,
+                    partialMoxBytes = 0L,
+                    clipboardInPasswords = on,
+                    clipboardHistoryOn = historyOn,
+                    onClipboardInPasswords = { typing.clipboardInPasswords = it; on = it },
+                    onBack = {},
+                    accept = {}, microphone = {}, openMicSettings = {},
+                    enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
+                    requestPhotos = {},
+                    downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
+                )
+            }
+        }
     }
 }

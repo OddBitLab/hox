@@ -216,19 +216,18 @@ class ModelStorageTest {
         }
     }
 
-    @Test fun cleanLeftoversRemovesTheImportedWordsFileNoScreenCanReach() {
-        // The word-list import went away with the new settings layout: the saved list stays on the phone
-        // with no screen able to read or delete it, so the cleanup removes the leftover file.
-        val leftover = File(context.filesDir, "imported-words.txt").apply { writeText("zorbex\nhello\n") }
+    @Test fun cleanLeftoversKeepsTheImportedWords() {
+        // The word-list import went away with the new settings layout, but the saved list is the user's own words.
+        val list = File(context.filesDir, "imported-words.txt").apply { writeText("zorbex\nhello\n") }
         val temp = File(context.filesDir, "imported-words.tmp").apply { writeText("zorbex") }
         val other = File(context.filesDir, "other-file.txt").apply { writeText("keep me") }
         try {
             ModelStorage.cleanLeftovers(context)
-            assertFalse("the orphaned imported-words list is removed", leftover.exists())
+            assertEquals("the imported words stay as they were", "zorbex\nhello\n", list.readText())
             assertFalse("the temp file a stopped save could leave is removed", temp.exists())
             assertTrue("no other file in filesDir is touched", other.exists())
         } finally {
-            leftover.delete(); temp.delete(); other.delete()
+            list.delete(); temp.delete(); other.delete()
         }
     }
 

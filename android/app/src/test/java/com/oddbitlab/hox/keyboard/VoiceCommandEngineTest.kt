@@ -53,6 +53,9 @@ class VoiceCommandEngineTest {
         var readable = true
         var acceptDeletes = true
         var batches = 0
+        var readCap = Int.MAX_VALUE
+        /** Set, commit answers yes, keeps the text and only moves the selection where this says. */
+        var lieCommit: ((Int, Int) -> Pair<Int, Int>)? = null
         val deleteCalls = ArrayList<Int>()
         val keys = ArrayList<Int>()
         val chords = ArrayList<Pair<Int, Int>>()
@@ -60,11 +63,14 @@ class VoiceCommandEngineTest {
         private val from get() = minOf(selStart, selEnd)
         private val to get() = maxOf(selStart, selEnd)
         override val connected = true
-        override fun before(length: Int) = if (!readable) null else text.substring(maxOf(0, from - length), from)
-        override fun after(length: Int) = if (!readable) null else text.substring(to, minOf(text.length, to + length))
+        override fun before(length: Int) =
+            if (!readable) null else text.substring(maxOf(0, from - minOf(length, readCap)), from)
+        override fun after(length: Int) =
+            if (!readable) null else text.substring(to, minOf(text.length, to + minOf(length, readCap)))
         override fun selected() = if (!readable) null else text.substring(from, to)
         override fun capsMode(mask: Int) = 0
         override fun commit(text: String): Boolean {
+            lieCommit?.let { val (s, e) = it(from, to); selStart = s; selEnd = e; return true }
             this.text = this.text.substring(0, from) + text + this.text.substring(to)
             selStart = from + text.length; selEnd = selStart
             return true
@@ -158,6 +164,23 @@ class VoiceCommandEngineTest {
         assertEquals("", editor.text)
     }
 
+    @Test fun deleteLastSentenceAfterAClosingQuoteTakesOnlyTheLastSentence() {
+        val editor = FakeEditor("He said \"Stop.\" Then left.")
+        val engine = engine(editor)
+        assertEquals(VoiceCommandResult.Ran, engine.voiceCommand(VoiceCommand.DeleteLastSentence, "en"))
+        assertEquals("He said \"Stop.\" ", editor.text)
+        assertTrue(engine.offersUndoDictation)
+        engine.undoDictation()
+        assertEquals("He said \"Stop.\" Then left.", editor.text)
+    }
+
+    @Test fun deleteLastSentenceOnOneQuotedSentenceStillTakesItAll() {
+        val editor = FakeEditor("He said \"Stop.\"")
+        val engine = engine(editor)
+        assertEquals(VoiceCommandResult.Ran, engine.voiceCommand(VoiceCommand.DeleteLastSentence, "en"))
+        assertEquals("", editor.text)
+    }
+
     @Test fun deleteThatWithASelectionDeletesTheSelection() {
         val editor = FakeEditor("Hello brave world")
         editor.selStart = 6; editor.selEnd = 12
@@ -168,6 +191,36 @@ class VoiceCommandEngineTest {
         assertTrue(engine.offersUndoDictation)
         engine.undoDictation()
         assertEquals("Hello brave world", editor.text)
+    }
+
+    @Test fun deleteThatOnASelectionTheEditorKeepsOffersNoUndo() {
+        // Collapsed to the start, collapsed to the end, or left selected.
+        val lies = listOf<(Int, Int) -> Pair<Int, Int>>({ s, _ -> s to s }, { _, e -> e to e }, { s, e -> s to e })
+        for (lie in lies) {
+            val editor = FakeEditor("Hello world")
+            editor.selStart = 6; editor.selEnd = 11
+            val engine = engine(editor)
+            engine.updateSelection(11, 11, 6, 11)
+            editor.lieCommit = lie
+            assertEquals(VoiceCommandResult.Unavailable, engine.voiceCommand(VoiceCommand.DeleteThat, "en"))
+            assertFalse(engine.offersUndoDictation)
+            editor.lieCommit = null
+            engine.undoDictation()
+            assertEquals("Hello world", editor.text)
+        }
+    }
+
+    @Test fun deleteThatOnASelectionAmongRepeatedWordsStillOffersUndo() {
+        for ((from, to) in listOf(0 to 3, 3 to 6, 6 to 8)) {
+            val editor = FakeEditor("ha ha ha")
+            editor.selStart = from; editor.selEnd = to
+            val engine = engine(editor)
+            engine.updateSelection(8, 8, from, to)
+            assertEquals(VoiceCommandResult.Ran, engine.voiceCommand(VoiceCommand.DeleteThat, "en"))
+            assertTrue(engine.offersUndoDictation)
+            engine.undoDictation()
+            assertEquals("ha ha ha", editor.text)
+        }
     }
 
     @Test fun deleteThatWithoutASelectionRemovesTheLastDictationAsTheChipDoes() {
@@ -196,6 +249,37 @@ class VoiceCommandEngineTest {
         assertEquals("Hello world", editor.text)
         assertEquals(0, editor.selStart)
         assertEquals(11, editor.selEnd)
+    }
+
+    @Test fun selectAllAfterACursorMoveTheEditorNeverReportedStillSelectsEverything() {
+        val editor = FakeEditor("Hello world. This is a test.")
+        val engine = engine(editor)
+        editor.selStart = 12; editor.selEnd = 12
+        assertEquals(VoiceCommandResult.Ran, engine.voiceCommand(VoiceCommand.SelectAll, "en"))
+        assertEquals(0, editor.selStart)
+        assertEquals(28, editor.selEnd)
+    }
+
+    @Test fun selectAllOnAnEditorThatCapsItsReadsSelectsEverything() {
+        for (cursor in listOf(0, 50, 2500, 5000)) {
+            val editor = FakeEditor("x".repeat(5000))
+            editor.readCap = 100
+            editor.selStart = cursor; editor.selEnd = cursor
+            val engine = engine(editor, cursor = cursor)
+            assertEquals(VoiceCommandResult.Ran, engine.voiceCommand(VoiceCommand.SelectAll, "en"))
+            assertEquals("from $cursor", 0, editor.selStart)
+            assertEquals("from $cursor", 5000, editor.selEnd)
+        }
+    }
+
+    @Test fun selectAllFromTheMiddleOfAnHonestFieldNeedsNoChord() {
+        val editor = FakeEditor("Hello world")
+        editor.selStart = 5; editor.selEnd = 5
+        val engine = engine(editor, cursor = 5)
+        assertEquals(VoiceCommandResult.Ran, engine.voiceCommand(VoiceCommand.SelectAll, "en"))
+        assertEquals(0, editor.selStart)
+        assertEquals(11, editor.selEnd)
+        assertTrue(editor.chords.isEmpty())
     }
 
     @Test fun deleteEverythingDeletesOnlyWhenTheFieldIsJustTheLastDictation() {

@@ -54,6 +54,27 @@ class HexProblemsTest {
         assertFalse(entries.any { it.message == "event_5" })
     }
 
+    private val day = 86_400_000L
+
+    @Test fun anEntryOlderThanThirtyDaysGoesWhenTheNextOneIsRecorded() {
+        val now = System.currentTimeMillis()
+        HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "too_old", at = now - 31 * day)
+        HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "still_recent", at = now - 29 * day)
+        HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Info, "today", at = now)
+        assertEquals(listOf("today", "still_recent"), HexProblems.entries(context).map { it.message })
+    }
+
+    @Test fun entriesOlderThanThirtyDaysGoWhenHoxStarts() {
+        val now = System.currentTimeMillis()
+        HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "too_old", at = now - 31 * day)
+        HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Error, "still_recent", at = now - 29 * day)
+        assertTrue(awaitWritten("too_old", "still_recent"))
+        (context as com.oddbitlab.hox.HexApplication).onCreate()
+        writer().submit {}.get(5, TimeUnit.SECONDS)
+        assertEquals(listOf("still_recent"), HexProblems.entries(context).map { it.message })
+        assertFalse("too_old" in File(context.filesDir, "hex-problems.json").readText())
+    }
+
     @Test fun hoursOfRoutineLinesNeverPushOutAnError() {
         HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Error, "the_cause")
         HexProblems.record(context, ProblemArea.Mic, ProblemLevel.Warn, "a_warning")

@@ -1,3 +1,23 @@
+# 0.3.24
+[New]
+- Fix earlier words: in English and French, the next word you type can correct the one before. You can turn it off in Keyboard, More options.
+- The switch Show clipboard in password fields is back, in Keyboard, Clipboard. It is off until you turn it on.
+- The whole app is now in German, Spanish, Italian and Norwegian too, and on Android 13 and later you can choose Hox's language in the phone's settings.
+[Better]
+- Swiping reads more words right in English and French, and French words with an apostrophe, such as d'autres, take a single swipe.
+- With a second typing language on, a swiped word is read in either language.
+- Password manager suggestions look like Hox's own and turn a whole page at a time.
+- French words typed without accents get them back more often: vous ecoutiez becomes vous écoutiez, and lechat becomes le chat.
+[Fixed]
+- A key no longer stays drawn as pressed when you type fast with two fingers.
+- Hox no longer crashes when the keyboard reopens on a field that shows password suggestions.
+- "Delete the last sentence" no longer takes the text before it after a web address, a quote or an abbreviation.
+- Dictation keeps words such as "the point", "bullet points" or the name Ben, instead of turning them into marks or dropping them.
+- Dictated phone numbers, codes and French "ouvre… ferme les guillemets" come out as you said them.
+- Only one part of Hox records at a time, and a dictation you cancelled no longer keeps running.
+- A model download that resumes never mixes two versions of a file.
+- An imported word list is no longer deleted. Hox does not use it for now.
+
 # 0.3.23
 [New]
 - A Vibration and sound page: Hox can vibrate and click on its own, with strength and volume choices, and the page says when Do Not Disturb or a zero ring volume mutes the keys.
@@ -23,7 +43,7 @@
 - The small Whisper model is no longer called built in, and with no speech model installed Hox asks you to download one.
 - French text now addresses you as vous everywhere, setup included.
 [Worse or removed]
-- The Labs page is gone: its switches moved to More options or keep the setting they had, and the Arabic layout is no longer offered.
+- The Labs page is gone: its switches moved to More options or were removed (adaptive touch and your custom vocabulary are now always on), and the Arabic layout is no longer offered.
 
 # 0.3.22
 [Better]
@@ -58,7 +78,7 @@
 - A redesigned guided setup walks through the notice, microphone, keyboard checklist, keyboard layout, photos and clipboard, Mox and a first voice test.
 - Keyboard layout cards let you pick QWERTY, AZERTY, QWERTZ or another layout with a preview of the top letter row in both setup and Settings.
 - Setup includes an optional step to allow photos access for recent screenshots and images.
-- A new switch lets you show the clipboard panel and paste offers in password fields (off by default; passwords and sensitive clips are still never saved).
+- A new switch lets you show the clipboard panel and paste offers in password fields (off by default; clips marked as sensitive are still never saved).
 - Mox is the recommended speech model and can be downloaded during setup with progress, pause, resume and retry.
 - A What's new card appears once after an update.
 - Settings has an About page with the changelog, credits and warranty notice.

@@ -23,7 +23,9 @@ class ClipboardImageCapTest {
     private val imagesDir get() = File(context.noBackupFilesDir, ClipboardImages.DIRECTORY)
 
     @Before fun reset() {
+        awaitClipboardLeftovers()
         ClipboardHistory.deleteAll(context)
+        awaitClipboardLeftovers()
         historyFile.delete()
         setField("loaded", null); setField("seen", 0L); setField("print", null)
         imagesDir.deleteRecursively()
@@ -31,6 +33,7 @@ class ClipboardImageCapTest {
 
     @After fun clean() {
         ClipboardHistory.deleteAll(context)
+        awaitClipboardLeftovers()
         imagesDir.deleteRecursively()
     }
 

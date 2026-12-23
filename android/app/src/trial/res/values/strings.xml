@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false">Hox Test</string>
+    <string name="words_open_label">Open with Hox Test</string>
+    <!-- As in main's strings.xml, German, Spanish, Italian and Norwegian do not have these. -->
+    <string name="quick_tile" tools:ignore="MissingTranslation">Hox Test dictation</string>
+</resources>

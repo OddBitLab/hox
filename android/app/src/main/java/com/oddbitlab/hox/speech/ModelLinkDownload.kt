@@ -25,6 +25,9 @@ internal sealed interface LinkDownloadResult {
 /** The small network seam unit tests fake. One call opens one response; redirects are the downloader's own logic. */
 internal interface LinkHttp {
     fun open(url: String, rangeStart: Long): LinkHttpResponse
+    /** [open] with an `If-Range` validator: the rest of the file only while it is still the file [ifRange] names, else all
+     * of the new one. */
+    fun open(url: String, rangeStart: Long, ifRange: String?): LinkHttpResponse = open(url, rangeStart)
 }
 
 internal interface LinkHttpResponse : AutoCloseable {
@@ -34,20 +37,27 @@ internal interface LinkHttpResponse : AutoCloseable {
     val contentLength: Long?
     val contentRange: String?
     val contentDisposition: String?
+    val etag: String? get() = null
+    val lastModified: String? get() = null
     val body: InputStream
     override fun close()
 }
 
 /** HttpsURLConnection with Android's identifying user agent replaced by Hox's fixed one. */
 internal object HttpsLinkHttp : LinkHttp {
-    override fun open(url: String, rangeStart: Long): LinkHttpResponse {
+    override fun open(url: String, rangeStart: Long) = open(url, rangeStart, null)
+
+    override fun open(url: String, rangeStart: Long, ifRange: String?): LinkHttpResponse {
         val connection = URI(url).toURL().openConnection() as HttpsURLConnection
         connection.instanceFollowRedirects = false
         connection.connectTimeout = 15_000
         connection.readTimeout = 45_000
         connection.setRequestProperty("User-Agent", com.oddbitlab.hox.update.hoxUserAgent())
         connection.setRequestProperty("Accept-Encoding", "identity")
-        if (rangeStart > 0) connection.setRequestProperty("Range", "bytes=$rangeStart-")
+        if (rangeStart > 0) {
+            connection.setRequestProperty("Range", "bytes=$rangeStart-")
+            if (ifRange != null) connection.setRequestProperty("If-Range", ifRange)
+        }
         return object : LinkHttpResponse {
             override val code: Int get() = connection.responseCode
             override val location: String? get() = connection.getHeaderField("Location")
@@ -55,6 +65,8 @@ internal object HttpsLinkHttp : LinkHttp {
             override val contentLength: Long? get() = connection.getHeaderField("Content-Length")?.toLongOrNull()
             override val contentRange: String? get() = connection.getHeaderField("Content-Range")
             override val contentDisposition: String? get() = connection.getHeaderField("Content-Disposition")
+            override val etag: String? get() = connection.getHeaderField("ETag")
+            override val lastModified: String? get() = connection.getHeaderField("Last-Modified")
             override val body: InputStream by lazy {
                 runCatching { connection.inputStream }.getOrElse {
                     connection.errorStream ?: ByteArrayInputStream(ByteArray(0))
@@ -74,6 +86,8 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
         internal const val PART_PREFIX = "link-"
         internal const val PART_SUFFIX = ".part"
         internal const val SIZE_SUFFIX = ".len"
+        /** Beside a part: which file on the server it is the beginning of ([FileVersion]). */
+        internal const val VERSION_SUFFIX = ".ver"
         private const val HEADER_LIMIT = 1024 * 1024
         private const val SPACE_MARGIN = 8_000_000L
         private const val REDIRECTS = 6
@@ -84,6 +98,44 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
             File(ModelStorage.customDirectory(noBackupFilesDir), partFileName(url))
         internal fun sizeFile(noBackupFilesDir: File, url: String) =
             File(ModelStorage.customDirectory(noBackupFilesDir), sizeFileName(url))
+        internal fun versionFile(noBackupFilesDir: File, url: String) =
+            File(ModelStorage.customDirectory(noBackupFilesDir), "$PART_PREFIX${ModelLinks.partKey(url)}$VERSION_SUFFIX")
+        private val STRONG_ETAG = Regex("\"[\\x21\\x23-\\x7e]*\"")
+    }
+
+    /** What a server says about the file it sends, kept beside the part so a resume can tell that the file behind the
+     * link was replaced. Any of them can be missing; with none, a resume goes on as if nothing changed. */
+    private class FileVersion(val etag: String?, val lastModified: String?, val total: Long?) {
+        private val strongEtag get() = etag?.takeIf { STRONG_ETAG.matches(it) }
+
+        /** For `If-Range`, which takes no weak ETag. */
+        val validator get() = strongEtag ?: lastModified
+
+        fun replacedBy(now: FileVersion): Boolean {
+            if (total != null && now.total != null && total != now.total) return true
+            if (etag != null && now.etag != null) {
+                if (etag != now.etag) return true
+                if (strongEtag != null) return false
+            }
+            return lastModified != null && now.lastModified != null && lastModified != now.lastModified
+        }
+
+        fun save(file: File) {
+            if (etag == null && lastModified == null && total == null) { file.delete(); return }
+            // Losing it only loses the comparison; an earlier file's must never stay.
+            runCatching { file.writeText("${etag.orEmpty()}\n${lastModified.orEmpty()}\n${total ?: ""}") }.onFailure { file.delete() }
+        }
+
+        companion object {
+            /** The version of the part kept for [url]; a part an earlier Hox left has only its size, if that. */
+            fun of(noBackupFilesDir: File, url: String): FileVersion {
+                val lines = runCatching { versionFile(noBackupFilesDir, url).readLines() }.getOrNull()
+                    ?: return FileVersion(null, null,
+                        runCatching { sizeFile(noBackupFilesDir, url).readText().toLong().takeIf { it > 0 } }.getOrNull())
+                fun line(at: Int) = lines.getOrNull(at)?.takeIf { it.isNotEmpty() }
+                return FileVersion(line(0), line(1), line(2)?.toLongOrNull())
+            }
+        }
     }
 
     private class RestartDownload : Exception()
@@ -103,6 +155,7 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
                 // delete every later attempt would ask for the same finished range and fail the same way forever.
                 partFile(context, link).delete()
                 sizeFile(context.noBackupFilesDir, link.url).delete()
+                versionFile(context.noBackupFilesDir, link.url).delete()
             }
         }
         return LinkDownloadResult.Problem(LinkProblem.Server)
@@ -117,8 +170,9 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
             part.delete()
             copied = 0
         }
+        val kept = if (copied > 0) FileVersion.of(context.noBackupFilesDir, link.url) else null
         val opened = try {
-            open(link.url, copied)
+            open(link.url, copied, kept?.validator)
         } catch (_: PrivateRedirect) {
             return problem(context, LinkProblem.PrivateFile, "link_download_google_sign_in")
         } catch (e: RestartDownload) {
@@ -146,6 +200,11 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
                     throw RestartDownload()
                 }
                 total = range.second ?: total
+                // A server that ignores If-Range sends the rest of whatever file is there now.
+                if (kept?.replacedBy(FileVersion(response.etag, response.lastModified, total)) == true) {
+                    part.delete()
+                    throw RestartDownload()
+                }
                 fresh = false
             }
             if (total != null && total > LIMIT) {
@@ -169,6 +228,9 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
                 progress(copied, total)
             }
             val disposition = response.contentDisposition
+            // Before the first byte, so a part never lies beside another file's version.
+            if (copied == 0L) FileVersion(response.etag, response.lastModified, total)
+                .save(versionFile(context.noBackupFilesDir, link.url))
             val output = java.io.FileOutputStream(part, copied > 0)
             try {
                 val pending = ByteArrayOutputStream()
@@ -245,14 +307,14 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
 
     /** Opens [start] at the requested offset, following at most six redirects by hand. A Google sign-in redirect is
      * reported through [PrivateRedirect]; anything outside the safe https shape is refused before a connection opens. */
-    private fun open(start: String, rangeStart: Long): Response {
+    private fun open(start: String, rangeStart: Long, ifRange: String?): Response {
         var target = start
         repeat(REDIRECTS + 1) { step ->
             val uri = runCatching { URI(target) }.getOrNull() ?: throw IOException("bad address")
             if (ModelLinks.isGoogleSignIn(uri)) throw PrivateRedirect()
             if (!targetAllowed(uri)) throw IOException("unsafe redirect")
             val response = try {
-                http.open(target, rangeStart)
+                http.open(target, rangeStart, ifRange)
             } catch (e: IOException) {
                 throw e
             } catch (e: Exception) {

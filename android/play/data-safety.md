@@ -1,37 +1,35 @@
 # Data safety answers
 
-For Hex for Android (`com.oddbitlab.hox`), including its input method and bundled libraries. Quoted definitions are from [Play’s Data safety guidance](https://support.google.com/googleplay/android-developer/answer/10787469).
+For Hox (`com.oddbitlab.hox`), including its input method. Quoted definitions are from [Play’s Data safety guidance](https://support.google.com/googleplay/android-developer/answer/10787469).
 
-Send feedback (Home › Send feedback, in every build with a report key, Play builds included) means Hex now “collects” in Play’s sense: “"Collect" means transmitting data from your app off a user’s device.” These answers replace the earlier “No data collected” before the first Play upload that contains it.
+The app has no Send feedback screen and posts nothing to a server of the publisher’s. The only text about the phone that leaves it is a problem report the person shares themselves.
 
 | Play declaration | Answer |
 | --- | --- |
-| Does the app collect or share any of the required user data types? | **Yes.** Collected only when the person writes feedback and taps Send. Nothing is shared. |
-| Is all of the user data collected by your app encrypted in transit? | **Yes.** HTTPS only (`usesCleartextTraffic="false"`); the model download is HTTPS too. |
-| Do you provide a way for users to request that their data is deleted? | **Decide before submitting.** Feedback is stored in Bellhop; answer Yes only with a deletion route (for example the policy’s contact) that Anomaly honours. |
+| Does the app collect or share any of the required user data types? | **No.** |
+| Is all of the user data collected by your app encrypted in transit? | Not asked when nothing is collected. The app allows HTTPS only (`usesCleartextTraffic="false"`). |
+| Do you provide a way for users to request that their data is deleted? | Not asked when nothing is collected. |
 | Account creation or account deletion URL | **No account creation.** |
 | Independent security review or certification | **No claim.** |
 
 ## Data types
 
-Every type below is **Collected: yes, Shared: no, Processed ephemerally: no, Optional** (“where a user chooses whether to manually provide that data type”: nobody has to send feedback to use Hex). Not shared: Bellhop is Anomaly’s own feedback inbox, and Play’s exemptions also cover a “service provider” and a “user-initiated action, where the user reasonably expects the data to be shared”.
+None. “"Collect" means transmitting data from your app off a user’s device.” Audio, typed text, transcripts, clipboard, vocabulary, corrections, photos and the problem log stay on the phone.
 
-| Play category › data type | Play’s definition | What Hox sends | Purposes |
-| --- | --- | --- | --- |
-| Personal info › **Email address** | “A user’s email address.” | `email`, only if typed into the form | App functionality, Developer communications |
-| Messages › **Other in-app messages** | “Any other types of messages. For example, instant messages or chat content.” | `message`, `subject`, `category` | App functionality, Analytics |
-| Photos and videos › **Photos** | “A user’s photos.” | The pictures kept in the form: Hex’s own window and any photos picked | App functionality, Analytics |
-| App info and performance › **Diagnostics** | “Information about the performance of your app. For example battery life, loading time, latency, framerate, or any technical diagnostics.” | `app` (name, version, build), `device` (platform, Android version, model, locale), metadata (screen, channel, speech model, dictation language) | App functionality, Analytics |
-| Device or other IDs › **Device or other IDs** | “Identifiers that relate to an individual device, browser or app. For example, an IMEI number, MAC address, Widevine Device ID, Firebase installation ID, or advertising identifier.” | `install_id`, a random UUID made by Hex, sent only with an email | App functionality, Analytics |
+**Problem report:** Report a problem (About and help) shows the log; the person can share it through Android’s share sheet to an app and recipient they choose, or copy it. Nothing is sent without that action. It falls under Play’s exemption for a “user-initiated action, where the user reasonably expects the data to be shared”.
 
-App activity › **Other user-generated content** (“Any other user-generated content not listed here, or in any other section. For example, user bios, notes, or open-ended responses.”) is the alternative home for the message; declare it as well if Play’s reviewers read the form as open-ended responses rather than messages. Purposes, as Play defines them: **App functionality** “Used for features that are available in the app”; **Analytics** “Used to collect data about how users use the app or how it performs”, whose examples include “to diagnose and fix bugs or crashes”; **Developer communications** “Used to send news or notifications about the app or the developer” (replies to the person’s feedback by email).
+## Network
 
-Not collected: audio, typed text in other apps, transcripts, vocabulary, corrections, location, contacts, `user` (Hox has no accounts) and `logs`. Without an email, feedback is anonymous (`"anonymous": true`: no email, install ID or user).
+The same list as [the privacy policy](policy/privacy-policy.txt). Every request shows the server the phone’s IP address; none carries anything typed or said.
 
-**Network:** Get started downloads one fixed, public 190 MB Whisper model from Hugging Face and its delivery network, with a generic user agent and no identifier, audio, text or usage events. Send feedback makes one `POST https://api.blhp.app/v1/feedback` when Send is tapped. The IME does not initiate network requests.
+- Update check: when the app is opened, at most once a day and never on a metered network, or when the person taps Check. Reads `update.json` and its signature from oddbitlab.com, or from github.com if that fails. The request carries the app version.
+- App update download, on the person’s tap: from oddbitlab.com, github.com (and its download hosts) or huggingface.co.
+- Speech model downloads, during setup or on the person’s tap: from huggingface.co and its delivery hosts, with a fixed Hox user agent (Mox’s carries the app version).
+- A model link the person pastes: whatever https address they gave.
 
-The microphone is used only when the person starts dictation. Audio is processed in memory and is never saved as a recording. Suggestions and corrections run on-device. Choosing to insert text into another app gives it the text; that app’s handling of it is separate.
+The microphone is used only while the person dictates. Audio is processed in memory and never saved. Inserting text into another app gives it the text; that app’s handling of it is separate.
 
-**Privacy policy URL:** none published yet
+## Before submitting
 
-**In-app text:** Settings → Privacy → Privacy policy, from [the Android policy](policy/privacy-policy.txt), which now has a “Feedback you send” section. The live page must say the same for Android before submission.
+- The release build sets `UPDATES` to true, so the Play build still contains Hox’s own update check and installer. Play does not allow an app from Play to update itself outside Play: settle that first, then recheck the Network list.
+- **Privacy policy URL:** none published yet. The live page must say the same as [the Android policy](policy/privacy-policy.txt), shown in the app under Settings › Privacy › Privacy policy.

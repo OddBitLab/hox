@@ -13,6 +13,7 @@ import android.speech.SpeechRecognizer
 import kotlin.math.log10
 import com.oddbitlab.hox.speech.DictationPlace
 import com.oddbitlab.hox.speech.LocalSpeech
+import com.oddbitlab.hox.speech.DICTATION_BUSY_NOTE
 import com.oddbitlab.hox.speech.MIC_MUTED_NOTE
 import com.oddbitlab.hox.speech.MicCapture
 import com.oddbitlab.hox.speech.SpeechEnd
@@ -48,6 +49,7 @@ internal object SpeechRecognizerLab {
         "No speech heard" -> SpeechRecognizer.ERROR_SPEECH_TIMEOUT
         "Allow the microphone in Hox" -> SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
         "Microphone unavailable. Try again.", MIC_MUTED_NOTE -> SpeechRecognizer.ERROR_AUDIO
+        DICTATION_BUSY_NOTE -> SpeechRecognizer.ERROR_RECOGNIZER_BUSY
         else -> SpeechRecognizer.ERROR_CLIENT
     }
 

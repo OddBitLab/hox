@@ -127,11 +127,13 @@ internal object ModelImportJob {
     /** A Hox screen came to the front: a wait on an unmetered network starts by itself now, as ModelStore's does. */
     @Synchronized internal fun screenStarted(app: Context) {
         started++
-        if (progress.value is State.WaitingForWifi && unmeteredNetwork(app) == true) startWaiting(app)
+        if (progress.value !is State.WaitingForWifi) return
+        if (unmeteredNetwork(app) == true) startWaiting(app) else watchNetwork(app)
     }
 
+    /** With no screen in front the Wi-Fi callback could start nothing, so it is given back. */
     @Synchronized internal fun screenStopped() {
-        if (--started == 0) stops++
+        if (--started == 0) { stops++; unwatchNetwork() }
     }
 
     /** The network became unmetered: a wait starts by itself while a Hox screen is in front. */
@@ -257,8 +259,9 @@ internal object ModelImportJob {
         waitingHttp = http
         waitingPinned = pinned
         progress.value = State.WaitingForWifi(id, Source.Link, name, rememberedSize(app, link))
+        if (started == 0) return
         watchNetwork(app)
-        if (started > 0 && unmeteredNetwork(app) == true) startWaiting(app)
+        if (unmeteredNetwork(app) == true) startWaiting(app)
     }
 
     @Synchronized private fun copying(id: Long, source: Source, name: String?, copied: Long, total: Long?) {

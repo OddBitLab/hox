@@ -141,6 +141,35 @@ class ModelStoreTest {
         } finally { dir.deleteRecursively() }
     }
 
+    @Test fun leavingTheScreenGivesTheWifiWatchBackAndComingBackTakesItAgain() {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val shadow = org.robolectric.Shadows.shadowOf(cm)
+        // A connected network without the unmetered capability: mobile data.
+        val network = org.robolectric.shadows.ShadowNetwork.newInstance(android.net.ConnectivityManager.TYPE_MOBILE)
+        val info = org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED,
+            android.net.ConnectivityManager.TYPE_MOBILE, 0, true, android.net.NetworkInfo.State.CONNECTED)
+        shadow.addNetwork(network, info)
+        shadow.setActiveNetworkInfo(info)
+        shadow.setDefaultNetworkActive(true)
+        shadow.setNetworkCapabilities(network, org.robolectric.shadows.ShadowNetworkCapabilities.newInstance())
+        val model = ModelStore("test-wifi-leave", 100L, "hash", "https://example.org/model.gguf", "bin", wifiFirst = true)
+        model.refresh(context)
+        val screen = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        try {
+            model.download(context)
+            assertEquals(ModelStore.State.WaitingForWifi, model.state.value)
+            assertEquals(1, shadow.networkCallbacks.size)
+            screen.pause().stop()
+            assertEquals("nobody is looking: the callback is given back", 0, shadow.networkCallbacks.size)
+            screen.restart().start().resume()
+            assertEquals(ModelStore.State.WaitingForWifi, model.state.value)
+            assertEquals("back in front, the wait watches again", 1, shadow.networkCallbacks.size)
+        } finally {
+            model.deleteIn(createTempDirectory().toFile())
+            screen.pause().stop().destroy()
+        }
+    }
+
     @Test fun theWifiWatchCallbackIsUnregisteredWhenTheWaitEnds() {
         // The network callback must not live until process death; it goes when the download starts, ends
         // or is deleted, and the next wait registers again.

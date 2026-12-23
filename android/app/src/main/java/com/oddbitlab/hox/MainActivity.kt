@@ -209,6 +209,8 @@ class MainActivity : ComponentActivity() {
                             ModelStore.english.installed(this@MainActivity) != null,
                             model == ModelStore.State.Ready, tinyBundled)
                     }
+                    // Read again on each step, so a choice changed in Settings shows when setup is opened again.
+                    var inPasswords by remember(setupStep) { mutableStateOf(typing.clipboardInPasswords) }
                     SetupFlowScreen(
                         step = setupStep,
                         snapshot = setupSnapshot,
@@ -218,6 +220,9 @@ class MainActivity : ComponentActivity() {
                         transfer = transfer,
                         partialMoxBytes = partialMox,
                         canDictate = canDictate,
+                        clipboardInPasswords = inPasswords,
+                        clipboardHistoryOn = typing.clipboardHistory,
+                        onClipboardInPasswords = { typing.clipboardInPasswords = it; inPasswords = it },
                         autoAdvancing = autoAdvancingStep == setupStep,
                         onBack = if (previousSetupStep(setupStep) != null) ::goBackInSetup else null,
                         accept = {

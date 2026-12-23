@@ -8,9 +8,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
 
-/** French, Turkish and Simplified Chinese are complete app languages: every translatable key in the default
+/** French, German, Italian, Norwegian, Spanish, Turkish and Simplified Chinese are complete app languages: every translatable key in the default
  * resources exists there, with the same type, formatting arguments, escaped line breaks and inline markup. */
 class ResourceTranslationsTest {
+    private val completeLanguages =
+        listOf("values-de", "values-es", "values-fr", "values-it", "values-nb", "values-tr", "values-zh-rCN")
+
     private data class Entry(val file: String, val element: Element) {
         val name get() = element.getAttribute("name")
         val translatable get() = element.getAttribute("translatable") != "false"
@@ -61,7 +64,7 @@ class ResourceTranslationsTest {
 
     @Test fun completeLanguagesHaveEveryTranslatableKey() {
         val base = entries("values")
-        for (dir in listOf("values-fr", "values-tr", "values-zh-rCN")) {
+        for (dir in completeLanguages) {
             val translated = entries(dir)
             val wanted = base.filterValues { it.translatable }
             val missing = wanted.keys - translated.keys
@@ -77,7 +80,7 @@ class ResourceTranslationsTest {
 
     @Test fun translationsKeepTheSameFormattingArgumentsAndMarkup() {
         val base = entries("values").filterValues { it.translatable }
-        for (dir in listOf("values-fr", "values-tr", "values-zh-rCN")) {
+        for (dir in completeLanguages) {
             val translated = entries(dir)
             val badFormats = ArrayList<String>()
             val badMarkup = ArrayList<String>()
@@ -99,7 +102,7 @@ class ResourceTranslationsTest {
 
     @Test fun singularQuantitiesExistWhereTheLanguageUsesThem() {
         val base = entries("values").filterValues { it.translatable && it.element.tagName == "plurals" }
-        for ((dir, needsOne) in mapOf("values-fr" to true, "values-tr" to true, "values-zh-rCN" to false)) {
+        for ((dir, needsOne) in completeLanguages.associateWith { it != "values-zh-rCN" }) {
             val translated = entries(dir)
             for ((key, source) in base) {
                 val target = translated[key] ?: continue
@@ -145,7 +148,7 @@ class ResourceTranslationsTest {
     }
 
     @Test fun translationsDoNotUseEmDashes() {
-        for (dir in listOf("values-fr", "values-tr", "values-zh-rCN")) {
+        for (dir in completeLanguages) {
             val bad = entries(dir).filterValues { it.element.textContent.contains('—') }.keys.sorted()
             assertEquals("$dir em dashes: $bad", emptyList<String>(), bad)
         }

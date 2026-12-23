@@ -49,6 +49,15 @@ class ClipboardLongTextTest {
             { ClipData.newPlainText("test", text) }, privateField = false, announced = announced)
     }
 
+    /** An image clip carrying a co-text, as Chrome's Copy image often delivers: a content URI, an image MIME
+     * type and the text beside it. */
+    private fun copyImageWithCoText(text: String, announced: Boolean = true) {
+        val uri = android.net.Uri.parse("content://com.example.images/1")
+        val clip = ClipData(ClipDescription("test", arrayOf("image/png", "text/plain")),
+            ClipData.Item(text, null, uri))
+        ClipboardHistory.copied(context, clip.description, { clip }, privateField = false, announced = announced)
+    }
+
     private fun latestEvent(): String? = ClipboardDiagnostics.events(context).firstOrNull()?.detail
 
     @Test fun aTextOfAMillionCharactersNeverReachesTheHash() {
@@ -78,5 +87,20 @@ class ClipboardLongTextTest {
             ClipboardHistory.items(context).map { it.text })
         assertTrue("the poll is refused by the seen fingerprint, latest: ${latestEvent()}",
             latestEvent()?.startsWith("shouldRead=false") == true)
+    }
+
+    @Test fun anImageClipsOverLongCoTextNeverReachesTheHash() {
+        copyImageWithCoText("x".repeat(1_000_000))
+        assertTrue("an image clip's co-text is refused before the hash, hashed lengths: $hashedLengths",
+            hashedLengths.none { it > ClipboardRules.MAX_LENGTH })
+        assertTrue("the image itself is still taken",
+            ClipboardDiagnostics.events(context).any { it.detail.startsWith("image capture started") })
+    }
+
+    @Test fun anImageClipWithAnOrdinaryCoTextIsStillRead() {
+        copyImageWithCoText("co")
+        assertTrue("the ordinary co-text still reaches the hash: $hashedLengths", hashedLengths.contains(2))
+        assertTrue("it is not refused as too long",
+            ClipboardDiagnostics.events(context).none { it.detail.startsWith("too long") })
     }
 }

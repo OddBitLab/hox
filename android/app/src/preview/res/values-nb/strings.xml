@@ -1,0 +1,4 @@
+<resources>
+    <string name="keyboard_hint_microphone">Tillat mikrofonen i Hox Preview</string>
+    <string name="settings_privacy_updates">For å finne oppdateringer leser Hox Preview en liten fil og signaturen dens fra oddbitlab.com, og fra github.com hvis det mislykkes, høyst én gang om dagen når du åpner appen, og aldri på et nettverk som tar betalt for data. Forespørselen inneholder appversjonen; serveren ser internettadressen din, som alle nettsteder. Du kan også trykke Sjekk på siden Om og hjelp.</string>
+</resources>

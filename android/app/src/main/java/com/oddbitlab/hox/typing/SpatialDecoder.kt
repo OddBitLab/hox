@@ -1,6 +1,7 @@
 package com.oddbitlab.hox.typing
 
 import java.text.Normalizer
+import java.util.Locale
 
 /** Positions are all in the same layout coordinates. The IME supplies measured key centres;
  * the replay supplies the original test layout, not a guessed phone screen size. */
@@ -38,7 +39,7 @@ internal class SpatialDecoder(val model: TypingModel) {
     data class Reading(val text: String, val cost: Double, val frequency: Int)
     data class Decision(val replace: String?, val readings: List<Reading>)
     // Google Books English has richer word pairs; these are the shared iOS R1 weights.
-    private val lmWeight = if (model.language == "en") 1.5 else 1.25
+    internal val lmWeight = if (model.language == "en") 1.5 else 1.25
     // Spanish's many one- and two-letter words ("a", "es", "va") make a letter read as a space too
     // cheap a split ("vaxes" -> "va es"): there, only a tap below the letters is one.
     private val spaceTapCost = if (model.language == "es") Double.POSITIVE_INFINITY else 5.0
@@ -341,7 +342,19 @@ internal class SpatialDecoder(val model: TypingModel) {
         }
         if (shifted != null && !knownLiteral && typed.length >= ShiftedHand.MIN_LETTERS)
             shiftedReading(shifted(), taps.size, previous, swears)?.let(readings::add)
+        // A French spelling nobody knows that is a word but for its accents goes before a cheaper word
+        // that accents other letters ("petes" is "pètes", not "pères"), though not before a plain one
+        // ("heres" is still "heures").
+        val restores = !knownLiteral && model.language == "fr"
+        if (restores) accentedListed(typed, taps, previous, swears).forEach { listedForm ->
+            if (readings.none { it.text == listedForm.text }) readings.add(listedForm)
+        }
         readings.sortWith(compareBy<Reading> { it.cost }.thenBy { it.text })
+        if (restores) {
+            val own = readings.indexOfFirst { foldAccents(it.text) == typed }
+            if (own > 0 && readings[0].text != foldAccents(readings[0].text) && cost - readings[own].cost >= UNKNOWN_MARGIN)
+                readings.add(0, readings.removeAt(own))
+        }
         val best = readings.firstOrNull()
         var replace = if (best != null && cost - best.cost >= margin(typed, best.text, literal, knownLiteral, listed))
             best.text else null
@@ -373,6 +386,32 @@ internal class SpatialDecoder(val model: TypingModel) {
         }
         if (best == null && replace == null) return none
         return Decision(replace, shown.take(3))
+    }
+
+    // The spellings with up to three of [typed]'s letters accented that only the validity list has:
+    // the search walks the model's words alone, so it never reads them.
+    private fun accentedListed(typed: String, taps: List<Tap>, previous: Int, swears: Boolean): List<Reading> {
+        val accented = (1..model.alphabet).map { model.character(it) }.groupBy { foldAccents(it.toString()).single() }
+        val choices = typed.map { c -> accented[c].orEmpty().filter { it != c } }
+        if (choices.count { it.isNotEmpty() } > MAX_ACCENTABLE) return emptyList()
+        val found = ArrayList<Reading>()
+        val spelling = typed.toCharArray()
+        fun put(from: Int, left: Int) {
+            for (i in from until spelling.size) for (c in choices[i]) {
+                spelling[i] = c
+                val word = String(spelling)
+                val listed = model.validCost(word)
+                if (listed != null && !model.neverSuggest.blocks(word, swears, previous)) {
+                    var cost = lmWeight * listed
+                    for (k in word.indices) cost += taps[k].cost[model.code(word[k])]
+                    if (cost.isFinite()) found.add(Reading(word, cost, ((listed - 0.92) * 8).toInt()))
+                }
+                if (left > 1) put(i + 1, left - 1)
+                spelling[i] = typed[i]
+            }
+        }
+        put(0, 3)
+        return found
     }
 
     // The likeliest word of the same taps each moved by one key, read with no slips, its spatial cost and the word before's
@@ -465,6 +504,40 @@ internal class SpatialDecoder(val model: TypingModel) {
         aligned(codes, taps)?.let { if (cost - (it + lmWeight * readingLm) >= margin) return true }
         val spatial = search(taps, 0, taps.size, 1, swears, previous, OneWord(codes)).firstOrNull()?.cost ?: return false
         return cost - (spatial + lmWeight * readingLm) >= margin
+    }
+
+    /** The pure tap cost of reading [word] from [taps], with no language score: letter for letter
+     * as [aligned] reads it (one letter may be missing), or with one edit as the one-word search
+     * finds it, whichever [replaces] would try; infinity when no alignment fits. */
+    internal fun spatialCost(word: String, taps: List<Tap>): Double {
+        if (taps.isEmpty()) return if (word.isEmpty()) 0.0 else Double.POSITIVE_INFINITY
+        val lower = word.lowercase(Locale.ROOT)
+        val codes = IntArray(lower.length) { model.code(lower[it]) }
+        if (codes.any { it == 0 }) return Double.POSITIVE_INFINITY
+        // One edit moves a word at most one letter away from the tap count (apostrophes are free).
+        val letters = codes.count { it != model.apostrophe }
+        if (letters - taps.size !in -1..1) return Double.POSITIVE_INFINITY
+        aligned(codes, taps)?.let { return it }
+        return search(taps, 0, taps.size, 1, false, -1, OneWord(codes)).firstOrNull()?.cost
+            ?: Double.POSITIVE_INFINITY
+    }
+
+    /** The [limit] best single-word spatial readings of [taps] as (text, pure spatial cost), best
+     * first: what `search(taps, 0, taps.size, 1, swears, previous)` reads, never-suggest blocked
+     * words excluded and the typed spelling itself left out (it is no alternative). */
+    internal fun alternatives(typed: String, taps: List<Tap>, previous: Int, swears: Boolean,
+                              limit: Int): List<Pair<String, Double>> {
+        if (taps.isEmpty() || limit <= 0) return emptyList()
+        val context = model.neverSuggest.restrictedContext(previous)
+        val out = ArrayList<Pair<String, Double>>(limit)
+        for (f in search(taps, 0, taps.size, 1, swears, previous).sortedWith(spatialOrder)) {
+            val text = model.text(f.word)
+            if (text.equals(typed, ignoreCase = true)) continue
+            if (model.neverSuggest.blocks(f.word, swears, context)) continue
+            out.add(text to f.cost)
+            if (out.size >= limit) break
+        }
+        return out
     }
 
     // The cost of [codes] read letter for letter from the taps, or with one letter not typed at its cheapest place: never
@@ -694,6 +767,8 @@ internal class SpatialDecoder(val model: TypingModel) {
         private const val KNOWN_MARGIN = 7.0
         private const val RARE_KNOWN_MARGIN = 10.0
         private const val RARE_WORD_COST = 105
+        // Above this many letters that take an accent, the accented spellings are too many to try.
+        private const val MAX_ACCENTABLE = 12
         // An accented letter typed as its base letter's key (é from e).
         const val ACCENT_COST = 1.0
         const val SPACE_TAP_WEIGHT = .25

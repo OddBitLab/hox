@@ -2,7 +2,7 @@
     <!-- The emoji picker's section titles in sentence case, as the rest of Hox: its own translations
          for the keyboard's languages, with the capitals it writes them in taken out. -->
     <string name="emoji_category_recent" tools:override="true">Usate di recente</string>
-    <string name="emoji_category_emotions" tools:override="true">Smile ed emozioni</string>
+    <string name="emoji_category_emotions" tools:override="true">Faccine ed emozioni</string>
     <string name="emoji_category_people" tools:override="true">Persone</string>
     <string name="emoji_category_animals_nature" tools:override="true">Animali e natura</string>
     <string name="emoji_category_food_drink" tools:override="true">Cibo e bevande</string>

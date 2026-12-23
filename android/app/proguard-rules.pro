@@ -6,6 +6,10 @@
     native <methods>;
 }
 
+# ONNX Runtime's native code resolves its Java classes by name; a build without the fixer model leaves it out.
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+
 # Drop diagnostic calls from managed release code, including dependencies.
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int) return false;

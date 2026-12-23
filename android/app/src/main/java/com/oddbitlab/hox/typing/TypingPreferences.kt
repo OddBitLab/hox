@@ -199,6 +199,11 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
     var smartQuotes: Boolean
         get() = cached(SMART_QUOTES) { prefs.getBoolean(SMART_QUOTES, false) }
         set(value) { putCachedBoolean(SMART_QUOTES, value) }
+    /** Settings › More options › Fix earlier words: the word after a word can still fix it (English and French,
+     * [TypingWord.lateCorrection]). On by default. */
+    var lateCorrection: Boolean
+        get() = cached(LATE_CORRECTION) { prefs.getBoolean(LATE_CORRECTION, true) }
+        set(value) { putCachedBoolean(LATE_CORRECTION, value) }
     /** Labs › Keyboard › Delete swiped words letter by letter: delete right after a swipe removes one letter
      * instead of taking the word back, as iPhone Hox's experiment (#2323). Off by default. */
     /** Fixed at today's default (off): the switch went away with the new settings layout. */
@@ -364,10 +369,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
     /** Settings › Clipboard › Show clipboard in password fields: off by default. On, the clipboard panel and
      * copied-text paste offers are allowed in password fields too; storing rules still never save sensitive
      * clips or copies made while Hox is shown in a field that asked for privacy. */
-    /** Fixed at today's default (off): the switch went away with the new settings layout, from Settings
-     * and from setup alike. */
     var clipboardInPasswords: Boolean
-        get() = false
+        get() = cached(CLIPBOARD_IN_PASSWORDS) { prefs.getBoolean(CLIPBOARD_IN_PASSWORDS, defaultOn(CLIPBOARD_IN_PASSWORDS)) }
         set(value) { putCachedBoolean(CLIPBOARD_IN_PASSWORDS, value) }
     /** Labs › Keyboard › Password manager suggestions: Android's inline autofill suggestions in the
      * strip, off by default. Hox shows the service's own chips and never reads them. */
@@ -496,8 +499,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
             COMPACT_GERMAN, HUNGARIAN_QWERTY, ARABIC_LAYOUT, SECOND_LANGUAGE, LOCAL_CURRENCY, EMOJI_SUGGESTIONS,
             KEYBOARD_TOOLS, TOOLS_BETWEEN_WORDS, VOICE_ONLY, VOICE_BAR_FROM_MENU, VOICE_BAR_FIRST,
             PASSWORD_MANAGER_SUGGESTIONS, HEIGHT, ADAPTIVE_TOUCH, FAST_TAPS, FAST_TAPS_GAIN, LETTER_SPACES,
-            SHIFTED_WORDS, HEX_KEY_LEFT, USE_IMPORTED_WORDS, CLIPBOARD_HISTORY, OFFER_SCREENSHOT,
-            OFFER_COPIED)
+            SHIFTED_WORDS, LATE_CORRECTION, HEX_KEY_LEFT, USE_IMPORTED_WORDS, CLIPBOARD_HISTORY, OFFER_SCREENSHOT,
+            OFFER_COPIED, CLIPBOARD_IN_PASSWORDS)
         private fun cacheFor(prefs: SharedPreferences): SharedCache = synchronized(sharedCachesLock) {
             sharedCaches[prefs] ?: SharedCache(prefs).also { sharedCaches[prefs] = it }
         }
@@ -518,6 +521,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
         const val KEYBOARD_TOOLS = "keyboardTools"
         const val TOOLS_BETWEEN_WORDS = "toolsBetweenWords"
         const val SMART_QUOTES = "smartQuotes"
+        const val LATE_CORRECTION = "lateCorrection"
         const val SWIPE_DELETE_LETTERS = "swipeDeleteLetters"
         const val DELETE_WORDS = "deleteWords"
         const val DELETE_WORDS_DELAY = "deleteWordsDelay"

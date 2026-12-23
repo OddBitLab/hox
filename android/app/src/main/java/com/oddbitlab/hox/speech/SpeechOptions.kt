@@ -205,8 +205,8 @@ internal class SpeechPreferences(private val context: Context) {
         get() = if (language != null || !listenForLanguage) emptyList() else automaticCandidates
     /** Whether Translate what I say applies: Spanish is the dictation language, or one Automatic chooses among. */
     val translatable get() = DictationLanguage.Spanish in candidates.ifEmpty { listOf(spoken) }
-    // Clean up what I say: on by default, as on Desktop and iPhone; off where the language has no
-    // rules (SpokenCleanup.supports), which Settings says rather than a switch reading On.
+    // Clean up what I say: on by default, as on Desktop and iPhone; where no dictation language has anything
+    // to clean (SpokenText.cleans), Settings says so rather than a switch reading On.
     var clean: Boolean
         get() = prefs.getBoolean("clean", true)
         set(value) { prefs.edit().putBoolean("clean", value).apply() }
@@ -286,8 +286,8 @@ internal class SpeechPreferences(private val context: Context) {
         get() = prefs.getBoolean("signature", false)
         set(value) { prefs.edit().putBoolean("signature", value).apply() }
     var signatureText: String
-        get() = prefs.getString("signatureText", Signature.DEFAULT_TEXT)
-            ?.takeIf { Signature.textProblem(it) == null }?.trim() ?: Signature.DEFAULT_TEXT
+        get() = prefs.getString("signatureText", null)?.takeIf { Signature.textProblem(it) == null }?.trim()
+            ?: context.getString(R.string.signature_default)
         set(value) { prefs.edit().putString("signatureText", value).apply() }
     // Labs › Signature: off, the signature takes a line of its own; on, it ends the message's line.
     var signatureSameLine: Boolean

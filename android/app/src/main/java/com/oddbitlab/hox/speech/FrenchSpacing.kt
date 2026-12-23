@@ -58,6 +58,15 @@ internal object FrenchSpacing {
         return out.toString()
     }
 
+    /** [mark] as the keyboard types it against the end of [before], with the space [apply] writes there, if any. */
+    fun typed(mark: String, before: String, language: String): String {
+        val word = before.takeLastWhile { !it.isWhitespace() }
+        if (word.lowercase(Locale.ROOT) in SCHEMES) return mark
+        val spaced = apply(word, language)
+        return apply(word + mark, language).let { if (it.startsWith(spaced)) it.substring(spaced.length) else mark }
+    }
+    private val SCHEMES = setOf("http", "https", "ftp", "mailto")
+
     private fun horizontalSpace(c: Char) = c == ' ' || c == '\t' || c == noBreak || c == narrow || c == '\u2009'
 
     private fun endsWord(mark: Char, next: Char?): Boolean {

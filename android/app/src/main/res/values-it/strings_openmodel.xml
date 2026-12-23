@@ -33,8 +33,8 @@
     <string name="model_problem_space_detail">Questo modello richiede %1$.0f MB liberi.</string>
     <string name="model_problem_read_title">Impossibile leggere il file</string>
     <string name="model_problem_read_detail">Per un file cloud, controlla la connessione e riprova.</string>
-    <string name="model_problem_busy_title">Un altro modello è in copia</string>
-    <string name="model_problem_busy_detail">Attendi quella copia o annullala, poi riprova questo file.</string>
+    <string name="model_problem_busy_title">Copia di un altro modello in corso</string>
+    <string name="model_problem_busy_detail">Attendi quella copia o annullala, poi riprova con questo file.</string>
     <string name="link_page_title">Incolla un link</string>
     <string name="link_page_detail">Incolla un indirizzo https di un modello vocale GGUF. Hox riconosce i link di Google Drive e Hugging Face.</string>
     <string name="link_field_hint">https://…</string>
@@ -43,8 +43,8 @@
     <string name="link_invalid_title">Usa un link https</string>
     <string name="link_invalid_detail">Hox scarica solo indirizzi https sicuri, mai host locali o numerici.</string>
     <string name="link_mobile_title">Usare i dati mobili?</string>
-    <string name="link_mobile_detail">Questo download può usare circa %1$.0f MB. Il Wi-Fi è meglio quando è disponibile.</string>
-    <string name="link_mobile_detail_unknown">Questo download può essere grande. Il Wi-Fi è meglio quando è disponibile.</string>
+    <string name="link_mobile_detail">Questo download può usare circa %1$.0f MB. Quando è disponibile, è meglio il Wi-Fi.</string>
+    <string name="link_mobile_detail_unknown">Questo download può essere grande. Quando è disponibile, è meglio il Wi-Fi.</string>
     <string name="link_downloading_title">Download del modello</string>
     <string name="link_private_title">Questo file di Drive sembra privato</string>
     <string name="link_private_detail">Hox non può accedere a Google. In Drive tocca il file, poi Apri con e infine Hox.</string>
@@ -69,7 +69,7 @@
     <string name="words_unsupported_title">Impossibile aprire questo file</string>
     <string name="words_open_label">Apri con Hox</string>
     <string name="speech_models_yours">I tuoi modelli</string>
-    <string name="speech_models_builtin">Integrati</string>
+    <string name="speech_models_builtin">Altri modelli</string>
     <string name="speech_models_add">Aggiungi un modello</string>
     <string name="speech_model_custom_detail">%1$d MB · %2$s</string>
     <string name="speech_model_active">Modello attivo</string>
@@ -80,11 +80,6 @@
     <string name="speech_model_rename_title">Rinomina modello</string>
     <string name="speech_model_delete_title">Eliminare il modello?</string>
     <string name="speech_model_delete_detail">Elimina %1$s e libera %2$d MB su questo telefono.</string>
-    <string name="speech_model_delete_active">È il modello attivo. La dettatura userà il modello integrato.</string>
+    <string name="speech_model_delete_active">È il modello attivo. Hox userà un altro modello sul telefono o ti chiederà di scaricarne uno.</string>
     <string name="clipboard_permission_partial_detail">Vengono condivise solo le foto selezionate. Scegli Consenti tutte per mostrare gli screenshot a Hox.</string>
-    <string name="keyboard_clipboard_screenshot_partial">Vengono condivise solo le foto selezionate. Serve Consenti tutte per gli screenshot.</string>
-    <string name="keyboard_image_copied">Immagine copiata, incollala con una pressione lunga</string>
-    <string name="keyboard_screenshot">Schermata</string>
-    <string name="keyboard_screenshot_offer">Incolla la schermata recente</string>
-    <string name="keyboard_clipboard_type_image">Immagine</string>
 </resources>

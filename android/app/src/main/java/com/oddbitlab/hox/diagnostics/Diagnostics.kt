@@ -187,15 +187,18 @@ internal object Diagnostics {
         val pcm = runCatching { c.assets.open(CLIP).use { wavSamples(it.readBytes()) } }.getOrNull()
         if (pcm == null) { into.value = Speed.Failed; return }
         val runs = mutableListOf<Run>()
-        val modes = modes(c)
+        // A speech library that didn't load throws a LinkageError at every touch: the test failed, the app goes on.
+        val modes = try { modes(c) } catch (_: LinkageError) { into.value = Speed.Failed; return }
         // Each mode once, then each again, so warming up and heating up don't favour one.
         for (number in 1..RUNS) for (mode in modes) {
             into.value = Speed.Running(runs.size, RUNS * modes.size)
             val before = sched()
             val sampler = CoreSampler(THREAD, cores(), parseCpuList(before.allowed)).also { it.start() }
             // Negative jobs: no dictation's ✕ (MicCapture counts up from 1) can stop this decode.
-            val measured = if (mode.english) SpeechModel.measureEnglish(c, pcm, -(++jobs))
+            val measured = try {
+                if (mode.english) SpeechModel.measureEnglish(c, pcm, -(++jobs))
                 else SpeechModel.measure(c, pcm, mode.threads, mode.pool, mode.mask, -(++jobs))
+            } catch (_: LinkageError) { null }
             val (cores, clocks) = sampler.stop()
             if (measured == null) { into.value = Speed.Failed; return }
             runs += Run(mode.label, number, measured.downloaded, measured.wallMs, measured.cpuMs, measured.timings, measured.text,
@@ -224,7 +227,10 @@ internal object Diagnostics {
                 engineFor(SpeechPreferences(c).options(null))),
             fasterEnglishBuildLine(when {
                 !parakeetSupported() -> "unsupported"
-                SpeechModel.englishUsed -> Parakeet.loadedBuild
+                // englishUsed is set before the guarded native touch, so a library that failed to load once
+                // leaves the class erroneous and this read throws LinkageError: guarded like Whisper.library()
+                // above, or the Error kills the worker (on Android, the process) instead of filling the page.
+                SpeechModel.englishUsed -> runCatching { Parakeet.loadedBuild }.getOrDefault("not loaded")
                 else -> null
             }, SpeechModel.englishRepacking),
             "Noise suppressor: " + if (runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)) "available" else "not available",

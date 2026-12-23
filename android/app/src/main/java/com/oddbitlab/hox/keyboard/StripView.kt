@@ -66,11 +66,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     // Android's inline autofill suggestions (Labs › Keyboard › Password manager suggestions), in the
     // slots' place while the service has any: its own chips, which Hox lays out and never reads.
     private val inlineArea = InlineClipLayout(context)
-    private val inlineContent = LinearLayout(context)
-    private val inlineRow = HorizontalScrollView(context)
-    private val inlineChips = LinearLayout(context)
-    // Pinned suggestions may not scroll (Android's inline contract), so they sit at the area's edge.
-    private val inlinePinned = LinearLayout(context)
+    private val inlineChips = InlineChips(context)
+    /** The last field's chips just went and this one's may be on their way: the hint waits, so it doesn't flash between them. */
+    private var inlineSettling = false
+    private val inlineSettled = Runnable { inlineSettling = false; update() }
     /** A key callout or the menu is up: another process's chip surfaces must not sit above either. */
     private var inlineCovered = false
     private val slotViews = List(3) { FrameLayout(context) }
@@ -203,16 +202,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             slotRow.addView(slotViews[i], LinearLayout.LayoutParams(0, -1, 1f))
         }
         idleRow.addView(slotRow, LinearLayout.LayoutParams(0, -1, 1f))
-        inlineContent.orientation = LinearLayout.HORIZONTAL
-        inlineContent.gravity = Gravity.CENTER_VERTICAL
-        inlineChips.gravity = Gravity.CENTER_VERTICAL
-        inlineRow.isHorizontalScrollBarEnabled = false
-        inlineRow.overScrollMode = OVER_SCROLL_NEVER
-        inlineRow.addView(inlineChips, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, -1))
-        inlineContent.addView(inlineRow, LinearLayout.LayoutParams(0, -1, 1f))
-        inlinePinned.gravity = Gravity.CENTER_VERTICAL
-        inlineContent.addView(inlinePinned, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
-        inlineArea.addView(inlineContent, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, -1))
+        inlineArea.addView(inlineChips, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         inlineArea.visibility = GONE
         idleRow.addView(inlineArea, LinearLayout.LayoutParams(0, -1, 1f))
         toolsRow.gravity = Gravity.CENTER_VERTICAL
@@ -495,20 +485,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
      * Two empty lists bring the slots and their words back; a note or notice still has the line to
      * itself, and the chips return after it. */
     fun inlineSuggestions(unpinned: List<View>, pinned: List<View>) {
-        fillInline(inlineChips, unpinned) { marginEnd = dp(6) }
-        fillInline(inlinePinned, pinned) { marginStart = dp(6) }
-        update()
-    }
-    /** A chip keeps the size Android inflated it at: InlineContentView has no onMeasure, so its
-     * content would measure nothing if this row wrapped it. */
-    private fun fillInline(row: LinearLayout, views: List<View>, gap: LinearLayout.LayoutParams.() -> Unit) {
-        row.removeAllViews()
-        for (view in views) {
-            val params = LinearLayout.LayoutParams(view.layoutParams
-                ?: ViewGroup.LayoutParams(dp(56), dp(30)))
-            row.addView(view, params.apply(gap))
-        }
+        val had = !inlineChips.isEmpty
+        inlineChips.show(unpinned, pinned)
+        // Leaving a field empties the line more than once: only the first time starts the wait.
+        if (!inlineChips.isEmpty) { removeCallbacks(inlineSettled); inlineSettling = false }
+        else if (had) { removeCallbacks(inlineSettled); inlineSettling = true; postDelayed(inlineSettled, INLINE_SETTLE_MS) }
         inlineZOrder()
+        update()
     }
     /** The menu or a key callout covers part of the strip: foreign chip surfaces drop their top z-order
      * for exactly that time, as FlorisBoard's smartbar does, and get it back when the keys are uncovered. */
@@ -534,8 +517,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         // The service's own chips take the slots' place while it has any, and the strip shows nothing
         // else beside them.
         val chips = idle && !choosing && !spoken && !noted && !undo &&
-            (inlineChips.childCount > 0 || inlinePinned.childCount > 0)
+            !inlineChips.isEmpty
         val line = idle && !choosing && !chips && !undo && !noted && offered.any { it != null }
+        // Between two fields' chips the line stays empty for a moment instead of flashing the hint.
+        val settling = inlineSettling && idle && !choosing && !chips && !undo && !noted && !spoken && !line
         // The one offer rule owns the active copied item and newest screenshot. The copied item's durable
         // reference owns its lifecycle: closing or recreating this view never completes it, and neither does typing.
         val now = System.currentTimeMillis()
@@ -559,7 +544,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             screenshotsEnabled = ime.feedback.offerScreenshot,
             allowCopyInSecure = ime.feedback.clipboardInPasswords)
         // Never over the menu's title, a dictation's note, a notice, Undo or a password manager's chips: it waits for them.
-        val offerVisible = idle && !choosing && !chips && !undo && !noted && !spoken
+        val offerVisible = idle && !choosing && !chips && !settling && !undo && !noted && !spoken
         val offerCopy = if (!offerVisible) null else when (choice?.kind) {
             StripOfferKind.TextCopy, StripOfferKind.ImageCopy -> copied
             else -> null
@@ -571,7 +556,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         val show = line && !pinned && !hasOffer
         // A password field may offer Paste (the editor pastes; Hox reads nothing). Other non-idle hints
         // still keep the line, as does the password word itself whenever there is no clip.
-        val busy = !idle || choosing || show || chips || undo || noted || (!ime.engine.secure && hint != holdHint)
+        val busy = !idle || choosing || show || chips || settling || undo || noted || (!ime.engine.secure && hint != holdHint)
         showCopy(offerCopy)
         showShot(offerShot)
         val tools = if (hasOffer) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
@@ -622,10 +607,14 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         toolPaste.visibility = if (StripTool.Paste in tools) VISIBLE else GONE
         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
-        statusText.visibility = if (idle && !show && !chips && (!undo || spoken) && !noted && tools.isEmpty() && !hasOffer) VISIBLE else GONE
+        statusText.visibility = when {
+            !idle || show || chips || (undo && !spoken) || noted || tools.isNotEmpty() || hasOffer -> GONE
+            settling -> INVISIBLE
+            else -> VISIBLE
+        }
         menuKey.text = context.getString(when {
             choosing -> R.string.keyboard_menu_done
-            show || undo || chips || hasOffer -> R.string.keyboard_menu_more
+            show || undo || chips || settling || hasOffer -> R.string.keyboard_menu_more
             else -> R.string.keyboard_menu_open
         })
         menuKey.contentDescription = context.getString(if (choosing) R.string.keyboard_menu_done else R.string.keyboard_menu)
@@ -759,6 +748,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     override fun onDetachedFromWindow() {
         removeCallbacks(copyExpired)
         removeCallbacks(shotExpired)
+        removeCallbacks(inlineSettled); inlineSettling = false
         cancelGestures()
         reveal?.cancel(); reveal = null; well.clipBounds = null
         super.onDetachedFromWindow()
@@ -844,6 +834,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
  * they keep their size whatever the system font size, so a larger font never crowds the strip. */
 private fun dpToPx(size: Float, metrics: DisplayMetrics): Float =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, size, metrics)
+
+/** How long the strip stays empty for the next field's chips after the last field's went, in ms: longer than a
+ * password manager usually takes, short enough that a field without chips has its hint back at once. */
+private const val INLINE_SETTLE_MS = 300L
 
 /** How Undo dictation looks beside the hint line: while a dictation's note shares the line ([shared]) the chip is its
  * ↶ alone and the note may take two lines; otherwise the chip says "Undo dictation" and the line is one. */

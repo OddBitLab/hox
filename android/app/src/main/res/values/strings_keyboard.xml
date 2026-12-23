@@ -129,12 +129,14 @@
     <string name="keyboard_menu_clipboard">Clipboard</string>
     <string name="keyboard_paste_copied">Paste “%1$s”</string>
     <string name="keyboard_clipboard_pin">Pin</string>
+    <string name="keyboard_clipboard_pin_limit">20 pins at most. Unpin one first.</string>
     <string name="keyboard_clipboard_unpin">Unpin</string>
     <string name="keyboard_clipboard_pinned">Pinned</string>
     <string name="keyboard_clipboard_delete">Delete</string>
     <string name="keyboard_clipboard_cancel">Cancel</string>
     <string name="keyboard_clipboard_clear">Clear</string>
     <string name="keyboard_image_not_accepted">This app doesn’t accept images here</string>
+    <string name="keyboard_text_not_accepted">This app doesn’t accept text here</string>
     <string name="keyboard_image_copied">Image copied, paste it with a long press</string>
     <string name="keyboard_back">Back</string>
     <string name="keyboard_clipboard_off">Turn it on to keep copied text and images here.</string>

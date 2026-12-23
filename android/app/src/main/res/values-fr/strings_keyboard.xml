@@ -2,6 +2,7 @@
     <!-- Clipboard page. Hox reste le nom visible du produit; les clés internes gardent leur nom Hox. -->
     <string name="keyboard_menu_clipboard">Presse-papiers</string>
     <string name="keyboard_clipboard_pin">Épingler</string>
+    <string name="keyboard_clipboard_pin_limit">20 épinglés au maximum. Désépinglez-en un d’abord.</string>
     <string name="keyboard_clipboard_unpin">Désépingler</string>
     <string name="keyboard_clipboard_pinned">Épinglé</string>
     <string name="keyboard_clipboard_delete">Supprimer</string>
@@ -55,7 +56,7 @@
     <string name="keyboard_hint_microphone">Autorisez le microphone dans Hox</string>
     <string name="voice_only_hint">Dites ce que vous voulez écrire</string>
     <string name="voice_only_listening">Écoute…</string>
-    <string name="voice_only_unavailable">La dictée ne peut pas commencer ici</string>
+    <string name="voice_only_unavailable">Dictée impossible ici</string>
     <string name="voice_only_back">Retour à votre clavier</string>
     <string name="voice_only_kept">Dictée en attente. Touchez ✓ pour l’insérer</string>
     <string name="voice_only_doubtful">Je ne suis pas sûr d’avoir entendu. Touchez ✓ pour l’insérer</string>
@@ -139,6 +140,7 @@
     <string name="keyboard_menu_accents">Plus de caractères</string>
     <string name="keyboard_paste_copied">Coller « %1$s »</string>
     <string name="keyboard_image_not_accepted">Cette app n’accepte pas les images ici</string>
+    <string name="keyboard_text_not_accepted">Cette app n’accepte pas le texte ici</string>
     <string name="keyboard_menu_automatic">Automatique</string>
     <string name="keyboard_menu_clean">Nettoyer ce que je dis</string>
     <string name="keyboard_menu_popups">Aperçus des touches</string>

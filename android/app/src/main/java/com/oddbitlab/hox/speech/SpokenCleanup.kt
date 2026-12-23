@@ -22,6 +22,11 @@ internal object SpokenCleanup {
     }
     // Real words that fully match a hesitation sound: "err" is a verb, not an "er" stutter.
     private val englishSoundWords = setOf("err")
+    /** Spanish numbers as they come right before a unit. */
+    const val SPANISH_NUMBER = "cero|un|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|" +
+        "dieciséis|diecisiete|dieciocho|diecinueve|veinte|veinti\\p{L}{2,6}|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|" +
+        "noventa|cien|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos|mil"
+    private val spanishNumber = Regex(SPANISH_NUMBER)
     private const val open = "¿¡\"“«(„"
     private const val close = ",.;:!?…\"”»)"
     private fun phrases(s: String) = s.split('|').filter(String::isNotEmpty).map { it.split(' ') }.sortedByDescending { it.size }
@@ -126,6 +131,52 @@ internal object SpokenCleanup {
     // "I was, I was going". "I know, I know" and "come on, come on" are said on purpose.
     private val unfinishedPhraseEnds = ("the a an my your our their his her this to of by for with from at and but or if when because " +
         "is are was were am be has have had will would could should think want need i'm we're you're they're it's i you we they he she").split(' ').toSet()
+    // A code or a phone number says the same numbers twice on purpose ("12 34 12 34", "one two one two").
+    private val numberWords = englishNumberWords.split(' ').toSet() + setOf("zero", "hundred", "thousand", "million", "billion")
+    private fun saysNumber(word: String) = bare(word).let { w -> w.any(Char::isDigit) || w.split('-').any { it in numberWords } }
+    /** Whether word [i] only looks like a hesitation: "err", the ER, or millimetres right after a number ("5 mm"; "5, mm" and
+     * "mm, 5" are hesitations). */
+    private fun notASound(words: List<String>, i: Int, lang: String): Boolean {
+        val word = bare(words[i])
+        if (lang == "en" && (word in englishSoundWords || words[i].trim { it in open || it in close } == "ER")) return true
+        if (word != "mm" || i == 0) return false
+        val before = words[i-1].trimStart { it in open }.lowercase(Locale.ROOT)
+        if (before.lastOrNull()?.isDigit() == true && before.none { it.isLetter() && it != 'x' }) return true
+        return when (lang) {
+            "en" -> before in numberWords
+            "es" -> spanishNumber.matches(before)
+            else -> false
+        }
+    }
+    private val frenchSubject = Regex("(?iu)(?:" + SpokenText.FRENCH_SUBJECT + ").*")
+    /** "Euh ben je sais pas": whether a lowercase "ben" or "bah" after the hesitation at [i] belongs to it, which
+     * it does where the hesitation opens the clause or a new subject follows; "voir euh ben demain" is a name. */
+    private fun benAfterSound(words: List<String>, i: Int): Boolean {
+        if (words.getOrNull(i+1)?.trimEnd(',') !in setOf("ben", "bah") || end(words[i])) return false
+        val following = words.getOrNull(i+2) ?: return false
+        if (frenchSoundIsWord(words, i+1)) return false
+        return i == 0 || pause(words[i-1]) || end(words[i-1]) || frenchSubject.matches(following)
+    }
+    /** "The hum of the fridge", "ben nevis": a French hesitation that is a word here. */
+    private fun frenchSoundIsWord(words: List<String>, i: Int) = NearbyLanguage.isWord(words[i],
+        words.subList(maxOf(0, i-3), i).joinToString(" "), words.subList(i+1, minOf(words.size, i+4)).joinToString(" "))
+    /** Whether word [i] stands inside a quote pair (« … », “ … ” or " … "), where a hesitation sound
+     * is the word being talked about (« euh »), not a filler. */
+    private fun insideQuotes(words: List<String>, i: Int): Boolean {
+        var guillemets = 0
+        var curly = 0
+        var straight = false
+        for (at in 0 until i) {
+            for (c in words[at]) when (c) {
+                '«' -> guillemets++
+                '»' -> guillemets = maxOf(0, guillemets - 1)
+                '“' -> curly++
+                '”' -> curly = maxOf(0, curly - 1)
+                '"' -> straight = !straight
+            }
+        }
+        return guillemets > 0 || curly > 0 || straight
+    }
     private val fragment = Regex("[A-Za-z]{1,3}-")
     private val spaces = Regex("\\s+")
     private val tokenPattern = Regex("\\S+")
@@ -1242,8 +1293,10 @@ internal object SpokenCleanup {
             val euhNon = french && frenchBare(word) == "euh" && words.getOrNull(i+1)?.let(::frenchBare) == "non"
             val n = when {
                 word.first() !in open && word.last() !in "?!" && sound.matches(bare(word)) && !euhNon &&
-                    !(english && bare(word) in englishSoundWords) &&
-                    !(bare(word) == "uh" && words.getOrNull(i+1)?.let(::bare) == "oh") && !correcting(i) -> 1
+                    !(french && (insideQuotes(words, i) || frenchSoundIsWord(words, i))) &&
+                    !notASound(words, i, lang) &&
+                    !(bare(word) == "uh" && words.getOrNull(i+1)?.let(::bare) == "oh") && !correcting(i) ->
+                    if (french && benAfterSound(words, i)) 2 else 1
                 english && fragment.matches(word) && i+1 < words.size && bare(words[i+1]).startsWith(word.dropLast(1).lowercase(Locale.ROOT)) -> 1
                 f != null && i+f.size < words.size && word.first() !in open &&
                     (i == 0 || pause(words[i-1]) || end(words[i-1])) && words[i+f.size-1].endsWith(',') -> f.size
@@ -1261,6 +1314,7 @@ internal object SpokenCleanup {
                         (0 until n).none { words[i+it].firstOrNull()?.let { c -> c in open } == true || words[i+n+it].firstOrNull()?.let { c -> c in open } == true } &&
                         words[i+n-1].let { it.lastOrNull()?.let { c -> c in close } != true || it.endsWith(',') } &&
                         (n > 1 || bare(words[i]) in repeatable) &&
+                        (0 until n).none { saysNumber(words[i+it]) } &&
                         !(n > 1 && words[i+n-1].endsWith(',') && (bare(words[i+n-1]) !in unfinishedPhraseEnds || bare(words[i]) == "thank" ||
                             words[i+2*n-1].lastOrNull()?.let { c -> c in close } == true))
                 }
@@ -1279,7 +1333,8 @@ internal object SpokenCleanup {
             var soundAt = 0
             while (soundAt < words.size) {
                 val word = words[soundAt]
-                if (word.isNotEmpty() && word.first() !in open && word.last() !in "?!" && sound.matches(bare(word)))
+                if (word.isNotEmpty() && word.first() !in open && word.last() !in "?!" && sound.matches(bare(word)) &&
+                    !insideQuotes(words, soundAt) && !frenchSoundIsWord(words, soundAt))
                     soundAt = remove(soundAt, 1)
                 else soundAt++
             }
@@ -1294,7 +1349,7 @@ internal object SpokenCleanup {
             while (soundAt < words.size) {
                 val word = words[soundAt]
                 if (word.isNotEmpty() && word.first() !in open && word.last() !in "?!" && sound.matches(bare(word)) &&
-                    bare(word) !in englishSoundWords &&
+                    !notASound(words, soundAt, lang) &&
                     !(bare(word) == "uh" && words.getOrNull(soundAt+1)?.let(::bare) == "oh") &&
                     englishCorrectingHesitation(words, soundAt))
                     soundAt = remove(soundAt, 1)
@@ -1404,6 +1459,9 @@ internal object SpokenCleanup {
             if (marker == null) { i++; continue }
             val (end, ambiguous) = marker
             val next = end + 1
+            // Words in a curly quote are words: “at sign”.
+            val lead = text.substring(0, tokens[i].start) + tokens[i].word.takeWhile { it in open }
+            if (lead.count { it == '“' } > lead.count { it == '”' }) { i = next; continue }
             if (ambiguous && next < tokens.size && bare(tokens[next].word) == "of") { i = next; continue }
             val domain = addressDomain(tokens, next)
             if (domain != null) {
@@ -1422,7 +1480,7 @@ internal object SpokenCleanup {
                 edits += Triple(tokens[start].start, tokens[domain.second].end, address + domain.third)
                 consumedUntil = domain.second
                 i = domain.second + 1
-            } else if (!ambiguous && bare(tokens.getOrNull(next)?.word ?: "") != "language") {
+            } else if (!ambiguous && bare(tokens.getOrNull(next)?.word ?: "") != "language" && !atSignIsNoun(tokens, i, end)) {
                 val last = tokens[end].word
                 edits += Triple(tokens[i].start, tokens[end].end, "@" + last.takeLastWhile { it in close })
                 consumedUntil = end
@@ -1430,6 +1488,21 @@ internal object SpokenCleanup {
             } else i = end + 1
         }
         return splice(text, edits)
+    }
+
+    private val pluralNoun = Regex("[a-z]{3,}[^su\\W\\d_i]s[,.;:!?…]*")
+    private val handleLeads = setOf("is", "me", "us", "on", "to", "it", "tag", "follow", "handle", "username", "and", "or", "add")
+    private val notPlural = setOf("this", "always", "perhaps", "sometimes", "besides", "yes")
+    /** "Stared at sign posts": signs of some kind, after a verb. "The at sign is above the 2": a sentence that
+     * opens with the sign's own name. */
+    private fun atSignIsNoun(tokens: List<Token>, i: Int, end: Int): Boolean {
+        val next = tokens.getOrNull(end + 1) ?: return false
+        if (tokens[end].word.lowercase(Locale.ROOT) != "sign" || !next.word.first().isLetterOrDigit()) return false
+        val previous = tokens.getOrNull(i - 1)?.word ?: return false
+        if (previous.lowercase(Locale.ROOT) in setOf("the", "an", "this", "that", "every"))
+            return i == 1 || end(tokens[i - 2].word)
+        return previous.last().isLetter() && previous.lowercase(Locale.ROOT) !in handleLeads &&
+            pluralNoun.matches(next.word) && bare(next.word) !in notPlural
     }
 
     // Apple's recognizer glued the domain to the marker ("at the rategmail.com"); Whisper small
@@ -1500,9 +1573,11 @@ internal object SpokenCleanup {
         "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty")
         .withIndex().associate { it.value to it.index + 1 }
 
-    private val codeCountPreceders = setOf("dial", "star", "pound", "hash", "press", "pin", "code", "password", "passcode")
-    private val codeCountNouns = setOf("pin", "code", "password", "passcode", "number")
-    private val spokenCountSeparators = setOf("period", "dot", "dash", "then")
+    private val codeCountPreceders = setOf("dial", "star", "pound", "hash", "press", "enter", "pin", "code", "password", "passcode",
+        "combination")
+    private val codeCountNouns = setOf("pin", "code", "password", "passcode", "number", "combination")
+    private val spokenCountSeparators = setOf("period", "dot", "dash", "then", "comma")
+    private fun saidNumber(word: String) = countNumber(word) != null || word == "zero" || word.isNotEmpty() && word.all(Char::isDigit)
 
     /** A count of three or more numbers from one, with only commas or spaces between, in digits:
      * "Test one, two, three." -> "Test 1, 2, 3."; "Testing 123" -> "Testing 1, 2, 3". */
@@ -1541,8 +1616,8 @@ internal object SpokenCleanup {
             while (back >= 0 && skipped < 3 && bare(tokens[back].word) in spokenCountSeparators) { back--; skipped++ }
             val previous = tokens.getOrNull(back)?.let { bare(it.word) } ?: ""
             val beforePrevious = tokens.getOrNull(back - 1)?.let { bare(it.word) } ?: ""
-            val followsNumber = countNumber(previous) != null || previous == "zero" ||
-                (previous.isNotEmpty() && previous.all(Char::isDigit))
+            // "Five five five oh one two three": the "oh" after a number is a zero.
+            val followsNumber = saidNumber(previous) || previous == "oh" && saidNumber(beforePrevious)
             val isCode = previous in codeCountPreceders || (previous == "is" && beforePrevious in codeCountNouns)
             if (count.size < 3 || followsNumber || isCode) { i++; continue }
             val last = i + count.size - 1

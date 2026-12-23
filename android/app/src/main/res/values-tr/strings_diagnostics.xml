@@ -7,7 +7,7 @@
     <string name="diagnostics_none">Raporu oluşturmak için “Bu telefonu kontrol et” seçeneğine veya bir teste dokunun.</string>
     <string name="diagnostics_copy">Raporu kopyala</string>
     <string name="diagnostics_speed">Hız testi</string>
-    <string name="diagnostics_speed_detail">Pakete dahil 11 saniyelik İngilizce bir kaydı, Hox\'un çalıştırabildiği her yolla ikişer kez yazıya döker. Birkaç dakika sürebilir.</string>
+    <string name="diagnostics_speed_detail">Uygulamayla birlikte gelen 11 saniyelik İngilizce bir kaydı, Hox\'un çalıştırabildiği her yolla ikişer kez yazıya döker. Birkaç dakika sürebilir.</string>
     <string name="diagnostics_run_app">Uygulamada çalıştır</string>
     <string name="diagnostics_run_keyboard">Klavyede çalıştır</string>
     <string name="diagnostics_run_keyboard_detail">Sonra başka bir uygulamada bir metin alanı açın</string>

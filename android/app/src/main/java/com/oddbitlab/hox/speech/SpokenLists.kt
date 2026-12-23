@@ -29,6 +29,7 @@ internal object SpokenLists {
         val match = matchGreetingPrefix(tokens, greetings) ?: return false
         val (phrase, afterPrefix) = match
         var extra = 0
+        var lowercaseNames = 0
         var prevWord = ""
         var prevRaw = ""
         var i = afterPrefix
@@ -54,10 +55,16 @@ internal object SpokenLists {
             if (greetings.blockedSuffixes.any { folded.endsWith(it) }) return false
             val recipientGrammar = rawLower == "à" || afterFrenchA || folded in greetings.honorifics ||
                 folded in greetings.lowercaseRecipients
-            if (!recipientGrammar && token.text.firstOrNull()?.isUpperCase() != true) return false
+            if (!recipientGrammar && token.text.firstOrNull()?.isUpperCase() != true) {
+                // "hi tom", "dear hiring manager": a name or a role heard in lowercase, right after the greeting.
+                lowercaseNames++
+                if (lowercaseNames > (greetings.lowercaseNames[phrase] ?: 0) || !token.text.all(Char::isLetter) ||
+                    !tokens[i - 1].text.all { hspace(it) || it == '.' }) return false
+            }
             prevWord = folded; prevRaw = rawLower; i++
         }
         if (extra == 0 && phrase in greetings.needsRecipient) return false
+        if (extra > 0 && phrase in greetings.aloneOnly) return false
         if (extra > 0 && prevWord in trailingConjunctions) return false
         return true
     }
@@ -763,6 +770,10 @@ internal object SpokenLists {
         val blockedLowercaseOnly: Set<String> = emptySet(), val honorifics: Set<String> = emptySet(),
         val frenchAPrepositionRecipients: Set<String> = emptySet(), val frenchAfterAOnly: Set<String> = emptySet(),
         val lowercaseRecipients: Set<String> = emptySet(), val maxExtraWords: Int = 2,
+        /** How many other lowercase words may follow a greeting as its recipient. */
+        val lowercaseNames: Map<List<String>, Int> = emptyMap(),
+        /** Sign-offs only when nothing follows on the line: "Best", never "Best Buy". */
+        val aloneOnly: Set<List<String>> = emptySet(),
     )
 
     private class Table(
@@ -871,7 +882,7 @@ internal object SpokenLists {
                     "automatic manual soft hard bad literal insert remove delete using avoid"),
                 breakOrdinals = words("old first second third last next previous"),
                 breakFollowers = words("of items item is was are were has had will would that which for from cook cooks " +
-                    "worker workers manager managers up breaks"),
+                    "worker workers manager managers staff employee employees supervisor supervisors up breaks"),
                 connectors = words("and then also plus"),
                 alternatives = words("or"),
                 ordinals = mapOf("first" to 1, "firstly" to 1, "second" to 2, "secondly" to 2, "third" to 3, "thirdly" to 3,
@@ -902,8 +913,12 @@ internal object SpokenLists {
                 greetings = Greetings(
                     phrases = listOf("yours sincerely", "sincerely yours", "best regards", "kind regards", "warm regards",
                         "best wishes", "to whom it may concern", "dear sir or madam", "cheers",
+                        "good morning", "good afternoon", "good evening", "best", "regards",
                         "hello", "hi", "hey", "dear", "thanks", "sincerely").map { it.split(' ') },
                     needsRecipient = setOf(listOf("dear")),
+                    lowercaseNames = phrases("dear" to 2, "hello" to 1, "hi" to 1, "hey" to 1, "good morning" to 1,
+                        "good afternoon" to 1, "good evening" to 1, "thanks" to 1, "cheers" to 1).toMap(),
+                    aloneOnly = setOf(listOf("best"), listOf("regards")),
                     blocked = words("i you he she it we they me him her us them mine yours hers ours theirs " +
                         "myself yourself himself herself itself ourselves themselves this that these those who whom " +
                         "whose which what where when why how am is are was were be been being have has had do does did " +
@@ -960,7 +975,7 @@ internal object SpokenLists {
                         "a tres bientot", "a bientot", "gros bisous", "madame monsieur", "mesdames messieurs",
                         "a qui de droit", "meilleures salutations",
                         "madame", "monsieur", "mesdames", "messieurs", "mademoiselle", "bonjour", "bonsoir", "salut",
-                        "coucou", "cher", "chere", "chers", "cheres", "cordialement", "bisous").map { it.split(' ') },
+                        "coucou", "cher", "chere", "chers", "cheres", "cordialement", "bisous", "bises").map { it.split(' ') },
                     commaPhrases = setOf(listOf("madame", "monsieur"), listOf("mesdames", "messieurs")),
                     needsRecipient = setOf(listOf("cher"), listOf("chere"), listOf("chers"), listOf("cheres")),
                     blocked = words("je tu il elle on nous ils elles moi lui leur eux celui celle ceux celles ceci cela " +

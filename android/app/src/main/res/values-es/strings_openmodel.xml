@@ -69,7 +69,7 @@
     <string name="words_unsupported_title">No se puede abrir este archivo</string>
     <string name="words_open_label">Abrir con Hox</string>
     <string name="speech_models_yours">Tus modelos</string>
-    <string name="speech_models_builtin">Integrados</string>
+    <string name="speech_models_builtin">Otros modelos</string>
     <string name="speech_models_add">Añadir un modelo</string>
     <string name="speech_model_custom_detail">%1$d MB · %2$s</string>
     <string name="speech_model_active">Modelo activo</string>
@@ -82,9 +82,4 @@
     <string name="speech_model_delete_detail">Elimina %1$s y libera %2$d MB en este teléfono.</string>
     <string name="speech_model_delete_active">Es el modelo activo. El dictado usará el modelo integrado.</string>
     <string name="clipboard_permission_partial_detail">Solo se comparten las fotos seleccionadas. Elige Permitir todas para que Hox vea las capturas.</string>
-    <string name="keyboard_clipboard_screenshot_partial">Solo se comparten las fotos seleccionadas. Hace falta Permitir todas para las capturas.</string>
-    <string name="keyboard_image_copied">Imagen copiada, pégala con una pulsación larga</string>
-    <string name="keyboard_screenshot">Captura</string>
-    <string name="keyboard_screenshot_offer">Pegar la captura reciente</string>
-    <string name="keyboard_clipboard_type_image">Imagen</string>
 </resources>

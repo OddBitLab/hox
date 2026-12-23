@@ -212,11 +212,13 @@ internal class ModelStore(private val name: String, private val size: Long, priv
             if (activity is OfflineScreen) return
             synchronized(this@ModelStore) {
                 if (started++ == 0 && !running && (waiting || part(activity).exists()) && installed(activity) == null) download(activity)
+                if (progress.value == State.WaitingForWifi) watchNetwork(activity.applicationContext)
             }
         }
         override fun onActivityStopped(activity: Activity) {
             if (activity is OfflineScreen) return
-            synchronized(this@ModelStore) { if (--started == 0) stops++ }
+            // With no screen in front the Wi-Fi callback could start nothing, so it is given back.
+            synchronized(this@ModelStore) { if (--started == 0) { stops++; unwatchNetwork() } }
         }
         override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
         override fun onActivityResumed(activity: Activity) = Unit

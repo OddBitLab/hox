@@ -1,3 +1,23 @@
+# 0.3.24
+[New]
+- Corriger les mots d'avant : en français et en anglais, le mot que vous tapez peut corriger celui d'avant. Vous pouvez désactiver cette option dans Clavier, Plus d'options.
+- Le réglage Afficher le presse-papiers dans les champs de mot de passe est de retour, dans Clavier, Presse-papiers. Il reste désactivé tant que vous ne l'activez pas.
+- Toute l'appli existe aussi en allemand, espagnol, italien et norvégien, et à partir d'Android 13 vous pouvez choisir la langue de Hox dans les réglages du téléphone.
+[Better]
+- La saisie par glissement reconnaît plus de mots en français et en anglais, et les mots avec apostrophe, comme d'autres, se font d'un seul geste.
+- Avec une deuxième langue de saisie, un mot glissé est lu dans l'une ou l'autre langue.
+- Les suggestions du gestionnaire de mots de passe ressemblent à celles de Hox et défilent par pages entières.
+- Les mots tapés sans accents les retrouvent plus souvent : vous ecoutiez devient vous écoutiez, et lechat devient le chat.
+[Fixed]
+- Une touche ne reste plus dessinée enfoncée quand vous tapez vite à deux doigts.
+- Hox ne plante plus quand le clavier se rouvre sur un champ qui montre des suggestions de mots de passe.
+- « Efface la dernière phrase » n'emporte plus le texte d'avant après une adresse web, une citation ou une abréviation.
+- La dictée garde des mots comme « à tel point », « un nouveau point » ou le prénom Ben, au lieu d'en faire des signes ou de les effacer.
+- Les numéros de téléphone et les codes dictés en anglais, et « ouvre… ferme les guillemets » en français, s'écrivent comme vous les dites.
+- Une seule partie de Hox enregistre à la fois, et une dictée annulée ne continue plus en arrière-plan.
+- Un téléchargement de modèle qui reprend ne mélange plus deux versions d'un fichier.
+- Une liste de mots importée n'est plus supprimée. Hox ne l'utilise pas pour l'instant.
+
 # 0.3.23
 [New]
 - Une page Vibration et son : Hox peut vibrer et cliquer par lui-même, avec des choix de force et de volume, et la page dit quand Ne pas déranger ou une sonnerie à volume zéro rend les touches muettes.
@@ -23,7 +43,7 @@
 - Le petit modèle Whisper n'est plus appelé intégré, et sans modèle vocal installé Hox vous demande d'en télécharger un.
 - Le français vous vouvoie partout maintenant, installation comprise.
 [Worse or removed]
-- La page Labs a disparu : ses interrupteurs ont rejoint Plus d'options ou gardent le réglage qu'ils avaient, et la disposition arabe n'est plus proposée.
+- La page Labs a disparu : ses interrupteurs ont rejoint Plus d'options ou ont été retirés (l'adaptation à votre frappe et votre vocabulaire personnalisé sont désormais toujours actifs), et la disposition arabe n'est plus proposée.
 
 # 0.3.22
 [Better]
@@ -58,7 +78,7 @@
 - Une installation guidée repensée passe par l’information, le micro, la liste du clavier, la disposition du clavier, les photos et le presse-papiers, Mox et un premier essai avec votre voix.
 - Des cartes de disposition vous permettent de choisir QWERTY, AZERTY, QWERTZ ou une autre disposition avec un aperçu de la première rangée de touches, dans l’installation et dans les réglages.
 - L’installation propose une étape en option pour autoriser l’accès aux photos pour vos captures d’écran et images récentes.
-- Un nouveau réglage permet d’afficher le presse-papiers et les propositions de collage dans les champs de mot de passe (désactivé par défaut ; les mots de passe et éléments sensibles ne sont toujours jamais enregistrés).
+- Un nouveau réglage permet d’afficher le presse-papiers et les propositions de collage dans les champs de mot de passe (désactivé par défaut ; les éléments marqués comme sensibles ne sont toujours jamais enregistrés).
 - Mox est le modèle vocal conseillé et peut être téléchargé pendant l’installation avec barre de progression, pause, reprise et nouvel essai.
 - Une carte Nouveautés apparaît une fois après une mise à jour.
 - Les réglages ont une page À propos avec le journal des versions, les crédits et l’information sur la garantie.

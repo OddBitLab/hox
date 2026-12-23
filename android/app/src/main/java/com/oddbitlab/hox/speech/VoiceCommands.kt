@@ -32,9 +32,9 @@ internal object VoiceCommands {
             VoiceCommand.DeleteLastSentence to listOf(
                 "delete the last sentence", "delete last sentence", "remove the last sentence", "erase the last sentence"),
             VoiceCommand.DeleteThat to listOf(
-                "delete that", "delete this"),
+                "delete that", "delete this", "delete it", "remove that", "erase that", "erase this"),
             VoiceCommand.UndoThat to listOf(
-                "undo that", "undo this"),
+                "undo that", "undo this", "undo it"),
             VoiceCommand.SelectAll to listOf(
                 "select all", "select everything"),
             VoiceCommand.DeleteEverything to listOf(
@@ -48,9 +48,10 @@ internal object VoiceCommands {
                 "efface la dernière phrase", "supprime la dernière phrase", "enlève la dernière phrase",
                 "effacer la dernière phrase", "supprimer la dernière phrase"),
             VoiceCommand.DeleteThat to listOf(
-                "efface ça", "supprime ça", "efface cela"),
+                "efface ça", "supprime ça", "efface cela", "supprime cela", "enlève ça", "enlève cela",
+                "efface-le", "efface-la", "supprime-le", "enlève-le"),
             VoiceCommand.UndoThat to listOf(
-                "annule ça", "annule cela"),
+                "annule ça", "annule cela", "annule-le", "annule-la"),
             VoiceCommand.SelectAll to listOf(
                 "tout sélectionner", "sélectionne tout", "selectionne tout"),
             VoiceCommand.DeleteEverything to listOf(
@@ -58,11 +59,14 @@ internal object VoiceCommands {
         ),
     )
 
-    /** [raw] as one comparison key: its words folded, the fillers dropped, joined by single spaces. */
+    /** [raw] as one comparison key: its words folded, the fillers dropped, joined by single spaces.
+     * "ben" drops only written lowercase — a capital "Ben" is a first name, as [SpokenText.fillers]
+     * already reads it for styling, and a name before a command must not run it. */
     private fun key(raw: String, language: String): String {
         val sounds = fillers[language].orEmpty()
-        return DictationText.words(raw).map { DictationText.folded(it.text) }
-            .filterNot { it in sounds }.joinToString(" ")
+        return DictationText.words(raw).map { it.text to DictationText.folded(it.text) }
+            .filterNot { (original, folded) -> folded in sounds && (folded != "ben" || original == "ben") }
+            .joinToString(" ") { it.second }
     }
 
     private fun phrases(language: String, vararg entries: Pair<VoiceCommand, List<String>>): Map<String, VoiceCommand> {

@@ -111,7 +111,7 @@
     <string name="settings_privacy_detail">Hox 在这台手机上将语音转换为文字，绝不上传你的声音或用它的键盘输入的内容，也不保存任何按键记录或转录内容。</string>
     <string name="settings_privacy_labs">Hox 把以下内容保存在这台手机上，绝不发送：</string>
     <string name="settings_privacy_lab_fixes">你听写后改正的词对，连同每处改正前后紧邻的词一起保存。“忘记所有学到的内容”会将其删除。</string>
-    <string name="settings_privacy_lab_clipboard">读取你复制的内容，并最多保留 20 条文字和 10 张图片，按你选择的时长保留，默认一小时，固定的直到你取消固定或删除；跳过应用标记为敏感的内容、Hox 自己的复制，以及在 Hox 键盘于密码栏或浏览器隐身标签页中打开时复制的内容。关闭后会全部删除。</string>
+    <string name="settings_privacy_lab_clipboard">读取你复制的内容，并最多保留 20 条文字和 10 张图片，按你选择的时长保留，默认一小时，固定的直到你取消固定或删除；跳过应用标记为敏感的内容、Hox 自己的复制，以及在 Hox 键盘于密码栏或浏览器隐身标签页中打开时复制的内容。键盘关闭时复制的内容照常保留。关闭后会全部删除。</string>
     <string name="settings_privacy_typing">你拒绝的纠正，以及手指落在按键上的位置。“忘记所有学到的内容”会将其删除。</string>
     <string name="settings_privacy_dictionary">你按原样保留的生词会加入 Android 自己的词典，可在那里删除。</string>
     <string name="settings_privacy_names">你在“我的词语”页面写下的姓名和术语，听写时 Hox 按你的拼写书写。你可以在那里修改。</string>
@@ -135,6 +135,7 @@
     <string name="learn_fixes_cancel">取消</string>
     <string name="signature">签名</string>
     <string name="signature_detail">在每次听写末尾添加一行，例如“Sent from Hox”</string>
+    <string name="signature_default">发自Hox</string>
     <string name="signature_one_line">请使用一行</string>
     <string name="signature_too_long">请使用不超过 200 个字符</string>
     <string name="signature_same_line">放在同一行</string>
@@ -144,6 +145,8 @@
     <string name="number_row_detail">在字母上方显示 1–0</string>
     <string name="smart_quotes">智能引号</string>
     <string name="smart_quotes_detail">用 ’ ‘ “ ” 代替 \' 和 \"</string>
+    <string name="late_correction">修正前面的词</string>
+    <string name="late_correction_detail">英语和法语：根据下一个词修正前一个词</string>
     <string name="theme">主题</string>
     <string name="theme_system">跟随手机</string>
     <string name="theme_dark">深色</string>
@@ -169,11 +172,12 @@
     <string name="delete_words">长按删除整个单词</string>
     <string name="delete_words_detail">长按删除键时整词删除，按得越久删得越快</string>
     <string name="clipboard_history">剪贴板历史记录</string>
-    <string name="clipboard_history_detail">在这台手机上保留最近复制的文字和图片</string>
+    <string name="clipboard_history_detail">在这台手机上保留最近复制的文字和图片。截图需开启“提供新的截图”</string>
     <string name="offer_copied">提供刚复制的内容</string>
     <string name="offer_screenshot">提供新的截图</string>
     <string name="offer_screenshot_detail">在按键上方显示最近的屏幕截图。应用不接受图片时，点按即可复制</string>
     <string name="offer_copied_detail">在工具栏中显示一次刚复制的内容</string>
+    <string name="offer_copied_needs_history">需要开启剪贴板历史记录</string>
     <string name="password_manager_suggestions">密码管理器</string>
     <string name="password_manager_suggestions_detail">在建议栏中显示自动填充服务提供的登录信息、验证码和卡片</string>
     <string name="hardware_keyboard">实体键盘</string>
@@ -340,6 +344,9 @@
     <string name="clipboard_summary_off">已关闭</string>
     <string name="clipboard_section_history">历史</string>
     <string name="clipboard_section_suggestions">建议</string>
+    <string name="clipboard_section_privacy">隐私</string>
+    <string name="clipboard_in_passwords">在密码框中显示剪贴板</string>
+    <string name="clipboard_in_passwords_detail">允许在密码框中粘贴已保存的内容。密码和敏感剪贴内容仍永远不会被保存。</string>
     <string name="clipboard_retention">内容保留时长</string>
     <string name="clipboard_retention_detail">Hox 保留最新的 20 条文字和 10 张图片。固定的内容会一直保留，直到您取消固定或删除。</string>
     <string name="clipboard_keep_10_minutes">10 分钟</string>

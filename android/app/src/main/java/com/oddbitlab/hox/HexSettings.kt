@@ -265,14 +265,16 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     // The layout's own language, as the keyboard draws it: a second typing language equal to it does nothing
     // (the engine ignores it), so it is neither offered nor shown as chosen.
     val layoutLanguageCode = (selectedLayout ?: automatic.layout ?: Spoken.English).layoutCode
+    // Without a typing model for the layout the engine never reads a second language.
+    val secondLanguageUsed = typingLayout(selectedLayout, automatic)
+        ?.let { TypingModel.hasPack(context.assets, it.layoutCode) } == true
     val height = remember(revision) { typing.height }
     val style = remember(revision) { speech.style }
     val noiseReduction = remember(revision) { speech.noiseReduction }
     val clean = remember(revision) { speech.clean }
-    // Cleanup repairs English, French, Spanish, German and Norwegian. Automatic can choose among several:
-    // one without rules is enough that a switch reading On would promise a cleanup nothing runs.
+    // Automatic can choose among several: the switch works as soon as one of them has something to clean.
     val cleanAvailable = remember(revision, LocalConfiguration.current) {
-        (if (selectedLanguage != null) listOf(selectedLanguage) else automaticChoices).all { SpokenCleanup.supports(it.code) }
+        (if (selectedLanguage != null) listOf(selectedLanguage) else automaticChoices).any { SpokenText.cleans(it.code) }
     }
     val spokenPunctuation = remember(revision) { speech.spokenPunctuation }
     val voiceEdit = remember(revision) { speech.voiceEdit }
@@ -354,7 +356,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val clipboardKeep = remember(revision) { typing.clipboardKeep }
     val offerCopied = remember(revision) { typing.offerCopied }
     val offerScreenshot = remember(revision) { typing.offerScreenshot }
+    val clipboardInPasswords = remember(revision) { typing.clipboardInPasswords }
     val smartQuotes = remember(revision) { typing.smartQuotes }
+    val lateCorrection = remember(revision) { typing.lateCorrection }
     val holdSpace = remember(revision) { typing.holdSpace }
     val holdDelay = remember(revision) { typing.holdDelay }
     val secondLanguage = remember(revision) { typing.secondLanguage }
@@ -590,9 +594,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 if (selectedLayout == null) stringResource(R.string.settings_layout_follows, automatic.label) else null,
                                 selectedLayout?.label ?: stringResource(R.string.settings_automatic), { open(Page.Layout) })
                             // Hox: a second word list for autocorrect and suggestions, followed word by word.
-                            Rule(); Entry(stringResource(R.string.second_language), stringResource(R.string.second_language_detail),
-                                secondLanguage?.takeIf { it.layoutCode != layoutLanguageCode }?.label ?: stringResource(R.string.keyboard_off),
-                                { open(Page.SecondLanguage) })
+                            if (secondLanguageUsed) {
+                                Rule(); Entry(stringResource(R.string.second_language), stringResource(R.string.second_language_detail),
+                                    secondLanguage?.takeIf { it.layoutCode != layoutLanguageCode }?.label ?: stringResource(R.string.keyboard_off),
+                                    { open(Page.SecondLanguage) })
+                            }
                             Rule(); Entry(stringResource(R.string.settings_keyboard_height), value = stringResource(height.label),
                                 action = { open(Page.Height) })
                             Rule(); Toggle(stringResource(R.string.number_row), stringResource(R.string.number_row_detail),
@@ -635,6 +641,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         unpinnedCount = clipboardItems.count { !it.pinned },
                         offerCopied = offerCopied,
                         offerScreenshot = offerScreenshot,
+                        inPasswords = clipboardInPasswords,
                         screenshotAccess = screenshotAccess,
                         clearing = clearingClipboard,
                         onHistoryChange = {
@@ -648,6 +655,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         },
                         onOfferCopiedChange = { typing.offerCopied = it },
                         onOfferScreenshotChange = { typing.offerScreenshot = it },
+                        onInPasswordsChange = { typing.clipboardInPasswords = it },
                         onClearAsk = { clearingClipboard = true },
                         onClearCancel = { clearingClipboard = false },
                         onClearConfirm = { ClipboardHistory.clearUnpinned(context); clearingClipboard = false },
@@ -726,12 +734,15 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             else -> stringResource(R.string.publisher_update_current)
                         }
                         Card {
-                            Entry(stringResource(R.string.updates_row), updateState, value = stringResource(R.string.update_check),
-                                action = {
-                                    if ((snapshot.appUpdate != null || snapshot.modelOffer != null) && !snapshot.checking) open(Page.Home)
-                                    else UpdateCenter.check(context, manual = true)
-                                })
-                            Rule(); Entry(stringResource(R.string.whats_new_row), action = { open(Page.WhatsNew) })
+                            if (BuildConfig.UPDATES) {
+                                Entry(stringResource(R.string.updates_row), updateState, value = stringResource(R.string.update_check),
+                                    action = {
+                                        if ((snapshot.appUpdate != null || snapshot.modelOffer != null) && !snapshot.checking) open(Page.Home)
+                                        else UpdateCenter.check(context, manual = true)
+                                    })
+                                Rule()
+                            }
+                            Entry(stringResource(R.string.whats_new_row), action = { open(Page.WhatsNew) })
                             Rule(); Entry(stringResource(R.string.home_run_setup), action = { setupPage(1) })
                             Rule(); Entry(stringResource(R.string.report_problem), stringResource(R.string.report_problem_note),
                                 action = { problemsInitialArea = null; problemsParent = Page.AboutHelp; open(Page.Problems) })
@@ -788,6 +799,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 deleteWords) { typing.deleteWords = it }
                             Rule(); Toggle(stringResource(R.string.smart_quotes), stringResource(R.string.smart_quotes_detail),
                                 smartQuotes) { typing.smartQuotes = it }
+                            Rule(); Toggle(stringResource(R.string.late_correction), stringResource(R.string.late_correction_detail),
+                                lateCorrection) { typing.lateCorrection = it }
                             Rule(); Toggle(stringResource(R.string.settings_swear_words), stringResource(R.string.settings_swear_words_detail),
                                 swearWords) { typing.suggestSwearWords = it }
                             // One toggle for the three emoji switches: on while any is on, and it sets all three.
@@ -854,7 +867,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                     }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                                         textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp),
                                         cursorBrush = SolidColor(ink), decorationBox = { field ->
-                                            Box { if (signatureDraft.isEmpty()) Label(Signature.DEFAULT_TEXT, muted = true); field() }
+                                            Box { if (signatureDraft.isEmpty()) Label(stringResource(R.string.signature_default), muted = true); field() }
                                         })
                                     if (problem != null) Label(stringResource(when (problem) {
                                         Signature.Problem.Line -> R.string.signature_one_line
@@ -1176,9 +1189,14 @@ private fun reflow(lines: List<String>) = buildString {
         .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         RowTitle(title, note, noteLines)
-        Box(Modifier.size(38.dp, 23.dp).background(colorResource(if (on) R.color.ink else R.color.modifier), RoundedCornerShape(50))
-            .padding(3.dp), contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
-            Spacer(Modifier.size(17.dp).background(colorResource(if (on) R.color.page else R.color.key), RoundedCornerShape(50)))
-        }
+        SwitchMark(on)
+    }
+}
+
+/** The switch drawn at the end of a [Toggle] row; the setup's password-field card shows the same one. */
+@Composable internal fun SwitchMark(on: Boolean) {
+    Box(Modifier.size(38.dp, 23.dp).background(colorResource(if (on) R.color.ink else R.color.modifier), RoundedCornerShape(50))
+        .padding(3.dp), contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
+        Spacer(Modifier.size(17.dp).background(colorResource(if (on) R.color.page else R.color.key), RoundedCornerShape(50)))
     }
 }

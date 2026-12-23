@@ -11,14 +11,18 @@ internal object TypingLanguages {
      * else the word keeps [current], so a sentence never flips back and forth on words both languages share. */
     fun choose(before: String, current: String, other: String, spells: (String, String) -> Boolean): String {
         if (current == other) return current
-        val sentence = before.takeLastWhile { it !in ".!?…\n" }
-        val a = DictationLanguage.matching(current)
-        val b = DictationLanguage.matching(other)
-        if (a != null && b != null && sentence.isNotBlank()) {
-            writtenLanguageWinner(sentence, listOf(a, b))?.let { return if (it == a) current else other }
-        }
+        clear(before, current, other)?.let { return it }
         val last = TypingWord.previousWord(before)
         if (last.isNotEmpty() && spells(other, last) && !spells(current, last)) return other
         return current
+    }
+
+    /** The one of the two languages the little words of the sentence so far say clearly, or null when they don't. */
+    fun clear(before: String, current: String, other: String): String? {
+        val sentence = before.takeLastWhile { it !in ".!?…\n" }
+        val a = DictationLanguage.matching(current) ?: return null
+        val b = DictationLanguage.matching(other) ?: return null
+        if (sentence.isBlank()) return null
+        return writtenLanguageWinner(sentence, listOf(a, b))?.let { if (it == a) current else other }
     }
 }

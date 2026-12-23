@@ -6,7 +6,7 @@
     <string name="changelog_better">Daha iyi</string>
     <string name="changelog_fixed">Düzeltildi</string>
     <string name="changelog_changed">Değişti</string>
-    <string name="changelog_worse">Kötüleşen veya kaldırılan</string>
+    <string name="changelog_worse">Kötüleşenler veya kaldırılanlar</string>
     <string name="about_version">Hox %1$s</string>
     <string name="about_changelog_title">Sürüm günlüğü</string>
     <string name="about_notice_title">Garanti yok</string>

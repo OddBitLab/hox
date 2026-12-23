@@ -111,8 +111,16 @@ internal object SpeechModel {
     private val keepGeneration = AtomicLong(0L)
     /** Dictations recording or transcribing in this process, counted from MicCapture's published phases: the keep
      * timer never frees the model under one, and the keep time runs from the last one's end. Atomic so the main
-     * thread never waits for a decode's monitor to count one. */
+     * thread never waits for a decode's monitor to count one; the start side additionally takes
+     * [dictationStartLock], which never wraps a decode. */
     private val dictating = AtomicInteger(0)
+    /** Decides the keep timer against a dictation start under one lock: [releaseIfIdle] decides and frees while
+     * holding it, and [dictationStarted] counts while holding it, so a free never lands on a dictation the
+     * timer did not see (a generation bump cannot help — a timer past its check is never re-asked). Never held
+     * while decoding: a start waits at most for one model free, never for a decode. Who can wait on it: main
+     * (a dictation start) and the model timer thread (the decision and release), each only for the other
+     * side's count or one free. Lock order: the SpeechModel monitor, then this — never the reverse. */
+    private val dictationStartLock = Any()
     private var handle = 0L
     /** The loaded model: the downloaded file's path, "" for the bundled one, null for none. */
     private var loaded: String? = null
@@ -219,6 +227,11 @@ internal object SpeechModel {
      * only bounds the entries of decodes that never ran, and a stale entry could never abort a future decode. */
     private val abandoned = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
     private const val ABANDONED_CAP = 64
+    /** Never throws: ✕ calls [abort] on the main thread, and a native library that failed to load leaves its class
+     * erroneous, so every touch of it throws LinkageError. [abandoned] still records the abort. */
+    private val standardDecodes = StandardDecodes(abandoned, ABANDONED_CAP) { job ->
+        try { Whisper.abort(job) } catch (_: LinkageError) {}
+    }
 
     @Synchronized fun decode(app: Context, pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Decoded {
         try {
@@ -408,13 +421,20 @@ internal object SpeechModel {
         decodeStarts()
         // whisper.cpp's timings belong to this decode only once one ran; with no model they are an earlier one's.
         if (handle != 0L) whisperRan = true
-        var bytes = if (handle != 0L) Whisper.decode(handle, small, pcm, count, threadsFor(app), language, translate, prompt, job) else null
+        var bytes = if (handle != 0L) standardDecodes.run(job) {
+            Whisper.decode(handle, small, pcm, count, threadsFor(app), language, translate, prompt, job)
+        } else null
         // A failed decode of verified weights is usually a shortage of memory, not bad bytes: keep the download for
         // the next dictation, and let the bundled model run this one. Only a checksum that no longer matches removes it.
         if (bytes == null && small && job !in abandoned) {
             unload()
             ModelStore.small.removeIfChecksumFailed(app.noBackupFilesDir, app)
-            if (open(app, null)) { whisperRan = true; bytes = Whisper.decode(handle, false, pcm, count, threadsFor(app), language, translate, prompt, job) }
+            if (open(app, null)) {
+                whisperRan = true
+                bytes = standardDecodes.run(job) {
+                    Whisper.decode(handle, false, pcm, count, threadsFor(app), language, translate, prompt, job)
+                }
+            }
         }
         if (bytes == null && job !in abandoned) HexProblems.record(app, ProblemArea.Dictation, ProblemLevel.Error,
             "standard_decode_failed small=$small")
@@ -467,13 +487,8 @@ internal object SpeechModel {
     /** Ends [job]'s decode at whisper.cpp's next check (after an encoder pass or a token). Not under the lock,
      * which that decode holds. */
     fun abort(job: Long) {
-        // Job numbers are never reused, so dropping stale entries cannot abort a future decode; the cap only bounds
-        // the memory of entries whose decode never ran (a queued speculation abandoned before it started).
-        if (abandoned.size >= ABANDONED_CAP) abandoned.clear()
-        abandoned += job
-        // Never throws: ✕ calls this on the main thread, and a native library that failed to load leaves its class
-        // erroneous, so every touch of it throws LinkageError. The Kotlin entry above still records the abort.
-        try { Whisper.abort(job) } catch (_: LinkageError) {}
+        standardDecodes.abort(job)
+        // Never throws, as above.
         if (englishUsed) try { if (Parakeet.nativeLoaded) Parakeet.abort(job) } catch (_: LinkageError) {}
     }
 
@@ -664,21 +679,26 @@ internal object SpeechModel {
 
     /** The keep timer's task: frees the model only when it is still the newest keep timer and no dictation is
      * running. A timer that a dictation outlived, or that a newer keep() replaced, does nothing — the
-     * dictation's end arms a fresh keep time from then. */
+     * dictation's end arms a fresh keep time from then. The decision and the free run under
+     * [dictationStartLock], so a start either lands before the decision (and the timer defers) or after the
+     * free (and loads the model itself) — never inside it. */
     @Synchronized private fun releaseIfIdle(mine: Long) {
-        when (keepTimerDecision(mine, keepGeneration.get(), dictating.get())) {
-            KeepTimerDecision.Replaced -> return
-            KeepTimerDecision.Dictating -> { pending = null; return }
-            KeepTimerDecision.Free -> Unit
+        synchronized(dictationStartLock) {
+            when (keepTimerDecision(mine, keepGeneration.get(), dictating.get())) {
+                KeepTimerDecision.Replaced -> return
+                KeepTimerDecision.Dictating -> { pending = null; return }
+                KeepTimerDecision.Free -> Unit
+            }
+            pending = null
+            release()
         }
-        pending = null
-        release()
     }
 
-    /** A dictation started (a MicCapture published a non-idle phase): the keep timer waits for it. Takes no
-     * lock, so the main thread never waits for a decode. */
+    /** A dictation started (a MicCapture published a non-idle phase): the keep timer waits for it. Takes
+     * [dictationStartLock] briefly, so the main thread waits at most for one model free — never for a decode,
+     * whose monitor this lock never touches. */
     fun dictationStarted() {
-        dictating.incrementAndGet()
+        synchronized(dictationStartLock) { dictating.incrementAndGet() }
     }
 
     /** A dictation ended (inserted or discarded): when none is left in the process, the keep time runs from

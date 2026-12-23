@@ -1,11 +1,23 @@
 # Fails the build if a native library imports a call that starts, replaces or traces a process, or loads a shared
-# object, or exports anything but JNI entry points.
+# object, or exports anything but JNI entry points. RUNTIME (debug and trial fixer builds, ONNX Runtime only) checks just the calls
+# that start or replace a process, and that the library carries no telemetry client.
 execute_process(COMMAND "${NM}" -D --undefined-only "${LIB}" OUTPUT_VARIABLE imports COMMAND_ERROR_IS_FATAL ANY)
-foreach(name fork execlp execve prctl dlopen system)
+set(banned fork execlp execve system)
+if(NOT RUNTIME)
+    list(APPEND banned prctl dlopen)
+endif()
+foreach(name IN LISTS banned)
     if(imports MATCHES " U ${name}(@|\n)")
         message(FATAL_ERROR "${LIB} imports ${name}")
     endif()
 endforeach()
+if(RUNTIME)
+    file(STRINGS "${LIB}" telemetry REGEX "telemetry LogManager|1DS Java|events[.]data[.]microsoft" LIMIT_COUNT 1)
+    if(telemetry)
+        message(FATAL_ERROR "${LIB} carries telemetry: ${telemetry}")
+    endif()
+    return()
+endif()
 execute_process(COMMAND "${NM}" -D --defined-only "${LIB}" OUTPUT_VARIABLE exports COMMAND_ERROR_IS_FATAL ANY)
 string(REGEX REPLACE "\n$" "" exports "${exports}")
 string(REPLACE "\n" ";" exports "${exports}")

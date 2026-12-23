@@ -289,6 +289,9 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             if (typed) v.performClick()
             if (typed && !slid) spaceKey.typedOnLift()
         }
+        // A hold that dictates already left the rollover, so its lift finishes here too; any other lift the rollover
+        // no longer owns only loses its press.
+        fun liftSpace(v: View) { if (roll.up(v) || talkingSpace) finishSpace(v) else v.isPressed = false }
         spaceKey.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -321,13 +324,13 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
                 MotionEvent.ACTION_POINTER_UP -> {
                     if (e.getPointerId(e.actionIndex) == spacePointer) {
                         spacePointer = MotionEvent.INVALID_POINTER_ID
-                        if (roll.up(v)) finishSpace(v)
+                        liftSpace(v)
                     }
                 }
                 MotionEvent.ACTION_UP -> {
                     if (spacePointer != MotionEvent.INVALID_POINTER_ID) {
                         spacePointer = MotionEvent.INVALID_POINTER_ID
-                        if (roll.up(v)) finishSpace(v)
+                        liftSpace(v)
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -1029,7 +1032,11 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             when {
                 talkingKey === k -> { talkingKey = null; v.isPressed = false; ime.finishSpeech(); done() }
                 swipes && strokeKey === k && swipe != null -> { roll.up(k); strokeMoved(k, e); finishSwipe(); done() }
-                else -> { if (strokeKey === k) forgetStroke(); if (roll.up(k) && finish()) k.typedOnLift() }
+                else -> {
+                    if (strokeKey === k) forgetStroke()
+                    // A key the rollover already typed only loses its press here: it must never stay drawn pressed.
+                    if (roll.up(k)) { if (finish()) k.typedOnLift() } else k.isPressed = false
+                }
             }
         }
         k.setOnTouchListener { v, e ->
@@ -1090,9 +1097,10 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
                     else if (x < -slop || x > v.width + slop || y < -slop || y > v.height + slop) {
                         if (v.isPressed) clearCallout()
                         v.isPressed = false
-                    } else if (!v.isPressed && !feedback.choosing) {
+                    } else if (!v.isPressed && !feedback.choosing && roll.holds(k)) {
                         // The finger slid off and came back: the key is pressed again, with its pop-up, as
-                        // Gboard's and iOS's keys do, so lifting here types it.
+                        // Gboard's and iOS's keys do, so lifting here types it. Not once the key has typed
+                        // early (another key went down, a strip tap, a reset): its lift no longer clears it.
                         v.isPressed = true
                         val shown = preview()
                         if (shown != null && ime.feedback.popups && ime.previewAllowed) feedback.present(k.face, listOf(shown))
@@ -1120,7 +1128,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
                         done()
                     }
                     if (strokeKey === k) cancelSwipe()
-                    if (roll.up(k)) { v.isPressed = false; clearCallout(); done() }
+                    if (roll.up(k)) { v.isPressed = false; clearCallout(); done() } else v.isPressed = false
                 }
             }
             true
@@ -1203,7 +1211,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             trail.begin(List(st.count) { floatArrayOf(st.xs[it].toFloat(), (st.ys[it] + rows.top).toFloat()) })
             preview.next()
         }
-        swipe?.let { s -> preview.schedule(st, s.reader, grid, s.previous) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
+        swipe?.let { s -> preview.schedule(st, s.reader, s.other, grid, s.previous) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
         return true
     }
 
@@ -1216,7 +1224,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         forgetStroke(); preview.next(); trail.fade()
         if (st == null || s == null) return
         val grid = geometry() ?: run { ime.engine.cancelSwipe(); return }
-        val readings = reused ?: s.reader.ranked(s.reader.decode(st.xs, st.ys, st.ts, st.count, grid, s.previous, 8).candidates)
+        val reading = reused ?: s.reader.read(st.xs, st.ys, st.ts, st.count, grid, s.previous, s.other)
+        val readings = reading.words
         val letter = key?.let { slidTap(st, it) }
         if (key != null && letter != null) {
             // A finger that wobbled on its key and lifted on it (or within touch slop) types the letter, unless
@@ -1230,14 +1239,14 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             val fits = top != null && startsAndEnds(top, letter)
             // A quick swipe of a short everyday word ("été", "non") draws the same path as a wobble, so that word stays
             // when the finger went as far as the word's keys.
-            if (top == null || (wobble && !(fits && s.reader.common(top) && farthestKey(top, letter, grid) <= reach + 0.5)) || (!wobble && !swipe && !fits)) {
+            if (top == null || (wobble && !(fits && reading.by.common(top) && farthestKey(top, letter, grid) <= reach + 0.5)) || (!wobble && !swipe && !fits)) {
                 // A tap that slid ("a" dragged a little too far and back): its letter goes in as a tap's would.
                 ime.engine.cancelSwipe()
                 slidTap = true; key.performClick(); slidTap = false
                 return
             }
         }
-        ime.engine.endSwipe(readings)
+        ime.engine.endSwipe(readings, reading.by)
     }
 
     /** The system took the touch away: nothing goes in. */

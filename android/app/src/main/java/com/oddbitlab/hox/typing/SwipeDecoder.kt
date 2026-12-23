@@ -29,9 +29,16 @@ import kotlin.math.sqrt
  *    from "tied"; a pause on r can;
  * 5. and weighed with the model's frequency of the word after the word before.
  * A letter without a key reads through the keys a person swipes for it: ß through s, French œ and æ
- * through o and e, a and e (iPhone drops those words). Nothing is built ahead or kept between swipes, and a
- * read touches only the mapped model and its own arrays, so it may run off the main thread. */
-internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters = Parameters()) {
+ * through o and e, a and e (iPhone drops those words). French also reads an elided word and the word after it
+ * as one swipe ("l'armée"), forms the model mostly lacks. Nothing is built ahead or kept between swipes, and a
+ * read touches only the mapped model and its own arrays, so it may run off the main thread.
+ *
+ * With a [SwipeNet] and the points' times, steps 2 to 5 give way to a second path ([netRead]): the network says at
+ * each moment which key the finger is on, every word of the list is scored on those probabilities, and the best
+ * are weighed with the word model and the spatial score above. */
+internal class SwipeDecoder @JvmOverloads constructor(val model: TypingModel, val parameters: Parameters = Parameters(),
+                                                      net: SwipeNet? = null) {
+    @Volatile var net = net
     /** iPhone's, tuned on synthetic swipes of the autocorrect benchmark's held-out dev sentences (English
      * and Spanish; experiment 2026-11-20-hex-swipe-typing), never its test sentences. */
     data class Parameters(
@@ -88,7 +95,48 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
         val straightKeyCost: Double = 2.5,
         val cornerKeyCost: Double = 2.0,
         val straightAngle: Double = 20.0,
+        /** French only: read forms such as "l'armée" made of a prefix and a model word. */
+        val joinedForms: Boolean = true,
+        /** The highest unigram cost of a word so joined. */
+        val joinedCostLimit: Double = 13.7,
+        /** Nats added to the prefix's cost and the word's, fitted on French text counts (the model counts "l" and
+         * "d" far below their use). Too few forms outside the model to fit qu and lorsqu well, none for jusqu;
+         * puisqu's constant stands for its own cost too. */
+        val lCost: Double = -4.8,
+        val dCost: Double = -4.4,
+        val quCost: Double = -1.6,
+        val jusquCost: Double = 0.0,
+        val lorsquCost: Double = -0.8,
+        val puisquCost: Double = 12.0,
+        /** More for l' before a word that looks plural (l' stands before singulars). Fitted on all such forms' total
+         * count in the text against all l' forms': hardly any occurs often enough to fit alone. */
+        val lPluralCost: Double = 4.3,
+        /** Read with the network when there is one. */
+        val useNet: Boolean = true,
+        /** Words the network's path weighs again: the best by their network and unigram costs. */
+        val netShortlist: Int = 80,
+        /** Nats past the best word's network cost beyond which a word, or all with its first letters, is dropped. */
+        val netMargin: Double = 11.0,
+        /** Weights of the network's cost, the spatial cost without its turns and pauses, and those. Fitted, with
+         * [netMargin], on 20,000 English swipes and 2,300 German and Spanish ones, none of them test swipes. */
+        val ctcWeight: Double = 0.6,
+        val netSpatialWeight: Double = 0.4,
+        val netEvidenceWeight: Double = 0.5,
+        /** The least the network's probabilities of a key the path goes right across add up to. The network looks for a
+         * letter where the finger slows or turns, and a fast swipe does neither at one in the middle of a straight
+         * line ("qui" on AZERTY read "si"). Fitted on drawn French swipes at three speeds, with 10,000 English
+         * validation swipes unharmed; higher, more and more "si" turn into "qui". */
+        val crossedKey: Double = 0.003,
+        /** [straightKeyCost] when the network reads: nothing, for its own cost already says how well the path passes
+         * such a key, and paying twice read "nous" as "nos" and "vous" as "vos". Real swipes: 10 more right and 4
+         * fewer of 10,000 English validation ones, 19 and 1 of 2,483 French. */
+        val netStraightKeyCost: Double = 0.0,
     ) {
+        /** In [Elision.PREFIXES]' order. */
+        fun joinedCost(prefix: Int) = when (prefix) {
+            0 -> lCost; 1 -> dCost; 2 -> quCost; 3 -> jusquCost; 4 -> lorsquCost; else -> puisquCost
+        }
+
         /** -ln of a point landing [squared] pitches² from a key's centre under a tight and a stray spread; 0 at the centre. */
         fun cost(squared: Double, sigma: Double, straying: Double): Double {
             val near = (1 - stray) / (sigma * sigma)
@@ -101,6 +149,13 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
     /** A reading: the word as the model spells it (lowercase, with its accents), or an extra word as given. */
     data class Candidate(val text: String, val cost: Double)
     data class Reading(val candidates: List<Candidate>, val scored: Int)
+    /** For benchmarks: what [netRead] weighed for each word of its shortlist, and where its time went. */
+    class NetRow(val text: String, val ctc: Double, val lm: Double, val spatial: Double, val evidence: Double, val cost: Double)
+    class NetTrace {
+        var networkNanos = 0L
+        var walkNanos = 0L
+        val rows = ArrayList<NetRow>()
+    }
 
     /** Words read beside the model's, each with its own cost (-ln P): English contractions, which Google
      * Books barely counts ("do n't"), and your own words. */
@@ -155,10 +210,99 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
     /** The model's words that [extra] also has, read only as extra words. */
     @Volatile private var extraIndices: Set<Int> = emptySet()
 
+    private val elision = if (model.language == "fr" && parameters.joinedForms) Elision(model, parameters.joinedCostLimit) else null
+
+    /** The French words that join the next with an apostrophe, and which of the model's words may follow each. */
+    private class Elision(val model: TypingModel, val costLimit: Double) {
+        /** Each prefix's letters and apostrophe as the model's codes. */
+        val codes = PREFIXES.map { p -> IntArray(p.length + 1) { model.code(if (it < p.length) p[it] else '\'') } }
+        /** Each prefix's own index in the model, for its cost after the word before; -1 when it lacks it. */
+        val heads = IntArray(PREFIXES.size) { if (PREFIXES[it] == "puisqu") -1 else model.index(PREFIXES[it]) }
+        /** The letters a joined word may start with: vowels and h (y starts too few). */
+        val initials = (1..model.alphabet).filter {
+            model.character(it) in "œæ" || model.character(model.bases[it]) in "aeiouh"
+        }.toIntArray()
+        private val aspirated = indices(ASPIRATED_H + ASPIRATED_H.map { it + "s" })
+        private val barred = PREFIXES.map { indices(BARRED[it].orEmpty()) }
+        private val onlyAfterJusqu = indices(AFTER_JUSQU)
+        private val jusqu = PREFIXES.indexOf("jusqu")
+
+        private val s = model.code('s')
+        private val x = model.code('x')
+
+        /** Whether model word [i] ends in s or x and the model has it without that letter, at least as likely. */
+        fun looksPlural(i: Int): Boolean {
+            val last = model.byte(i, model.length(i) - 1)
+            if (last != s && last != x) return false
+            val one = model.index(model.text(i).dropLast(1))
+            return one >= 0 && model.unigramCost(one) <= model.unigramCost(i)
+        }
+
+        private val determiners = indices(DETERMINERS)
+        private val one = indices(listOf("un", "une"))
+
+        /** After a determiner no l' or d' form stands ("la l'une"), though "un d'entre eux" does. */
+        fun barredAfter(previous: Int, prefix: Int) = prefix < 2 && (previous in determiners || prefix == 0 && previous in one)
+
+        private fun indices(words: List<String>) = words.map(model::index).filter { it >= 0 }.toHashSet()
+
+        /** Whether any prefix may stand before model word [i]. */
+        fun joins(i: Int, swears: Boolean) = model.unigramCost(i) <= costLimit && (model.length(i) >= 2 || i in onlyAfterJusqu) &&
+            i !in aspirated && !model.neverSuggest.blocks(i, swears)
+
+        fun allows(prefix: Int, i: Int) =
+            if (prefix == jusqu) i in onlyAfterJusqu else model.length(i) >= 2 && i !in barred[prefix]
+
+        companion object {
+            val PREFIXES = listOf("l", "d", "qu", "jusqu", "lorsqu", "puisqu")
+            val BARRED = mapOf(
+                // "ait" too: "l'ait" is rare, and it would take the clean swipe of "lait".
+                "l" to listOf("il", "ils", "elle", "elles", "et", "ou", "où", "au", "aux", "eux", "ait"),
+                "d" to listOf("il", "ils", "et", "est", "ont"),
+            )
+            val DETERMINERS = "le la les du des au aux ce cet cette ces mon ma mes ton ta tes son sa ses notre votre nos vos leurs".split(' ')
+            val AFTER_JUSQU = listOf("à", "au", "aux", "en", "ici", "alors", "où", "hier")
+            /** Common words whose h keeps the prefix whole ("le haricot"); their plurals in s count too. */
+            val ASPIRATED_H = ("hache haie haine haïr hall halle halte hamac hameau hamster hanche handball handicap hangar hanté " +
+                "harassé harcèlement hardi harem hareng hargne haricot harnais harpe hasard hâte hausse haut haute hautain " +
+                "hauteur havre hennissement héraut hernie hérisson héros herse hêtre hibou hideux hiérarchie hisser hochet " +
+                "hockey hollandais homard hongrois honte honteux horde hors hotte houblon houe houille houle houlette houx " +
+                "hublot huche huées huguenot huis huit huitaine huitième huppe hurlement hurler hutte").split(' ')
+        }
+    }
+
+    /** A reading's word: a model index, -1 - n for extra word n, or past the model's words a prefix and a word. */
+    private fun joinedId(prefix: Int, word: Int) = model.words * (prefix + 1) + word
+    private fun text(id: Int, extras: ExtraWords?): String = when {
+        id < 0 -> extras!!.texts[-1 - id]
+        id < model.words -> model.text(id)
+        else -> Elision.PREFIXES[id / model.words - 1] + "'" + model.text(id % model.words)
+    }
+
+    /** Every joined form a swipe could read as, for benchmarks that ask what is in the list. */
+    @JvmName("joinedForms")
+    internal fun joinedForms(): List<String> {
+        val e = elision ?: return emptyList()
+        val forms = ArrayList<String>()
+        for (i in 0 until model.words) {
+            if (!e.joins(i, swears)) continue
+            val word = model.text(i)
+            if ('\'' in word || model.code(word[0]) !in e.initials) continue
+            for (p in Elision.PREFIXES.indices) if (e.allows(p, i)) {
+                val form = Elision.PREFIXES[p] + "'" + word
+                if (model.index(form) < 0) forms.add(form)
+            }
+        }
+        return forms
+    }
+
     /** The likeliest words for a swipe along the points ([xs], [ys], the first [count], in [grid]'s
      * coordinates), best first; empty when it can't be read as one. [times] (seconds, each point's) show
-     * where the finger paused; without them only its turns count. [previous] is the word before, lowercase. */
-    fun read(xs: DoubleArray, ys: DoubleArray, times: DoubleArray?, count: Int, grid: KeyGrid, previous: String?, limit: Int = 4): Reading {
+     * where the finger paused; without them only its turns count, and the network isn't used. [previous] is the word
+     * before, lowercase. */
+    @JvmOverloads
+    fun read(xs: DoubleArray, ys: DoubleArray, times: DoubleArray?, count: Int, grid: KeyGrid, previous: String?, limit: Int = 4,
+             trace: NetTrace? = null): Reading {
         val p = parameters
         val none = Reading(emptyList(), 0)
         if (grid.pitchX <= 0 || grid.pitchY <= 0 || count < 2 || limit <= 0 || p.samples < 4) return none
@@ -166,6 +310,15 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
         if (keys.size < 2 || keys.size > 64) return none
         val gesture = Gesture.of(xs, ys, times, count, grid.pitchX, grid.pitchY, p) ?: return none
         if (gesture.length < p.minimumLength) return none
+        val net = net
+        // A short path that lifts where it went down may be a tap that slid, which the keyboard tells from a word by
+        // how this reading ranks ("été", "non"); the network's ranking would move that line, so such a path keeps
+        // the reading by shape.
+        val wobble = gesture.length <= WOBBLE_LENGTH &&
+            abs(gesture.rawX[gesture.rawCount - 1] - gesture.rawX[0]) <= WOBBLE_END &&
+            abs(gesture.rawY[gesture.rawCount - 1] - gesture.rawY[0]) <= WOBBLE_END
+        if (net != null && !wobble && p.useNet && times != null && times.size >= count)
+            return netRead(net, xs, ys, times, count, grid, keys, gesture, previous, limit, trace)
         val startX = gesture.rawX[0]; val startY = gesture.rawY[0]
         val endX = gesture.rawX[gesture.rawCount - 1]; val endY = gesture.rawY[gesture.rawCount - 1]
 
@@ -184,12 +337,14 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
         if (starts.isEmpty() || endMask == 0L) return none
 
         // 2. Words that start on a start key, end on an end key, keep near the path and are about as long:
-        // their keys (repeats run together, apostrophes left out). An id is a model word's index, or
-        // -1 - n for extra word n.
+        // their keys (repeats run together, apostrophes left out). Ids as [joinedId] says.
         val words = IntList(); val offsets = IntList().also { it.add(0) }; val sequence = IntList()
         val lengths = DoubleList(); val nearness = DoubleList()
         val scratch = IntArray(64); val codes = IntArray(64)
         val gestureLength = gesture.length
+        val swears = swears
+        val extras = extra
+        val skipped = extraIndices
         fun consider(word: IntArray, size: Int, id: Int) {
             // The last key first: most words end elsewhere.
             var j = size - 1
@@ -218,9 +373,6 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
             for (i in 0 until n) sequence.add(scratch[i])
             words.add(id); lengths.add(length); offsets.add(sequence.size); nearness.add(squares / n)
         }
-        val swears = swears
-        val extras = extra
-        val skipped = extraIndices
         for ((s, _) in starts) for (code in keys.codesOfKey[s]) {
             val lo = model.bound(0, model.words, 0, code)
             val hi = model.bound(lo, model.words, 0, code + 1)
@@ -230,6 +382,55 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
             }
         }
         if (extras != null) for (n in 0 until extras.size) { val c = extras.codes[n]; if (c.size <= 64) consider(c, c.size, -1 - n) }
+        if (elision != null) {
+            // The prefixes whose first key may start the swipe and whose keys the path passes.
+            val prefixes = elision.codes.indices.filter { at ->
+                val prefix = elision.codes[at]
+                val first = keys.first(prefix[0])
+                first >= 0 && startCost[first].isFinite() &&
+                    prefix.all { keys.skips(it) || (keys.first(it) >= 0 && near[keys.first(it)] <= p.nearRadius) }
+            }
+            val joined = IntArray(64)
+            // Whether the path passes a letter's keys; never for the apostrophe, so words with one stay whole.
+            val passes = BooleanArray(model.alphabet + 1) { code ->
+                val first = if (code == 0) -1 else keys.first(code)
+                first >= 0 && near[first] <= p.nearRadius && keys.second(code).let { it < 0 || near[it] <= p.nearRadius }
+            }
+            // The path already passes the first [checked] letters of word [i].
+            fun join(i: Int, checked: Int) {
+                if (model.unigramCost(i) > p.joinedCostLimit) return
+                val size = model.codes(i, codes)
+                // The word's last key is the form's: most end elsewhere.
+                val endKey = keys.last(codes[size - 1])
+                if (endKey < 0 || endMask and (1L shl endKey) == 0L) return
+                for (k in checked until size) if (!passes[codes[k]]) return
+                if (!elision.joins(i, swears)) return
+                for (at in prefixes) {
+                    val prefix = elision.codes[at]
+                    if (prefix.size + size > joined.size || !elision.allows(at, i)) continue
+                    prefix.copyInto(joined)
+                    codes.copyInto(joined, prefix.size, 0, size)
+                    consider(joined, prefix.size + size, joinedId(at, i))
+                }
+            }
+            // The words [lo] until [hi] share [depth] letters: a next letter off the path drops all that go on with it.
+            fun walk(lo: Int, hi: Int, depth: Int) {
+                var at = lo
+                while (at < hi && model.length(at) == depth) join(at++, depth)
+                while (at < hi) {
+                    val code = model.byte(at, depth)
+                    val end = model.bound(at, hi, depth, code + 1)
+                    if (passes[code]) {
+                        if (depth < 2 && end - at > 16) walk(at, end, depth + 1) else for (i in at until end) join(i, depth + 1)
+                    }
+                    at = end
+                }
+            }
+            if (prefixes.isNotEmpty()) for (code in elision.initials) if (passes[code]) {
+                val lo = model.bound(0, model.words, 0, code)
+                walk(lo, model.bound(lo, model.words, 0, code + 1), 1)
+            }
+        }
         if (words.size == 0) return none
 
         // 3. A quick point-by-point pass over them all, then the aligned pass for the best.
@@ -255,26 +456,283 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
                 startCost[sequence[offsets[c]]] + endCost[sequence[offsets[c + 1] - 1]] + p.locationWeight * nearness[c] +
                     p.lmWeight * lmCost(words[c], -1, extras)
             }
-            pool = pool.sortedWith(compareBy { rough[it] }).take(p.prefilter).toIntArray()
+            // Only those up to the last kept cost are sorted: a long swipe has many times more.
+            val last = rough.copyOf().also { it.sort() }[p.prefilter - 1]
+            pool = pool.filter { rough[it] <= last }.sortedWith(compareBy { rough[it] }).take(p.prefilter).toIntArray()
         }
         val quick = DoubleArray(pool.size) { spatial(pool[it], aligned = false) + p.lmWeight * lmCost(words[pool[it]], -1, extras) }
         val order = pool.indices.sortedWith(compareBy { quick[it] })
 
-        val previousWord = previous?.let { model.index(it.lowercase()) } ?: -1
+        val previousWord = previousIndex(previous)
         val scored = ArrayList<Pair<Int, Double>>()
         for (q in order.take(max(limit, p.shortlist))) {
             val c = pool[q]
             val word = words[c]
-            if (word >= 0 && model.neverSuggest.blocksFollowing(word, swears, previousWord)) continue
+            if (word in 0 until model.words && model.neverSuggest.blocksFollowing(word, swears, previousWord)) continue
+            // A form the model or the extra words already have is read as theirs.
+            if (word >= model.words) {
+                if (elision!!.barredAfter(previousWord, word / model.words - 1)) continue
+                val form = text(word, extras)
+                if (model.index(form) >= 0 || extras?.texts?.any { it.equals(form, ignoreCase = true) } == true) continue
+            }
             scored.add(word to spatial(c, aligned = true) + p.lmWeight * lmCost(word, previousWord, extras))
         }
         scored.sortBy { it.second }
-        val candidates = scored.take(limit).map { (word, cost) -> Candidate(if (word >= 0) model.text(word) else extras!!.texts[-1 - word], cost) }
+        val candidates = scored.take(limit).map { (word, cost) -> Candidate(text(word, extras), cost) }
         return Reading(candidates, words.size)
+    }
+
+    /** The word before in the model, or -1. */
+    private fun previousIndex(previous: String?) = previous?.lowercase()?.let { word ->
+        val known = model.index(word)
+        // French: after "l'armée", which the model lacks, the pairs are those of "armée".
+        if (known >= 0 || elision == null) known else model.index(word.substring(word.indexOfLast { it == '\'' || it == '’' } + 1))
+    } ?: -1
+
+    /** The reading by the network: its probabilities for the path once, every word scored on them ([CtcWalk]), and
+     * the best [Parameters.netShortlist] by that and their frequency weighed with the word before and the aligned
+     * spatial score, here with no key too far to start or end on. */
+    private fun netRead(net: SwipeNet, xs: DoubleArray, ys: DoubleArray, times: DoubleArray, count: Int, grid: KeyGrid,
+                        keys: Keys, gesture: Gesture, previous: String?, limit: Int, trace: NetTrace?): Reading {
+        val p = parameters
+        val started = System.nanoTime()
+        val probabilities = net.emissions(DoubleArray(count) { xs[it] / grid.pitchX }, DoubleArray(count) { ys[it] / grid.pitchY },
+            times, count, keys.x, keys.y, p.crossedKey)
+        val networked = System.nanoTime()
+        val swears = swears
+        val extras = extra
+        val previousWord = previousIndex(previous)
+        val walk = CtcWalk(probabilities, keys, swears, extraIndices)
+        walk.words()
+        // Joined forms: the prefix's keys first, then the words that may follow it.
+        val joins = elision
+        if (joins != null) for (at in joins.codes.indices) if (!joins.barredAfter(previousWord, at)) walk.joined(joins, at)
+        if (extras != null) for (n in 0 until extras.size) walk.extra(extras.codes[n], -1 - n)
+        if (trace != null) { trace.networkNanos = networked - started; trace.walkNanos = System.nanoTime() - networked }
+        val found = walk.ids.size
+        if (found == 0) return Reading(emptyList(), 0)
+
+        val rank = DoubleArray(found) { p.ctcWeight * walk.costs[it] + p.lmWeight * lmCost(walk.ids[it], -1, extras) }
+        val wanted = max(limit, p.netShortlist)
+        val last = rank.copyOf().also { it.sort() }[min(found, wanted) - 1]
+        val shortlist = (0 until found).filter { rank[it] <= last }.sortedWith(compareBy { rank[it] }).take(wanted)
+
+        val samples = p.samples
+        val templateX = DoubleArray(samples); val templateY = DoubleArray(samples)
+        val vx = DoubleArray(64); val vy = DoubleArray(64)
+        val rowA = DoubleArray(samples); val rowB = DoubleArray(samples)
+        val evidenceA = DoubleArray(gesture.evidenceCount + 1); val evidenceB = DoubleArray(gesture.evidenceCount + 1)
+        val band = max(1, (p.band * samples).toInt())
+        val codes = IntArray(64); val own = IntArray(64)
+        val startX = gesture.rawX[0]; val startY = gesture.rawY[0]
+        val endX = gesture.rawX[gesture.rawCount - 1]; val endY = gesture.rawY[gesture.rawCount - 1]
+        fun squared(dx: Double, dy: Double) = dx * dx + dy * dy
+
+        val scored = ArrayList<NetRow>()
+        for (c in shortlist) {
+            val word = walk.ids[c]
+            if (word in 0 until model.words && model.neverSuggest.blocksFollowing(word, swears, previousWord)) continue
+            // A form the model or the extra words already have is read as theirs.
+            if (word >= model.words) {
+                val form = text(word, extras)
+                if (model.index(form) >= 0 || extras?.texts?.any { it.equals(form, ignoreCase = true) } == true) continue
+            }
+            // The word's keys, repeats run together and apostrophes left out.
+            val size = when {
+                word < 0 -> extras!!.codes[-1 - word].also { it.copyInto(codes) }.size
+                word < model.words -> model.codes(word, codes)
+                else -> {
+                    val prefix = elision!!.codes[word / model.words - 1]
+                    val n = model.codes(word % model.words, own)
+                    prefix.copyInto(codes); own.copyInto(codes, prefix.size, 0, n)
+                    prefix.size + n
+                }
+            }
+            var m = 0; var previousKey = -1; var length = 0.0
+            for (i in 0 until size) {
+                val code = codes[i]
+                if (keys.skips(code)) continue
+                for (pass in 0..1) {
+                    val k = if (pass == 0) keys.first(code) else keys.second(code)
+                    if (k < 0 || k == previousKey) continue
+                    if (m > 0) length += hypot(keys.x[previousKey] - keys.x[k], keys.y[previousKey] - keys.y[k])
+                    vx[m] = keys.x[k]; vy[m] = keys.y[k]; m++; previousKey = k
+                }
+            }
+            resample(vx, vy, m, length, templateX, templateY)
+            val spatial = p.cost(squared(vx[0] - startX, vy[0] - startY), p.startSigma, p.startStraySigma) +
+                p.cost(squared(vx[m - 1] - endX, vy[m - 1] - endY), p.endSigma, p.endStraySigma) +
+                p.locationWeight * warpedDistance(gesture.pointsX, gesture.pointsY, templateX, templateY, band, rowA, rowB) +
+                p.shapeWeight * shapeDistance(gesture.shapeX, gesture.shapeY, templateX, templateY)
+            val evidence = evidenceCost(vx, vy, m, gesture, p, evidenceA, evidenceB, p.netStraightKeyCost)
+            val lm = lmCost(word, previousWord, extras)
+            val ctc = walk.costs[c]
+            val cost = p.lmWeight * lm + p.ctcWeight * ctc + p.netSpatialWeight * spatial + p.netEvidenceWeight * evidence
+            scored.add(NetRow(text(word, extras), ctc, lm, spatial, evidence, cost))
+        }
+        scored.sortBy { it.cost }
+        trace?.rows?.addAll(scored)
+        return Reading(scored.take(limit).map { Candidate(it.text, it.cost) }, found)
+    }
+
+    /** Words scored by CTC on the network's probabilities: -ln of the probability of all the ways the 64 moments
+     * can read as the word's keys in order, with blanks between or not (keys never repeat, as in training).
+     * The sorted word list is walked depth first, so words with the same first letters share the work: level d holds,
+     * for the first d keys, the probability up to each moment of ending on key d and of ending on the blank after it,
+     * scaled to a largest value of 1 with the scale's log kept, so nothing underflows. The probability of entering
+     * key d, at any moment, bounds every word that goes on from there: when it is [Parameters.netMargin] nats short
+     * of the best word so far, the whole range of the list with those letters is skipped. */
+    private inner class CtcWalk(private val probabilities: FloatArray, private val keys: Keys, private val swears: Boolean,
+                                private val skipped: Set<Int>) {
+        private val steps = SwipeNet.STEPS
+        private val width = 1 + keys.size
+        private val onKey = ArrayList<DoubleArray>()
+        private val onBlank = ArrayList<DoubleArray>()
+        private val scale = DoubleArray(DEPTH + 1)
+        private val lastKey = IntArray(DEPTH + 1) { -1 }
+        private var best = Double.POSITIVE_INFINITY
+        /** The words scored, as [joinedId] says, and each one's cost. */
+        val ids = IntList()
+        val costs = DoubleList()
+        private var elision: Elision? = null
+        private var prefix = -1
+
+        init {
+            // No key yet: the blank all along.
+            onKey.add(DoubleArray(steps))
+            var all = 1.0
+            onBlank.add(DoubleArray(steps) { all *= probabilities[it * width]; all })
+        }
+
+        /** Level [level] + 1: the keys of [level] and then [key]. False when no word down there can matter. */
+        private fun push(level: Int, key: Int): Boolean {
+            if (level >= DEPTH) return false
+            if (onKey.size == level + 1) { onKey.add(DoubleArray(steps)); onBlank.add(DoubleArray(steps)) }
+            val fromKey = onKey[level]; val fromBlank = onBlank[level]
+            val toKey = onKey[level + 1]; val toBlank = onBlank[level + 1]
+            var before = if (level == 0) 1.0 else 0.0
+            var here = 0.0; var after = 0.0; var entered = 0.0; var peak = 0.0
+            var at = 0
+            for (t in 0 until steps) {
+                val p = probabilities[at + 1 + key].toDouble()
+                val enter = p * before
+                after = probabilities[at] * (after + here)
+                here = p * here + enter
+                entered += enter
+                before = fromKey[t] + fromBlank[t]
+                toKey[t] = here; toBlank[t] = after
+                if (here > peak) peak = here
+                if (after > peak) peak = after
+                at += width
+            }
+            if (entered <= 0 || peak <= 0 || -(ln(entered) + scale[level]) > best + parameters.netMargin) return false
+            val up = 1 / peak
+            for (t in 0 until steps) { toKey[t] *= up; toBlank[t] *= up }
+            scale[level + 1] = scale[level] + ln(peak)
+            lastKey[level + 1] = key
+            return true
+        }
+
+        /** The level after the letter [code] from [level], or -1 when its words are dropped. */
+        private fun step(level: Int, code: Int): Int {
+            if (keys.skips(code)) return level
+            val first = keys.first(code)
+            if (first < 0) return -1
+            var at = level
+            for (pass in 0..1) {
+                val key = if (pass == 0) first else keys.second(code)
+                if (key < 0 || key == lastKey[at]) continue
+                if (!push(at, key)) return -1
+                at++
+            }
+            return at
+        }
+
+        private fun score(level: Int, id: Int) {
+            if (level < 2) return
+            val end = onKey[level][steps - 1] + onBlank[level][steps - 1]
+            if (end <= 0) return
+            val cost = -(ln(end) + scale[level])
+            if (cost > best + parameters.netMargin) return
+            best = min(best, cost)
+            ids.add(id); costs.add(cost)
+        }
+
+        /** Model word [i], whose letters end at [level]; after the prefix being walked, if one is. */
+        private fun word(i: Int, level: Int) {
+            val joins = elision
+            if (joins == null) {
+                if (!model.neverSuggest.blocks(i, swears) && i !in skipped) score(level, i)
+            } else if (model.unigramCost(i) <= parameters.joinedCostLimit && joins.joins(i, swears) && joins.allows(prefix, i)) {
+                score(level, joinedId(prefix, i))
+            }
+        }
+
+        /** The words [lo] until [hi] share [depth] letters, read down to [level]. */
+        private fun walk(lo: Int, hi: Int, depth: Int, level: Int) {
+            var at = lo
+            while (at < hi && model.length(at) == depth) word(at++, level)
+            while (at < hi) {
+                val code = model.byte(at, depth)
+                val end = model.bound(at, hi, depth, code + 1)
+                // A word with its own apostrophe takes no prefix.
+                if (elision == null || code != model.apostrophe) {
+                    val next = step(level, code)
+                    if (next >= 0) walk(at, end, depth + 1, next)
+                }
+                at = end
+            }
+        }
+
+        /** The words starting with the letter [code], read after [level]. */
+        private fun initial(code: Int, level: Int) {
+            val next = step(level, code)
+            if (next < 0) return
+            val lo = model.bound(0, model.words, 0, code)
+            walk(lo, model.bound(lo, model.words, 0, code + 1), 1, next)
+        }
+
+        /** Every word of the list, the likeliest first keys first so the bound is tight early. */
+        fun words() {
+            val entry = DoubleArray(keys.size) { key ->
+                var before = 1.0; var total = 0.0
+                for (t in 0 until steps) { total += probabilities[t * width + 1 + key] * before; before = onBlank[0][t] }
+                total
+            }
+            for (key in entry.indices.sortedByDescending { entry[it] }) for (code in keys.codesOfKey[key]) initial(code, 0)
+        }
+
+        /** The forms of prefix [at] and a word of the list. */
+        fun joined(joins: Elision, at: Int) {
+            var level = 0
+            for (code in joins.codes[at]) {
+                level = step(level, code)
+                if (level < 0) return
+            }
+            elision = joins; prefix = at
+            for (code in joins.initials) initial(code, level)
+        }
+
+        /** A word beside the list, as [ExtraWords] has it. */
+        fun extra(codes: IntArray, id: Int) {
+            var level = 0
+            for (code in codes) {
+                level = step(level, code)
+                if (level < 0) return
+            }
+            score(level, id)
+        }
     }
 
     /** -ln P(word | previous) with the unigram backoff, as the tap decoder's; an extra word's own cost when lower. */
     private fun lmCost(id: Int, previous: Int, extras: ExtraWords?): Double {
+        if (id >= model.words) {
+            val prefix = id / model.words - 1
+            val head = elision!!.heads[prefix]
+            val word = id % model.words
+            return (if (head >= 0) model.languageCost(previous, head) else 0.0) + model.unigramCost(word) +
+                parameters.joinedCost(prefix) + if (prefix == 0 && elision.looksPlural(word)) parameters.lPluralCost else 0.0
+        }
         if (id >= 0) return model.languageCost(previous, id)
         val n = -1 - id
         var own = 0.92 + extras!!.costs[n]
@@ -372,6 +830,12 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
         }
 
         private const val SKIP = -1
+        /** The most keys the network's path scores a word on. */
+        private const val DEPTH = 63
+        /** How near, across and down, a path lifts to where it went down, and how long it is at most (both in key
+         * pitches), to be read without the network. */
+        private const val WOBBLE_END = 0.6
+        private const val WOBBLE_LENGTH = 5.0
         private const val MISSING = -2
 
         /** The letters a person swipes through for one without a key (iPhone has none for them). */
@@ -555,10 +1019,10 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
         /** Nats for how well a word's keys (the first [m] of [kx], [ky], in pitches) account for the path's
          * turns and pauses, in order: an edit distance where a key accounts for the ones near it, a turn or
          * pause no key accounts for costs by its strength, and a key with none costs [Parameters.cornerKeyCost]
-         * where the word turns, [Parameters.straightKeyCost] where it goes straight on (when the path has
+         * where the word turns, [straightKey] where it goes straight on (when the path has
          * times). The first and last keys cost nothing without one. */
         private fun evidenceCost(kx: DoubleArray, ky: DoubleArray, m: Int, g: Gesture, p: Parameters,
-                                 rowA: DoubleArray, rowB: DoubleArray): Double {
+                                 rowA: DoubleArray, rowB: DoubleArray, straightKey: Double = p.straightKeyCost): Double {
             val n = g.evidenceCount
             if (m < 2) return 0.0
             val reach = p.evidenceReach * p.evidenceReach
@@ -571,7 +1035,7 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
                 val la = hypot(ax, ay); val lb = hypot(bx, by)
                 if (la <= 1e-6 || lb <= 1e-6) return 0.0
                 val goesStraight = (ax * bx + ay * by) / (la * lb) >= straight
-                return if (goesStraight) (if (g.timed) p.straightKeyCost else 0.0) else p.cornerKeyCost
+                return if (goesStraight) (if (g.timed) straightKey else 0.0) else p.cornerKeyCost
             }
             fun accounts(i: Int, j: Int): Double {
                 val dx = kx[i] - g.evidenceX[j]; val dy = ky[i] - g.evidenceY[j]
@@ -614,7 +1078,8 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
 }
 
 /** What a swipe reads as for one language, as the keyboard offers it: [SwipeDecoder]'s readings of the
- * model, English's contractions and your own words, ranked with a rare name costing more. [prepare] on the
+ * model, English's contractions and your own words, with the network once it is loaded ([SwipeNet.shared]),
+ * ranked with a rare name costing more. [prepare] on the
  * main thread before a swipe; [decode] and [ranked] may then run on any thread. */
 internal class SwipeReader(private val spatial: SpatialDecoder) {
     val model get() = spatial.model
@@ -625,6 +1090,7 @@ internal class SwipeReader(private val spatial: SpatialDecoder) {
     /** Swear words as Suggest swear words says, and the extra words again when your own words changed. */
     fun prepare(swears: Boolean) {
         decoder.swears = swears
+        decoder.net = SwipeNet.shared
         val personal = spatial.personal
         if (built && personal === builtFrom) return
         built = true; builtFrom = personal
@@ -640,7 +1106,21 @@ internal class SwipeReader(private val spatial: SpatialDecoder) {
      * the model's lowercase list holds names ("kent", "ut") a loose swipe of a common word could read as, and they
      * would go in capitalised mid-sentence. Common ones ("john", "york") and your own words cost nothing more, and nor
      * does any in English, whose model holds SCOWL's names at their own counts (benchmark/typing/README.md › Swipe typing). */
-    fun ranked(candidates: List<SwipeDecoder.Candidate>): List<String> {
+    fun ranked(candidates: List<SwipeDecoder.Candidate>): List<String> = costed(candidates).map { it.text }
+
+    /** One swipe's readings, best first, and the word list [by] which they were read. */
+    class Reading(val words: List<String>, val by: SwipeReader)
+
+    /** What the lift (and the preview) reads. With [other], the second typing language's list, both read the path, and
+     * [other]'s words are taken when its best one fits clearly better: a first word can so be in either language. */
+    fun read(xs: DoubleArray, ys: DoubleArray, times: DoubleArray?, count: Int, grid: KeyGrid, previous: String?, other: SwipeReader?): Reading {
+        fun SwipeReader.costed() = costed(decode(xs, ys, times, count, grid, previous, 8).candidates)
+        val mine = costed()
+        val theirs = other?.costed()?.takeIf { it.isNotEmpty() && (mine.isEmpty() || it[0].cost + OTHER_LANGUAGE_COST < mine[0].cost) }
+        return if (theirs != null) Reading(theirs.map { it.text }, other) else Reading(mine.map { it.text }, this)
+    }
+
+    private fun costed(candidates: List<SwipeDecoder.Candidate>): List<SwipeDecoder.Candidate> {
         fun rareName(text: String): Boolean {
             // German's capitals list marks its nouns, not names, and English's names are words at their own counts.
             if (model.language == "de" || model.language == "en") return false
@@ -649,9 +1129,7 @@ internal class SwipeReader(private val spatial: SpatialDecoder) {
             val i = model.index(text)
             return i < 0 || model.unigramCost(i) > COMMON_NAME_COST
         }
-        return candidates.withIndex().sortedWith(compareBy<IndexedValue<SwipeDecoder.Candidate>> {
-            it.value.cost + if (rareName(it.value.text)) NAME_COST else 0.0
-        }.thenBy { it.index }).map { it.value.text }
+        return candidates.map { if (rareName(it.text)) it.copy(cost = it.cost + NAME_COST) else it }.sortedBy { it.cost }
     }
 
     /** One of the few thousand words people use most ("non", "été"), not a rare one the model also holds ("ere"). */
@@ -659,6 +1137,8 @@ internal class SwipeReader(private val spatial: SpatialDecoder) {
 
     companion object {
         const val NAME_COST = 4.0
+        /** How much better the other language's word must fit, so a word both lists hold never switches. */
+        const val OTHER_LANGUAGE_COST = 1.0
         const val COMMON_WORD_COST = 10.0
         /** About the model's 2,500th word. */
         const val COMMON_NAME_COST = 10.0

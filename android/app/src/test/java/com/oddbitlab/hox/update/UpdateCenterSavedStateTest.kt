@@ -137,11 +137,11 @@ class UpdateCenterSavedStateTest {
     }
 
     @Test fun aReleaseSharingTheTestBuildsNumberIsOffered() {
-        // Changed expectation: this build is "0.3.23-test"; the release "0.3.23" with a newer version
+        // Changed expectation: a build named "x.y.z-test" and the release "x.y.z" with a newer version
         // code must be offered. The suffix-stripping comparison calls the names equal, and an equal name with a
         // newer code is an upgrade — the old gate demanded a strictly newer name and hid the release.
         prefs.edit().putString("appUpdateJson",
-            savedJson(versionCode = BuildConfig.VERSION_CODE + 1L, version = "0.3.23")).commit()
+            savedJson(versionCode = BuildConfig.VERSION_CODE + 1L, version = BuildConfig.VERSION_NAME.substringBefore('-'))).commit()
         openApp()
         assertEquals(BuildConfig.VERSION_CODE + 1L, UpdateCenter.state.appUpdate?.versionCode)
     }

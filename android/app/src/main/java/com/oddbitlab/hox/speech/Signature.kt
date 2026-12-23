@@ -2,7 +2,8 @@ package com.oddbitlab.hox.speech
 
 /** Labs › Signature: the one line added to the end of a keyboard dictation before it goes in. */
 internal object Signature {
-    /** The signature a new install starts with. */
+    /** The English default signature text. A new install starts with the localized `signature_default`
+     * resource instead; this constant is the English value of it. */
     const val DEFAULT_TEXT = "Sent from Hox"
 
     /** The longest signature a person may save, in characters. */
