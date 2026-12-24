@@ -63,6 +63,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.oddbitlab.hox.diagnostics.DiagnosticsPage
 import com.oddbitlab.hox.keyboard.ClipboardHistory
+import com.oddbitlab.hox.keyboard.LateFixerHost
 import com.oddbitlab.hox.keyboard.ScreenshotRules
 import com.oddbitlab.hox.keyboard.Screenshots
 import com.oddbitlab.hox.keyboard.hexClip
@@ -100,13 +101,14 @@ internal enum class Page(val title: Int) {
     LearnedFixes(R.string.learned_fixes_row), WordsFile(R.string.import_or_export),
     Problems(R.string.report_problem), PrivacyKeeps(R.string.what_hox_keeps),
     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
-    Diagnostics(R.string.diagnostics), WhatsNew(R.string.whats_new_row), SetupStates(R.string.setup_page_title);
+    Diagnostics(R.string.diagnostics), WhatsNew(R.string.whats_new_row), SetupStates(R.string.setup_page_title),
+    Models(R.string.setup_models_title);
 
     val parent get() = when (this) {
         Dictation, Keyboard, MyWords, AboutHelp, Theme -> Home
         Language, Styles, SpeechModels, Sounds, Signature, VoiceBar -> Dictation
         SpeechLink -> SpeechModels
-        Layout, Height, SecondLanguage, ClipboardSettings, VibrationSound, MoreOptions -> Keyboard
+        Layout, Height, SecondLanguage, ClipboardSettings, VibrationSound, MoreOptions, Models -> Keyboard
         Holds, HoldDelays -> MoreOptions
         NamesAndTerms, Replacements, LearnedFixes, WordsFile -> MyWords
         Problems, PrivacyKeeps, Licences, WhatsNew, SetupStates -> AboutHelp
@@ -382,6 +384,15 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val clipboardInPasswords = remember(revision) { typing.clipboardInPasswords }
     val smartQuotes = remember(revision) { typing.smartQuotes }
     val lateCorrection = remember(revision) { typing.lateCorrection }
+    val typeFailed = LateFixerHost.failed.collectAsState().value
+    // Read here, not in the row: Type stays Ready while its files are fetched again, and the row must still be redrawn.
+    val typeAgain = TypeModel.again(context)
+    /** Type's whole row, on the Models page and the Setup page. */
+    val typeRow = @Composable {
+        TypeRow(typeState, lateCorrection, switchType, { TypeModel.download(context) }, { TypeModel.cancel(context) },
+            { TypeModel.useMobileData(context) }, { TypeModel.delete(context) }, typeFailed, { LateFixerHost.retry(context) },
+            typeAgain, { TypeModel.downloadAgain(context) })
+    }
     val holdSpace = remember(revision) { typing.holdSpace }
     val holdDelay = remember(revision) { typing.holdDelay }
     val secondLanguage = remember(revision) { typing.secondLanguage }
@@ -430,6 +441,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     var problemsInitialArea by rememberSaveable { mutableStateOf<ProblemArea?>(null) }
     var problemsParent by rememberSaveable { mutableStateOf(Page.AboutHelp) }
     var whatsNewParent by rememberSaveable { mutableStateOf(Page.AboutHelp) }
+    var speechModelsParent by rememberSaveable { mutableStateOf(Page.Dictation) }
     /** The page opened from the Setup page's rows, which Back leaves to it and not to the page's usual parent. */
     var fromSetup by rememberSaveable { mutableStateOf<Page?>(null) }
     var clearingClipboard by remember { mutableStateOf(false) }
@@ -444,11 +456,13 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
         // Going forward to a page opens it at the top.
         if (!back) pageStates.removeState(next.name)
         if (!back && page == Page.SetupStates) fromSetup = next else if (!back && next == fromSetup) fromSetup = null
+        if (!back && next == Page.SpeechModels) speechModelsParent = if (page == Page.Models) Page.Models else Page.Dictation
         page = next
     }
     fun parentOf(current: Page) = if (current == fromSetup) Page.SetupStates else when (current) {
         Page.Problems -> problemsParent
         Page.WhatsNew -> whatsNewParent
+        Page.SpeechModels -> speechModelsParent
         else -> current.parent
     }
     fun openWhatsNew(from: Page) { whatsNewParent = from; open(Page.WhatsNew) }
@@ -702,8 +716,17 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Entry(stringResource(Page.ClipboardSettings.title), if (clipboardHistory)
                                 stringResource(R.string.clipboard_summary_on, items) else stringResource(R.string.clipboard_summary_off),
                                 action = { open(Page.ClipboardSettings) })
+                            if (typeInApp) { Rule(); Entry(stringResource(Page.Models.title), action = { open(Page.Models) }) }
                             Rule(); Entry(stringResource(R.string.advanced_more), stringResource(R.string.advanced_row_detail),
                                 action = { open(Page.MoreOptions) })
+                        }
+                    }
+                    Page.Models -> {
+                        if (typeInApp) Card { typeRow() }
+                        Card {
+                            Entry(stringResource(R.string.speech_models),
+                                value = modelName(activeModel, selectedCustomModel, canDictate, moxOn),
+                                action = { open(Page.SpeechModels) })
                         }
                     }
                     Page.VibrationSound -> {
@@ -869,10 +892,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             value = modelName(activeModel, selectedCustomModel, canDictate, moxOn),
                             action = { open(Page.SpeechModels) })
                         Rule(); Toggle(Mox.DISPLAY_NAME, stringResource(R.string.mox_switch_detail), moxOn) { Mox.setOn(context, it) }
-                        if (typeInApp) {
-                            Rule(); TypeRow(typeState, lateCorrection, switchType, { TypeModel.download(context) },
-                                { TypeModel.cancel(context) }, { TypeModel.useMobileData(context) })
-                        }
+                        if (typeInApp) { Rule(); typeRow() }
                         Rule(); Entry(stringResource(R.string.home_run_setup), action = { setupPage(1) })
                     }
                     Page.WhatsNew -> {
@@ -916,12 +936,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 deleteWords) { typing.deleteWords = it }
                             Rule(); Toggle(stringResource(R.string.smart_quotes), stringResource(R.string.smart_quotes_detail),
                                 smartQuotes) { typing.smartQuotes = it }
-                            Rule()
-                            if (typeInApp) TypeRow(typeState, lateCorrection, switchType, { TypeModel.download(context) },
-                                { TypeModel.cancel(context) }, { TypeModel.useMobileData(context) },
-                                delete = { TypeModel.delete(context) })
-                            else Toggle(stringResource(R.string.late_correction), stringResource(R.string.late_correction_detail),
-                                lateCorrection, change = switchType)
+                            // With Type in the app, its row is on the Models page.
+                            if (!typeInApp) {
+                                Rule(); Toggle(stringResource(R.string.late_correction), stringResource(R.string.late_correction_detail),
+                                    lateCorrection, change = switchType)
+                            }
                             Rule(); Toggle(stringResource(R.string.settings_swear_words), stringResource(R.string.settings_swear_words_detail),
                                 swearWords) { typing.suggestSwearWords = it }
                             // One toggle for the three emoji switches: on while any is on, and it sets all three.

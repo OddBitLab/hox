@@ -19,6 +19,8 @@ import java.util.concurrent.Executor
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** One thread, serial, that ends after [idleMs] without work. Not shut down: the engine keeps the fixer and may ask again. */
 internal fun lateFixerExecutor(idleMs: Long = 30_000): Executor =
@@ -29,6 +31,18 @@ internal fun lateFixerExecutor(idleMs: Long = 30_000): Executor =
  * that can't run it. The graphs are [TypeModel]'s downloaded files, the three tables are in the APK. */
 internal object LateFixerHost {
     private var fixer: LateFixer? = null
+    private val failing = MutableStateFlow(false)
+
+    /** Type is here but failed to start or to answer too often, so nothing asks it: its row says so. */
+    val failed = failing.asStateFlow()
+
+    /** The row's Try again: the model loads now, and [failed] says how that went. */
+    fun retry(context: Context) { get(context)?.retry() }
+
+    /** Type's files were deleted: what failed with them says nothing of the next ones. */
+    fun filesGone() { fixer?.forgive() }
+
+    internal fun failedForTest(on: Boolean) { failing.value = on }
 
     fun get(context: Context): LateFixer? {
         if (!BuildConfig.FIXER) return null
@@ -58,6 +72,7 @@ internal object LateFixerHost {
             problem = { message, error -> HexProblems.record(app, ProblemArea.Suggestions, ProblemLevel.Error, message, error) },
             log = if (BuildConfig.DEBUG) { line -> Log.d("HexFixer", line) } else null,
             memory = { "pss_kb=${Debug.getPss()}" },
+            brokenChanged = { failing.value = it },
         )
     }
 }

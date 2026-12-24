@@ -1,6 +1,9 @@
 package com.oddbitlab.hox
 
 import android.content.Context
+import android.view.Choreographer
+import androidx.compose.ui.platform.AndroidUiDispatcher
+import kotlin.coroutines.ContinuationInterceptor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -65,7 +68,18 @@ class SetupStoredStepsTest {
         assertEquals(setOf(SetupStep.Keyboard), SetupProgressStore(app).skipped)
     }
 
+    /** Compose's main-thread dispatcher lives as long as the test sandbox. An earlier class can leave it waiting for a
+     * post that Robolectric's looper reset dropped, and then nothing is ever composed again. Its turn is run by hand. */
+    private fun freeComposeDispatcher() {
+        val ui = AndroidUiDispatcher.Main[ContinuationInterceptor]!!
+        fun field(name: String) = ui.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(ui)
+        val turn = field("dispatchCallback")
+        (turn as Choreographer.FrameCallback).doFrame(System.nanoTime())
+        (turn as Runnable).run()
+    }
+
     @Test fun skippingGoesThroughTheFiveStepsInOrderToHome() {
+        freeComposeDispatcher()
         val hox = launch()
         assertEquals(SetupStep.Welcome, hox.step())
         prefs.edit().putLong("noticeAcceptedVersionCode", 1L).commit()

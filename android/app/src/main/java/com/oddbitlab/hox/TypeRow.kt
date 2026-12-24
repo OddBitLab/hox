@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.oddbitlab.hox.speech.ModelDialogCard
 import com.oddbitlab.hox.speech.ModelImportJob
+import com.oddbitlab.hox.speech.ModelMenu
 import com.oddbitlab.hox.speech.ModelStore
 import com.oddbitlab.hox.speech.Mox
 import com.oddbitlab.hox.speech.TypeModel
@@ -37,7 +38,7 @@ import com.oddbitlab.hox.update.ModelUpdateJob
 /** Type's state, followed: its files, and the other transfers it may wait behind. */
 @Composable
 internal fun rememberTypeState(): TypeModel.State {
-    TypeModel.files.forEach { it.state.collectAsState().value }
+    TypeModel.stores.forEach { it.state.collectAsState().value }
     TypeModel.changes.collectAsState().value
     ModelImportJob.state.collectAsState().value
     ModelUpdateJob.state.collectAsState().value
@@ -46,10 +47,10 @@ internal fun rememberTypeState(): TypeModel.State {
 
 /** Starts Mox's download ahead of Type's: a Type download that runs gives way, and waits its turn behind it. */
 internal fun downloadMoxFirst(context: Context) {
-    val typeRunning = TypeModel.files.any { it.downloading }
-    if (typeRunning) TypeModel.cancel(context)
+    val typeRunning = TypeModel.downloading
+    if (typeRunning) TypeModel.giveWay()
     Mox.download(context)
-    if (typeRunning) TypeModel.download(context)
+    if (typeRunning) TypeModel.pump(context)
 }
 
 /** Why Type's download stopped. */
@@ -90,9 +91,11 @@ internal fun TypeProgress(state: TypeModel.State,
 private fun Progress(percent: Int, status: String, under: Boolean = false) =
     SetupProgress(percent, status, TypeModel.sizeBytes * percent / 100, TypeModel.megabytes, under)
 
-/** Type in the app's settings. Not here: its size and the word that downloads it, so nothing that big starts without
- * the size on screen. While it downloads, how far it is and Cancel. Once here, its switch, and [delete] where it can
- * be deleted. */
+/** Type in the app's settings, laid out as Mox on the speech models page. Not here: its size and the word that
+ * downloads it, so nothing that big starts without the size on screen. While it downloads, how far it is and Cancel.
+ * Once here, its row with Download again and Delete (which asks first) behind the three dots, and its switch under it.
+ * A Download again that runs ([again]) says how far it is in the row, with Cancel. Here and on but [failed] to
+ * start, it says so, with Try again. */
 @Composable
 internal fun TypeRow(
     state: TypeModel.State,
@@ -101,26 +104,54 @@ internal fun TypeRow(
     download: () -> Unit,
     cancel: () -> Unit,
     mobileData: () -> Unit,
-    delete: (() -> Unit)? = null,
+    delete: () -> Unit,
+    failed: Boolean,
+    retry: () -> Unit,
+    again: TypeModel.State? = null,
+    downloadAgain: () -> Unit = {},
 ) {
     val name = stringResource(R.string.late_correction)
-    val detail = stringResource(R.string.late_correction_detail)
-    val spoken = typeSpoken(state)
+    val detail = stringResource(R.string.late_correction_detail) + "\n" + stringResource(R.string.models_size, TypeModel.megabytes)
+    val stopped = failed && on && state == TypeModel.State.Ready
+    val spoken = if (stopped) stringResource(R.string.type_failed) else typeSpoken(again ?: state)
     val heard = Modifier.semantics {
         liveRegion = LiveRegionMode.Polite
         if (spoken != null) stateDescription = spoken
     }
+    val switch: @Composable () -> Unit = {
+        Rule()
+        Toggle(stringResource(R.string.type_switch), stringResource(R.string.type_switch_detail), on, change = onSwitch)
+    }
     if (state == TypeModel.State.Ready) {
         Column(Modifier.fillMaxWidth().then(heard).testTag("type-row")) {
-            Toggle(name, detail, on, change = onSwitch)
-            if (delete != null) {
-                var asking by remember { mutableStateOf(false) }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                    Action(stringResource(R.string.speech_model_delete)) { asking = true }
+            var menu by remember { mutableStateOf(false) }
+            var asking by remember { mutableStateOf(false) }
+            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Label(name, weight = FontWeight.Medium)
+                    Label(detail, size = 13, muted = true)
+                    if (stopped) MoxNote(stringResource(R.string.type_failed))
+                    if (again != null) TypeProgress(again)
                 }
-                if (asking) Dialog(onDismissRequest = { asking = false }) {
-                    DeleteTypeCard(dismiss = { asking = false }, confirm = { asking = false; delete() })
-                }
+                val items = mutableListOf<Pair<String, () -> Unit>>()
+                if (again == null) items += stringResource(R.string.model_download_again) to { menu = false; downloadAgain() }
+                items += stringResource(R.string.speech_model_delete) to { menu = false; asking = true }
+                ModelMenu(name, "type-menu", "type-open-menu", menu, { menu = true }, { menu = false }, items)
+            }
+            val words: List<Pair<Int, () -> Unit>> = when (again) {
+                null, TypeModel.State.Ready -> if (stopped) listOf(R.string.model_try_again to retry) else emptyList()
+                is TypeModel.State.Failed -> listOf(R.string.model_try_again to downloadAgain, R.string.words_cancel to cancel)
+                TypeModel.State.WaitingForWifi ->
+                    listOf(R.string.model_use_mobile_data to mobileData, R.string.words_cancel to cancel)
+                else -> listOf(R.string.words_cancel to cancel)
+            }
+            if (words.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                words.forEach { (label, act) -> Action(stringResource(label), act) }
+            }
+            switch()
+            if (asking) Dialog(onDismissRequest = { asking = false }) {
+                DeleteTypeCard(dismiss = { asking = false }, confirm = { asking = false; delete() })
             }
         }
         return
@@ -138,7 +169,7 @@ internal fun TypeRow(
         .testTag("type-row"), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Label(name, weight = FontWeight.Medium)
-            Label(detail + "\n" + stringResource(R.string.models_size, TypeModel.megabytes), size = 13, muted = true)
+            Label(detail, size = 13, muted = true)
             TypeProgress(state)
         }
         if (!below) actions.forEach { (label, act) -> Action(stringResource(label), act) }
@@ -146,6 +177,8 @@ internal fun TypeRow(
     if (below) Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
         actions.forEach { (label, act) -> Action(stringResource(label), act) }
     }
+    // Switched off with no file: the switch is still here, as Mox's is.
+    if (!on) switch()
 }
 
 /** The question before Type's files go. */

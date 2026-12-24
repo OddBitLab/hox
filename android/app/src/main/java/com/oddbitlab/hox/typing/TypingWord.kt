@@ -1192,6 +1192,15 @@ internal class TypingWord(decoder: SpatialDecoder, val spatial: Boolean) {
         pending = Finished(p.text, p.typed, p.taps, p.space, p.reach, anchor, p.kept, p.model, p.rawTyped, p.rawTaps, p.accented)
     }
 
+    /** The text before the word in progress. */
+    val textBefore get() = before
+
+    /** Text on the left of the word in progress changed from [old] to [new], up to where the word starts. The word itself,
+     * its taps and what it reads as stay: the word right before it is the same one. */
+    fun leftChanged(old: String, new: String) {
+        if (token.isNotEmpty() && before.endsWith(old)) before = before.dropLast(old.length) + new
+    }
+
     // The word a space finished, revised now that `next` shows it was wrong ("I want to by some" ->
     // "buy"), or null to leave it. Candidates: the word as it reads, the typed letters, the taps'
     // own spatial readings and its LateWords confusion spellings, each scored by its taps plus the

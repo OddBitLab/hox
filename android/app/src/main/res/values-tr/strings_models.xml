@@ -10,6 +10,10 @@
     <string name="models_download_size">İndir (%1$s)</string>
     <string name="type_queued">Diğer indirme bekleniyor</string>
     <string name="type_ready">Type bu telefonda hazır.</string>
+    <string name="type_failed">Type bu telefonda başlatılamadı.</string>
+    <string name="model_download_again">Yeniden indir</string>
+    <string name="type_switch">Type’ı kullan</string>
+    <string name="type_switch_detail">Kapalıyken Type kullanılmaz. Hiçbir şey silinmez.</string>
     <string name="setup_try_type_detail">Kutuya dokunun ve birkaç kelime yazın.</string>
     <string name="setup_try_type_hint">Bir şeyler yazın</string>
 </resources>

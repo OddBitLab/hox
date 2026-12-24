@@ -10,6 +10,10 @@
     <string name="models_download_size">Last ned (%1$s)</string>
     <string name="type_queued">Venter på den andre nedlastingen</string>
     <string name="type_ready">Type er klart på denne telefonen.</string>
+    <string name="type_failed">Type startet ikke på denne telefonen.</string>
+    <string name="model_download_again">Last ned på nytt</string>
+    <string name="type_switch">Bruk Type</string>
+    <string name="type_switch_detail">Når det er av, brukes ikke Type. Ingenting slettes.</string>
     <string name="setup_try_type_detail">Trykk på boksen og skriv noen ord.</string>
     <string name="setup_try_type_hint">Skriv noe</string>
 </resources>

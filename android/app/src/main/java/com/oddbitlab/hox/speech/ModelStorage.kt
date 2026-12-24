@@ -26,7 +26,7 @@ internal object ModelStorage {
     private const val WEEK_MS = 7L * DAY_MS
     private const val ABANDONED_PART_MS = 14L * DAY_MS
     internal const val MAX_FORWARD_JUMP_MS = 14L * DAY_MS
-    private val OLD_PINNED_MODEL_RE = Regex("^(whisper-small|parakeet-tdt_ctc-110m|type-encoder|type-head)-[0-9a-f]{64}\\.(bin|gguf|onnx|part)$")
+    private val OLD_PINNED_MODEL_RE = Regex("^(whisper-small|parakeet-tdt_ctc-110m|type-encoder|type-head|type-encoder-new|type-head-new)-[0-9a-f]{64}\\.(bin|gguf|onnx|part)$")
     private val ORPHAN_CUSTOM_GGUF_RE = Regex("^custom-[0-9a-f]{16}\\.gguf$")
     private val cleanedOnce = AtomicBoolean(false)
 
@@ -35,7 +35,7 @@ internal object ModelStorage {
      * holding their own channel's monitor, so it must take no other channel's lock. */
     internal fun transferActive(): Boolean =
         ModelImportJob.isActive || ModelUpdateJob.isActive || ModelStore.small.downloading || ModelStore.english.downloading ||
-            TypeModel.files.any { it.downloading }
+            TypeModel.downloading
 
     /** A transfer ended, in whichever channel: a Type download waiting its turn starts. Posted, so no caller holds its
      * own lock while another channel takes one. */
@@ -148,7 +148,7 @@ internal object ModelStorage {
         val currentPinned = setOf(
             ModelStore.small.fileName, ModelStore.small.partFileName,
             ModelStore.english.fileName, ModelStore.english.partFileName,
-        ) + TypeModel.files.flatMap { listOf(it.fileName, it.partFileName) }
+        ) + TypeModel.stores.flatMap { listOf(it.fileName, it.partFileName) }
         noBackupFilesDir.listFiles().orEmpty().forEach { file ->
             if (file.isFile && OLD_PINNED_MODEL_RE.matches(file.name) && file.name !in currentPinned) file.delete()
         }

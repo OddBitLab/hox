@@ -365,23 +365,31 @@ private fun ImportedModelRow(model: ImportedModel, active: Boolean, unsupported:
             }
             if (active) Image(painterResource(R.drawable.ic_check), stringResource(R.string.speech_model_active),
                 Modifier.size(22.dp), colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
-            val more = stringResource(R.string.speech_model_more, title)
-            // The menu floats over the list, anchored to the dots, so the card keeps its size.
-            Box {
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp))
-                    .clickable(role = Role.Button, onClick = openMenu)
-                    .semantics { contentDescription = more }.testTag("speech-model-menu-" + model.id),
-                    contentAlignment = Alignment.Center) {
-                    Image(painterResource(R.drawable.ic_more), null, Modifier.size(22.dp),
-                        colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
-                }
-                DropdownMenu(menuOpen, closeMenu, Modifier.testTag("speech-model-open-menu"),
-                    shape = RoundedCornerShape(14.dp), containerColor = colorResource(R.color.menu),
-                    tonalElevation = 0.dp, shadowElevation = 8.dp) {
-                    MenuItem(stringResource(R.string.speech_model_rename), rename)
-                    MenuItem(stringResource(R.string.speech_model_delete), delete)
-                }
-            }
+            ModelMenu(title, "speech-model-menu-" + model.id, "speech-model-open-menu", menuOpen, openMenu, closeMenu,
+                listOf(stringResource(R.string.speech_model_rename) to rename,
+                    stringResource(R.string.speech_model_delete) to delete))
+        }
+    }
+}
+
+/** A model row's three dots and the menu they open. */
+@Composable
+internal fun ModelMenu(title: String, tag: String, menuTag: String, open: Boolean, onOpen: () -> Unit, close: () -> Unit,
+                       items: List<Pair<String, () -> Unit>>) {
+    val more = stringResource(R.string.speech_model_more, title)
+    // The menu floats over the list, anchored to the dots, so the card keeps its size.
+    Box {
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(24.dp))
+            .clickable(role = Role.Button, onClick = onOpen)
+            .semantics { contentDescription = more }.testTag(tag),
+            contentAlignment = Alignment.Center) {
+            Image(painterResource(R.drawable.ic_more), null, Modifier.size(22.dp),
+                colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
+        }
+        DropdownMenu(open, close, Modifier.testTag(menuTag),
+            shape = RoundedCornerShape(14.dp), containerColor = colorResource(R.color.menu),
+            tonalElevation = 0.dp, shadowElevation = 8.dp) {
+            items.forEach { (text, click) -> MenuItem(text, click) }
         }
     }
 }

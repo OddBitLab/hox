@@ -10,6 +10,10 @@
     <string name="models_download_size">Download (%1$s)</string>
     <string name="type_queued">Waiting for the other download</string>
     <string name="type_ready">Type is ready on this phone.</string>
+    <string name="type_failed">Type did not start on this phone.</string>
+    <string name="model_download_again">Download again</string>
+    <string name="type_switch">Use Type</string>
+    <string name="type_switch_detail">When off, Type is not used. Nothing is deleted.</string>
     <string name="setup_try_type_detail">Tap the box and type a few words.</string>
     <string name="setup_try_type_hint">Type something</string>
 </resources>

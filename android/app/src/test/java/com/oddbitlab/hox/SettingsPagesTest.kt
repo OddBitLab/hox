@@ -127,7 +127,9 @@ class SettingsPagesTest {
     @Test fun moreOptionsRows() {
         open("MoreOptions")
         rows("Typing", "Hold the space bar", "Hold time", "Delete words when held", "Smart quotes",
-            "Type", "Suggest swear words", "Emoji extras", "Physical keyboard")
+            "Suggest swear words", "Emoji extras", "Physical keyboard")
+        // With Type in the app, its row is on the Models page.
+        compose.onAllNodesWithText("Type").assertCountEquals(if (BuildConfig.FIXER) 0 else 1)
         // This group is on the Dictation page.
         (dictationGroup + "Dictation").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
         // The toggle plus the service chooser row that only shows while it is on.

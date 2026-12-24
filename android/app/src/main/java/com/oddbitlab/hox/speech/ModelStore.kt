@@ -51,6 +51,10 @@ internal class ModelStore(private val name: String, private val size: Long, priv
      * to take up: one switched off keeps its partial file and must not. */
     internal var resumesByItself = true
 
+    /** The same download kept under [other], so it can run while this one's file stays in use. */
+    internal fun copyNamed(other: String) = ModelStore(other, size, hash, url, extension, wifiFirst)
+        .also { it.resumesByItself = resumesByItself }
+
     companion object {
         /** Whisper small, the default speech model. */
         val small = ModelStore("whisper-small", 190085487L, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
@@ -113,6 +117,17 @@ internal class ModelStore(private val name: String, private val size: Long, priv
      * for another reason, such as a shortage of memory, is not proof its bytes are wrong and keeps it for the next try. */
     internal fun removeIfChecksumFailed(dir: File, context: Context? = null) {
         if (installedIn(dir) != null) verifiedIn(dir, context)
+    }
+
+    /** Takes [from]'s verified file as this one's, in one step: whatever was here is replaced. */
+    @Synchronized internal fun takeFrom(from: ModelStore, context: Context) {
+        val app = context.applicationContext
+        from.installed(app)?.let {
+            Files.move(it.toPath(), path(app).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            // Hashed again before the next load.
+            ModelVerification.clear(path(app), "model.$name.", app)
+        }
+        from.delete(app)
     }
 
     /** Removes the file and any partial download, stopping a transfer in progress; [state] is Available again. */

@@ -166,7 +166,7 @@ class CursorWordTest {
         override fun close() {}
     }
     private fun fixer(judge: LateJudge, waiting: ArrayDeque<Runnable>) = LateFixer(load = { judge }, background = Executor { waiting.addLast(it) },
-        main = Executor { it.run() }, later = { _, _ -> }, clock = { 0L })
+        main = Executor { it.run() }, later = { _, _ -> }, clock = { 0L }).also { it.warm() }
     private fun ArrayDeque<Runnable>.run() { while (isNotEmpty()) removeFirst().run() }
 
     @Test fun theLateModelsChoiceComesFirstOnceItIsThere() {

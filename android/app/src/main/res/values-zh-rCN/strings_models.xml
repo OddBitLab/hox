@@ -10,6 +10,10 @@
     <string name="models_download_size">下载（%1$s）</string>
     <string name="type_queued">正在等待另一个下载完成</string>
     <string name="type_ready">Type 已在这部手机上就绪。</string>
+    <string name="type_failed">Type 未能在这部手机上启动。</string>
+    <string name="model_download_again">重新下载</string>
+    <string name="type_switch">使用 Type</string>
+    <string name="type_switch_detail">关闭后不会使用 Type，也不会删除任何内容。</string>
     <string name="setup_try_type_detail">点按输入框，输入几个词。</string>
     <string name="setup_try_type_hint">输入点内容</string>
 </resources>

@@ -38,6 +38,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -903,6 +904,168 @@ class HttpTransferTest {
         assertEquals(TypeModel.State.Missing(), TypeModel.state(context))
         assertTrue(asked().isEmpty())
         TypingPreferences(context).lateCorrection = true
+    }
+
+    // ---------------------------------------------------------------- Download again
+
+    /** Type on the phone with a second file that went bad, which Download again is there to replace. */
+    private fun typeWithABadHead(): List<ModelStore> {
+        val files = type()
+        TypeFiles.put(context, 0)
+        TypeFiles.put(context, 1, ByteArray(TypeFiles.bytes(1).size))
+        TypeModel.refresh(context)
+        return files
+    }
+
+    private fun theOldPairIsInPlace(files: List<ModelStore>) {
+        assertArrayEquals(TypeFiles.bytes(0), installedFile(files[0]).readBytes())
+        assertArrayEquals(ByteArray(TypeFiles.bytes(1).size), installedFile(files[1]).readBytes())
+    }
+
+    private fun theNewPairIsInPlace(files: List<ModelStore>) {
+        files.forEachIndexed { i, file -> assertArrayEquals(TypeFiles.bytes(i), installedFile(file).readBytes()) }
+        TypeModel.fresh.forEach { assertFalse(installedFile(it).exists()); assertFalse(partFile(it).exists()) }
+        assertFalse(File(dir, TypeModel.SWAP_MARKER).exists())
+        assertNull(TypeModel.again(context))
+    }
+
+    @Test fun downloadAgainKeepsTheFilesInUseUntilBothNewOnesAreVerified() {
+        val files = typeWithABadHead()
+        var gone = 0
+        TypeModel.listen { if (!TypeModel.here) gone++ }
+        FakeHttp.reply(encoderUrl, whole(0))
+        FakeHttp.reply(headUrl, FakeHttp.Reply(200, body = TypeFiles.bytes(1), chunkSize = 500, gate = "again"))
+
+        TypeModel.downloadAgain(context)
+        await { partFile(TypeModel.fresh[1]).length() == 500L }
+
+        theOldPairIsInPlace(files)
+        assertTrue(TypeModel.here)
+        assertEquals(TypeModel.State.Ready, TypeModel.state(context))
+        assertTrue(TypeModel.again(context) is TypeModel.State.Downloading)
+        assertEquals(0, gone)
+
+        FakeHttp.gate("again").countDown()
+        await { TypeModel.again(context) == null }
+
+        theNewPairIsInPlace(files)
+        assertEquals("the keyboard let go of the old pair once", 1, gone)
+        assertTrue(TypeModel.here)
+        assertEquals(2, TypeModel.verified(context)?.size)
+    }
+
+    @Test fun aFailedDownloadAgainKeepsTheFilesAndTryAgainFinishesIt() {
+        val files = typeWithABadHead()
+        FakeHttp.reply(encoderUrl, whole(0))
+        FakeHttp.reply(headUrl, FakeHttp.Reply(200, body = ByteArray(TypeFiles.bytes(1).size) { 5 }))
+
+        TypeModel.downloadAgain(context)
+        await { TypeModel.again(context) == TypeModel.State.Failed(ModelStore.Problem.Server) }
+
+        theOldPairIsInPlace(files)
+        assertTrue(TypeModel.here)
+        FakeHttp.reply(headUrl, whole(1))
+        TypeModel.downloadAgain(context)
+        await { TypeModel.again(context) == null }
+        theNewPairIsInPlace(files)
+        assertEquals("the file that was fine is not fetched twice", listOf(encoderUrl, headUrl, headUrl), asked())
+    }
+
+    @Test fun aCancelledDownloadAgainLeavesTheFilesAndNothingElse() {
+        val files = typeWithABadHead()
+        FakeHttp.reply(encoderUrl, FakeHttp.Reply(200, body = TypeFiles.bytes(0), chunkSize = 500, gate = "again"))
+        TypeModel.downloadAgain(context)
+        await { partFile(TypeModel.fresh[0]).length() == 500L }
+
+        TypeModel.cancel(context)
+        FakeHttp.gate("again").countDown()
+
+        assertTrue(FakeHttp.streamClosed("again").await(5, TimeUnit.SECONDS))
+        await { !TypeModel.downloading }
+        theOldPairIsInPlace(files)
+        assertTrue(TypeModel.here)
+        assertNull(TypeModel.again(context))
+        TypeModel.fresh.forEach { assertFalse(partFile(it).exists()); assertFalse(installedFile(it).exists()) }
+        assertEquals(listOf(encoderUrl), asked())
+    }
+
+    @Test fun downloadAgainWorksWhileTypeIsSwitchedOff() {
+        val files = typeWithABadHead()
+        TypingPreferences(context).lateCorrection = false
+        serveType()
+
+        TypeModel.downloadAgain(context)
+        await { TypeModel.again(context) == null }
+
+        theNewPairIsInPlace(files)
+        assertFalse(TypingPreferences(context).lateCorrection)
+        TypingPreferences(context).lateCorrection = true
+    }
+
+    @Test fun downloadAgainGivesWayToAnotherDownloadWithoutBeingForgotten() {
+        val files = typeWithABadHead()
+        FakeHttp.reply(encoderUrl, FakeHttp.Reply(200, body = TypeFiles.bytes(0), chunkSize = 500, gate = "again"))
+        TypeModel.downloadAgain(context)
+        await { partFile(TypeModel.fresh[0]).length() == 500L }
+
+        TypeModel.giveWay()
+        ModelStore.small.begin()
+        FakeHttp.gate("again").countDown()
+        assertTrue(FakeHttp.streamClosed("again").await(5, TimeUnit.SECONDS))
+        await { !TypeModel.downloading }
+        assertEquals(TypeModel.State.Queued, TypeModel.again(context))
+
+        val bytes = TypeFiles.bytes(0)
+        FakeHttp.reply(encoderUrl, FakeHttp.Reply(206,
+            headers = mapOf("Content-Range" to "bytes 500-${bytes.size - 1}/${bytes.size}"),
+            body = bytes.copyOfRange(500, bytes.size)))
+        FakeHttp.reply(headUrl, whole(1))
+        ModelStore.small.delete(context)
+        await { TypeModel.again(context) == null }
+        theNewPairIsInPlace(files)
+    }
+
+    @Test fun deleteDuringDownloadAgainLeavesNothing() {
+        val files = typeWithABadHead()
+        FakeHttp.reply(encoderUrl, FakeHttp.Reply(200, body = TypeFiles.bytes(0), chunkSize = 500, gate = "again"))
+        TypeModel.downloadAgain(context)
+        await { partFile(TypeModel.fresh[0]).length() == 500L }
+
+        TypeModel.delete(context)
+        FakeHttp.gate("again").countDown()
+
+        assertTrue(FakeHttp.streamClosed("again").await(5, TimeUnit.SECONDS))
+        await { !TypeModel.downloading }
+        (files + TypeModel.fresh).forEach { assertFalse(installedFile(it).exists()); assertFalse(partFile(it).exists()) }
+        assertEquals(TypeModel.State.Missing(), TypeModel.state(context))
+    }
+
+    /** The app killed during the swap: before the marker the old pair stays, after it the new one is completed. */
+    @Test fun aSwapCutOffHalfWayIsFinishedAtTheNextLook() {
+        for (moved in 0..2) {
+            val files = typeWithABadHead()
+            TypeModel.fresh.forEachIndexed { i, file ->
+                installedFile(file).writeBytes(TypeFiles.bytes(i))
+            }
+            File(dir, TypeModel.SWAP_MARKER).createNewFile()
+            for (i in 0 until moved) assertTrue(installedFile(TypeModel.fresh[i]).renameTo(installedFile(files[i])))
+
+            TypeModel.refresh(context)
+
+            theNewPairIsInPlace(files)
+            assertTrue(TypeModel.here)
+            TypeModel.resetForTest(context)
+        }
+    }
+
+    @Test fun oneNewFileAloneNeverReplacesAnything() {
+        val files = typeWithABadHead()
+        installedFile(TypeModel.fresh[0]).writeBytes(TypeFiles.bytes(0))
+
+        TypeModel.refresh(context)
+
+        theOldPairIsInPlace(files)
+        assertTrue(installedFile(TypeModel.fresh[0]).exists())
     }
 
     @Test fun nothingElseStartsWhileTypeDownloads() {

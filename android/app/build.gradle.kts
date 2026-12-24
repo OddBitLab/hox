@@ -157,8 +157,8 @@ android {
         applicationId = "com.oddbitlab.hox"
         minSdk = 31
         targetSdk = 36
-        versionCode = 50
-        versionName = "0.3.25"
+        versionCode = 51
+        versionName = "0.3.26"
         // Labs › Diagnostics: Hex Preview and debug builds (below), never the Play release.
         buildConfigField("boolean", "DIAGNOSTICS", "false")
         // The publisher's update feed and Hox's own installer; off only in the private test app (`trial`).

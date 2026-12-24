@@ -36,6 +36,10 @@ internal interface LateJudge : AutoCloseable {
     /** Drops the text kept from earlier questions: the next one is about another field. */
     fun forget()
 
+    /** Reads [left] ahead of a question about its last word, until [stop]: that question then has less to read, and the
+     * same answer. [cut] as in [LateAsk]. */
+    fun readAhead(language: String, left: String, cut: Boolean, stop: () -> Boolean) {}
+
     /** How many tokens the last decision had to read. */
     val newTokens: Int get() = 0
 }
@@ -128,7 +132,7 @@ internal class FixerModel(
 
         val ids = IntArray(total)
         val wordOf = IntArray(total) { -1 }
-        ids[0] = if (ask.language == "fr") FRENCH else ENGLISH
+        ids[0] = start(ask.language)
         ids[1] = TYPING
         var at = PREFIX
         var readout = 0
@@ -136,13 +140,37 @@ internal class FixerModel(
             for (id in pieces[from + i]) { ids[at] = id; wordOf[at] = i; at++ }
             if (i == minOf(row + 1, words.lastIndex)) readout = at - 1
         }
-        var same = 0
-        while (same < minOf(size, total) && tokens[same] == ids[same]) same++
+        val same = alreadyRead(ids)
         truncate(same)
         for (i in same until total) step(ids[i])
         newTokens = total - same
         window = ArrayList(words)
         return head(candidates, wordOf, row, readout)
+    }
+
+    private fun start(language: String) = if (language == "fr") FRENCH else ENGLISH
+
+    private fun alreadyRead(ids: IntArray): Int {
+        var same = 0
+        while (same < minOf(size, ids.size) && tokens[same] == ids[same]) same++
+        return same
+    }
+
+    /** Only the cache of read tokens moves. The kept window stays the last question's, so the next one lays out the very
+     * tokens it would have without this, and finds more of them read. */
+    override fun readAhead(language: String, left: String, cut: Boolean, stop: () -> Boolean) {
+        var words = FixerInput.words(left)
+        if (cut && words.size > 1) {
+            words = words.subList(1, words.size)
+            words = window.subList(0, continued(words)) + words
+        }
+        val ids = intArrayOf(start(language), TYPING) + words.flatMap { tokenizer.encode(it).asList() }
+        // The question will start again from its last words.
+        if (ids.size >= MAX_TOKENS) return
+        val same = alreadyRead(ids)
+        if (same == ids.size || stop()) return
+        truncate(same)
+        for (i in same until ids.size) { if (stop()) return; step(ids[i]) }
     }
 
     // How many words of the kept window come before [now]: the text the engine no longer shows. The two must agree from

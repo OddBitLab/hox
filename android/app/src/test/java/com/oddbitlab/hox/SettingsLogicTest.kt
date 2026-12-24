@@ -86,6 +86,7 @@ class SettingsLogicTest {
             Page.SpeechLink to Page.SpeechModels,
             Page.Layout to Page.Keyboard, Page.Height to Page.Keyboard, Page.SecondLanguage to Page.Keyboard,
             Page.ClipboardSettings to Page.Keyboard, Page.VibrationSound to Page.Keyboard, Page.MoreOptions to Page.Keyboard,
+            Page.Models to Page.Keyboard,
             Page.Sounds to Page.Dictation, Page.Signature to Page.Dictation, Page.VoiceBar to Page.Dictation,
             Page.Holds to Page.MoreOptions, Page.HoldDelays to Page.MoreOptions,
             Page.NamesAndTerms to Page.MyWords, Page.Replacements to Page.MyWords,

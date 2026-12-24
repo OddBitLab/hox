@@ -220,7 +220,7 @@ class CursorInsideWordTest {
 
     @Test fun theLateModelIsAskedAboutTheWholeWordAndDroppedOnceTheCursorLeaves() {
         fun field(tasks: ArrayDeque<Runnable>, judge: Judge) = KeysHarness(initial = "I came form work", cursor = 0, fixer = LateFixer(load = { judge },
-            background = Executor { tasks.addLast(it) }, main = Executor { it.run() }, later = { _, _ -> }, clock = { 0L })).also { tasks.run(); it.moveTo(9) }
+            background = Executor { tasks.addLast(it) }, main = Executor { it.run() }, later = { _, _ -> }, clock = { 0L }).also { it.warm() }).also { tasks.run(); it.moveTo(9) }
         val tasks = ArrayDeque<Runnable>(); val judge = Judge { "for" }
         val h = field(tasks, judge)
         h.assertOffers("form", "from")

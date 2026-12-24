@@ -1,3 +1,11 @@
+# 0.3.26
+[New]
+- Une page Modèles dans Clavier : voyez la taille de Type, activez-le ou désactivez-le, téléchargez-le de nouveau ou supprimez-le.
+[Better]
+- Type n'utilise de la mémoire que pendant que vous tapez.
+[Fixed]
+- Type corrige aussi les mots d'avant sur les téléphones plus lents. Sa réponse y arrivait souvent trop tard et était ignorée.
+
 # 0.3.25
 [New]
 - Voici Type : un petit modèle qui corrige les mots d'avant pendant que vous tapez les suivants, en français et en anglais. C'est un téléchargement facultatif de 50 Mo, qui marche ensuite hors ligne. Vous pouvez le désactiver ou le supprimer dans Clavier, Plus d'options.

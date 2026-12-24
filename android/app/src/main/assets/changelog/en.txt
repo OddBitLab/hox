@@ -1,3 +1,11 @@
+# 0.3.26
+[New]
+- A Models page in Keyboard: see the size of Type, turn it on or off, download it again or delete it.
+[Better]
+- Type uses memory only while you type.
+[Fixed]
+- Type corrects earlier words on slower phones too. Its answer often came too late there and was dropped.
+
 # 0.3.25
 [New]
 - Meet Type: a small model that fixes earlier words while you type the next ones, in English and French. It is an optional 50 MB download and then works offline. You can turn it off or delete it in Keyboard, More options.

@@ -289,15 +289,16 @@ class LateFixerEngineTest {
         assertEquals("I came form work x", h.text)
     }
 
-    @Test fun theNextKeyFirstTakesTheWordPairsAnswerBeforeItGoesIn() {
+    @Test fun theNextLetterLeavesTheQuestionToTheModel() {
         val h = Harness()
         h.judge.answer = { it.candidates[0].word }
         h.typeSentence()
         h.tap("a")
-        assertEquals("I came from work a", h.text)
+        assertEquals("the pairs' answer waits too", "I came form work a", h.text)
         h.run()
-        assertEquals("the late answer is dropped", "I came from work a", h.text)
-        assertTrue(h.logs.last().endsWith("source=pairs-slow"))
+        assertEquals("the model's answer counts", "I came form work a", h.text)
+        assertTrue(h.logs.last().endsWith("source=model"))
+        assertFalse(h.fixer.waiting)
     }
 
     @Test fun noAnswerInTimeTakesTheWordPairsAnswer() {
@@ -440,9 +441,10 @@ class LateFixerEngineTest {
         here = true
         h.engine.lateCorrectionChanged()
         h.run()
-        assertEquals("loaded in the field already open", 1, h.loads)
+        assertEquals("not before a letter", 0, h.loads)
         h.typeSentence()
         h.run()
+        assertEquals("loaded in the field already open", 1, h.loads)
         assertEquals("I came form work I came from work ", h.text)
 
         here = false
@@ -465,9 +467,12 @@ class LateFixerEngineTest {
         assertTrue(h.logs.any { it.endsWith("source=pairs-missing") })
     }
 
-    @Test fun aModelStillLoadingLeavesTheWordPairsAsTheyAre() {
+    @Test fun aModelStillLoadingIsWaitedForAndThenThePairsAnswer() {
         val h = Harness(loaded = false)
         for (w in listOf("I", "came", "form", "work")) { h.tap(w); h.space() }
+        assertEquals("I came form work ", h.text)
+        h.now += LateFixer.WAIT_MS
+        h.fireTimers()
         assertEquals("I came from work ", h.text)
         assertTrue(h.judge.asked.isEmpty())
     }
@@ -486,14 +491,18 @@ class LateFixerEngineTest {
 
     @Test fun releasedModelLeavesTheWordPairsUntilItIsBack() {
         val h = Harness()
+        h.fixer.warm()
+        h.run()
         h.fixer.release()
         h.run()
         assertTrue(h.judge.closed)
         // The background thread gets no time to load it again.
         for (w in listOf("I", "came", "form", "work")) { h.tap(w); h.space() }
+        h.now += LateFixer.WAIT_MS
+        h.fireTimers()
         assertEquals("I came from work ", h.text)
         h.run()
-        assertEquals("the next space loads it again", 2, h.loads)
+        assertEquals("the next letter loads it again", 2, h.loads)
     }
 
     @Test fun oneDeletePutsTheTypedWordBack() {
@@ -504,11 +513,15 @@ class LateFixerEngineTest {
         assertEquals("I came form work", h.text)
     }
 
-    @Test fun deletingTheKeyThatAppliedALateChangeLeavesTheChangeUndoable() {
+    /** Two seconds without the model: the pairs' answer goes in behind the letter typed since. */
+    private fun Harness.slowModel() { now += LateFixer.WAIT_MS; fireTimers() }
+
+    @Test fun deletingTheLetterTypedBeforeALateChangeLeavesTheChangeUndoable() {
         val h = Harness()
         h.judge.answer = { it.candidates[0].word }
         h.typeSentence()
         h.tap("x")
+        h.slowModel()
         assertEquals("I came from work x", h.text)
         h.engine.delete()
         assertEquals("I came from work ", h.text)
@@ -529,7 +542,7 @@ class LateFixerEngineTest {
             h.engine.delete()
             assertEquals(name, "I came form work", h.text)
         }
-        check("letter", { tap("x") }, 1, "I came from work ")
+        check("letter", { tap("x"); slowModel() }, 1, "I came from work ")
         check("typed space", { engine.type(" ") }, 2, "I came from work")
         check("quote", { engine.quote('\'') }, 1, "I came from work ")
         check("digit", { engine.type("7") }, 1, "I came from work ")

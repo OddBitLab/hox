@@ -162,9 +162,9 @@ class SetupStatesPageTest {
         // Type is a download: once it is here, its row is the switch.
         TypeFiles.install(compose.activity)
         open()
-        row("Type").assertIsOn()
-        tap("Type")
-        row("Type").assertIsOff()
+        row("Use Type").assertIsOn()
+        tap("Use Type")
+        row("Use Type").assertIsOff()
         assertFalse(TypingPreferences(compose.activity).lateCorrection)
         typing.lateCorrection = true
         TypeModel.resetForTest(compose.activity)

@@ -39,7 +39,7 @@ class SettingsLayoutScreenshotTest {
         "VibrationSound", "Theme", "Language", "Layout", "Height", "SecondLanguage", "Styles",
         "SpeechModels", "SpeechLink", "Sounds", "Signature", "Holds", "HoldDelays", "VoiceBar",
         "NamesAndTerms", "Replacements", "LearnedFixes", "WordsFile", "Problems", "PrivacyKeeps",
-        "Policy", "Licences", "WhatsNew",
+        "Policy", "Licences", "WhatsNew", "Models",
     ) + if (BuildConfig.DIAGNOSTICS) listOf("Diagnostics") else emptyList()
 
     @Test @Config(sdk = [34], qualifiers = "w412dp-h892dp-xxhdpi")

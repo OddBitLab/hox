@@ -10,6 +10,10 @@
     <string name="models_download_size">Herunterladen (%1$s)</string>
     <string name="type_queued">Wartet auf den anderen Download</string>
     <string name="type_ready">Type ist auf diesem Telefon bereit.</string>
+    <string name="type_failed">Type ist auf diesem Telefon nicht gestartet.</string>
+    <string name="model_download_again">Erneut herunterladen</string>
+    <string name="type_switch">Type verwenden</string>
+    <string name="type_switch_detail">Wenn aus, wird Type nicht verwendet. Es wird nichts gelöscht.</string>
     <string name="setup_try_type_detail">Tippen Sie auf das Feld und schreiben Sie ein paar Wörter.</string>
     <string name="setup_try_type_hint">Schreiben Sie etwas</string>
 </resources>

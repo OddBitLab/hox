@@ -6,8 +6,13 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import com.oddbitlab.hox.keyboard.LateFixerHost
+import com.oddbitlab.hox.problems.HexProblems
+import com.oddbitlab.hox.problems.ProblemArea
+import com.oddbitlab.hox.problems.ProblemLevel
 import com.oddbitlab.hox.typing.TypingPreferences
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,11 +20,18 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Type's two graphs, a download like the speech models: two pinned [ModelStore] files shown as one. A download asked for
  * ([download]) is remembered until both files are here, so it waits its turn behind another model's transfer, goes on
  * from the first file to the second and survives a restart. Switching Type off drops it ([cancel]); the partial file
- * stays. The keyboard never starts a download: it only reads [here]. */
+ * stays. The keyboard never starts a download: it only reads [here].
+ *
+ * Download again ([downloadAgain]) fetches the pair under other names while the files in use stay. Once both are there
+ * and verified, [swap] marks the change as decided and moves them in; a process killed half way finishes it at its next
+ * start, before anything loads. */
 internal object TypeModel {
     private const val REPOSITORY = "https://huggingface.co/OddBitLab/type/resolve/c8a846af27b53f8439ab1b8e3c61e06c9e111aac"
     private const val PREFS = "models"
     private const val WANTED = "type.wanted"
+    private const val AGAIN = "type.again"
+    /** While this file exists, the new pair is complete and replaces the old one, however often that is interrupted. */
+    internal const val SWAP_MARKER = "type-swap"
 
     private fun file(name: String, path: String, size: Long, hash: String) =
         ModelStore(name, size, hash, "$REPOSITORY/$path", "onnx", wifiFirst = true).apply { resumesByItself = false }
@@ -31,6 +43,16 @@ internal object TypeModel {
     private val pinned = listOf(encoder, head)
     /** The pair, encoder first. Tests put small files in their place. */
     @Volatile internal var files: List<ModelStore> = pinned
+
+    private val freshNames = listOf("type-encoder-new", "type-head-new")
+    private var copies: Pair<List<ModelStore>, List<ModelStore>>? = null
+    /** Where Download again puts the new pair, in the order of [files]. */
+    internal val fresh: List<ModelStore>
+        @Synchronized get() = copies?.takeIf { it.first === files }?.second
+            ?: files.mapIndexed { i, file -> file.copyNamed(freshNames[i]) }.also { copies = files to it }
+    /** Every store that transfers for Type. */
+    internal val stores get() = files + fresh
+    internal val downloading get() = stores.any { it.downloading }
 
     val sizeBytes get() = files.sumOf { it.sizeBytes }
     val megabytes get() = megabytes(sizeBytes)
@@ -66,9 +88,41 @@ internal object TypeModel {
         if (Looper.myLooper() == Looper.getMainLooper()) tell() else main.post(tell)
     }
 
-    private fun wanted(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(WANTED, false)
-    private fun want(context: Context, on: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(WANTED, on).apply()
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun wanted(context: Context) = prefs(context).getBoolean(WANTED, false)
+    private fun want(context: Context, on: Boolean) = prefs(context).edit().putBoolean(WANTED, on).apply()
+    private fun refetching(context: Context) = prefs(context).getBoolean(AGAIN, false)
+    private fun refetch(context: Context, on: Boolean) = prefs(context).edit().putBoolean(AGAIN, on).apply()
+
+    /** Forgets a Download again: what it fetched goes, the files in use stay. */
+    private fun dropFresh(app: Context) {
+        if (!refetching(app)) return
+        refetch(app, false)
+        fresh.forEach { it.delete(app) }
+    }
+
+    private var swapping = false
+    /** Moves a complete new pair over the old one, after the keyboard let go of the model. Main thread. */
+    @Synchronized private fun swap(app: Context) {
+        // [LateFixerHost.get] may make the model's host, which looks at the files again.
+        if (swapping) return
+        val marker = File(app.noBackupFilesDir, SWAP_MARKER)
+        if (!marker.exists() && !(refetching(app) && fresh.all { it.installed(app) != null })) return
+        swapping = true
+        try {
+            marker.createNewFile()
+            publish(false)
+            LateFixerHost.get(app)?.release()
+            files.zip(fresh).forEach { (old, new) -> old.takeFrom(new, app) }
+            refetch(app, false)
+            marker.delete()
+            LateFixerHost.filesGone()
+        } catch (e: IOException) {
+            // The marker stays: the next look at the files goes on.
+            HexProblems.record(app, ProblemArea.Storage, ProblemLevel.Error, "type_swap_failed", e)
+        } finally {
+            swapping = false
+        }
     }
 
     fun installed(context: Context) = files.all { it.installed(context) != null }
@@ -82,10 +136,11 @@ internal object TypeModel {
         return null
     }
 
-    /** A look at the files: [here] follows them. */
+    /** A look at the files: [here] follows them. On the main thread a complete new pair moves in first. */
     fun refresh(context: Context) {
         val app = context.applicationContext
-        files.forEach { it.refresh(app) }
+        if (Looper.myLooper() == Looper.getMainLooper()) swap(app)
+        stores.forEach { it.refresh(app) }
         val all = installed(app)
         publish(all)
         changed.value++
@@ -93,19 +148,30 @@ internal object TypeModel {
 
     fun state(context: Context): State {
         if (installed(context)) return State.Ready
+        // The files in use turned out bad while their new copies were on the way.
+        if (refetching(context)) return progress(context, fresh)
         val states = files.map { it.state.value }
-        states.filterIsInstance<ModelStore.State.Loading>().firstOrNull()?.let { return State.Downloading(percent(context)) }
+        val moving = states.any { it is ModelStore.State.Loading || it is ModelStore.State.Retry ||
+            it == ModelStore.State.WaitingForWifi }
+        return if (moving || wanted(context)) progress(context, files) else State.Missing(percent(context, files))
+    }
+
+    /** How a Download again is going, or null while there is none. The files in use are [State.Ready] meanwhile. */
+    fun again(context: Context): State? = if (refetching(context) && installed(context)) progress(context, fresh) else null
+
+    private fun progress(context: Context, pair: List<ModelStore>): State {
+        val states = pair.map { it.state.value }
+        if (states.any { it is ModelStore.State.Loading }) return State.Downloading(percent(context, pair))
         if (ModelStore.State.WaitingForWifi in states) return State.WaitingForWifi
         states.filterIsInstance<ModelStore.State.Retry>().firstOrNull()?.let { return State.Failed(it.problem) }
-        if (!wanted(context)) return State.Missing(percent(context))
         // Between the first file and the second nothing transfers for a moment: that is not a wait for another model.
-        return if (ModelStorage.transferActive()) State.Queued
-            else if (percent(context) > 0) State.Downloading(percent(context)) else State.Queued
+        val done = percent(context, pair)
+        return if (ModelStorage.transferActive() || done == 0) State.Queued else State.Downloading(done)
     }
 
     /** One percent over both files. */
-    private fun percent(context: Context): Int {
-        val done = files.sumOf { file ->
+    private fun percent(context: Context, pair: List<ModelStore>): Int {
+        val done = pair.sumOf { file ->
             val loading = file.state.value as? ModelStore.State.Loading
             when {
                 file.installed(context) != null -> file.sizeBytes
@@ -120,9 +186,25 @@ internal object TypeModel {
     @Synchronized fun download(context: Context) {
         val app = context.applicationContext
         if (installed(app)) return refresh(app)
+        dropFresh(app)
         TypingPreferences(app).lateCorrection = true
         want(app, true)
         files.forEach { it.clearFailure() }
+        pump(app)
+        changed.value++
+    }
+
+    /** The person asks for the files anew (Download again, or Try again after that failed). The ones in use stay until
+     * the new ones are verified. The switch stays as it is. */
+    @Synchronized fun downloadAgain(context: Context) {
+        val app = context.applicationContext
+        if (!installed(app)) return download(app)
+        if (!refetching(app)) {
+            // Anew: nothing an earlier try left counts.
+            fresh.forEach { it.delete(app) }
+            refetch(app, true)
+        }
+        fresh.forEach { it.clearFailure() }
         pump(app)
         changed.value++
     }
@@ -131,25 +213,37 @@ internal object TypeModel {
      * waits for the person). */
     @Synchronized fun pump(context: Context) {
         val app = context.applicationContext
+        if (refetching(app)) return next(app, fresh)
         if (!wanted(app)) return
         if (installed(app)) { want(app, false); return }
         if (!TypingPreferences(app).lateCorrection) return cancel(app)
-        if (ModelStorage.transferActive() || files.any { it.state.value is ModelStore.State.Retry }) return
-        files.first { it.installed(app) == null }.download(app)
+        next(app, files)
+    }
+
+    private fun next(app: Context, pair: List<ModelStore>) {
+        if (ModelStorage.transferActive() || pair.any { it.state.value is ModelStore.State.Retry }) return
+        pair.firstOrNull { it.installed(app) == null }?.download(app)
+    }
+
+    /** Another download goes first: Type's stops where it is and stays asked for, for [pump] to take up. */
+    @Synchronized fun giveWay() {
+        stores.forEach { it.stop() }
+        changed.value++
     }
 
     /** Downloads now on mobile data too. */
     @Synchronized fun useMobileData(context: Context) {
         val app = context.applicationContext
-        want(app, true)
-        files.forEach { it.chooseMobileData(app) }
+        if (!refetching(app)) want(app, true)
+        stores.forEach { it.chooseMobileData(app) }
         pump(app)
         changed.value++
     }
 
-    /** Stops a download that runs or waits; what arrived stays, as with Pause. */
+    /** Stops a download that runs or waits; what arrived stays, as with Pause. A Download again is dropped whole. */
     @Synchronized fun cancel(context: Context) {
         want(context.applicationContext, false)
+        dropFresh(context.applicationContext)
         files.forEach { it.stop() }
         changed.value++
         ModelStorage.transferEnded(context)
@@ -159,8 +253,11 @@ internal object TypeModel {
     @Synchronized fun delete(context: Context) {
         val app = context.applicationContext
         want(app, false)
+        refetch(app, false)
+        File(app.noBackupFilesDir, SWAP_MARKER).delete()
         publish(false)
-        files.forEach { it.delete(app) }
+        LateFixerHost.filesGone()
+        stores.forEach { it.delete(app) }
         changed.value++
         ModelStorage.transferEnded(app)
     }
@@ -194,9 +291,11 @@ internal object TypeModel {
     }
 
     internal fun resetForTest(context: Context) {
-        files.forEach { it.delete(context) }
+        refetch(context.applicationContext, false)
+        File(context.noBackupFilesDir, SWAP_MARKER).delete()
+        stores.forEach { it.delete(context) }
         files = pinned
-        files.forEach { it.delete(context) }
+        stores.forEach { it.delete(context) }
         want(context.applicationContext, false)
         listeners.clear()
         here = false
