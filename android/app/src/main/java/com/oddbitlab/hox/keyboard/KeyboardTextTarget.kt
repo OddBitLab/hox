@@ -24,6 +24,8 @@ internal interface KeyboardTextTarget {
     /** The composing text is done: the editor keeps it as its own text (Labs › Keyboard › Hardware keyboard). */
     fun finishComposing() {}
     fun deleteBefore(length: Int): Boolean
+    /** Deletes [before] characters before the cursor and [after] after it in one call. False when the editor can't. */
+    fun deleteAround(before: Int, after: Int): Boolean = false
     fun deleteCodePointsBefore(count: Int): Boolean
     fun beginBatch()
     fun endBatch()
@@ -97,6 +99,7 @@ internal class InputConnectionTarget(
     override fun compose(text: String) = safe("setComposingText", false) { it.setComposingText(text, 1) }
     override fun finishComposing() { safe("finishComposingText", false) { it.finishComposingText() } }
     override fun deleteBefore(length: Int) = safe("deleteSurroundingText", false) { it.deleteSurroundingText(length, 0) }
+    override fun deleteAround(before: Int, after: Int) = safe("deleteSurroundingText", false) { it.deleteSurroundingText(before, after) }
     override fun deleteCodePointsBefore(count: Int) = safe("deleteSurroundingTextInCodePoints", false) { it.deleteSurroundingTextInCodePoints(count, 0) }
     override fun beginBatch() { safe("beginBatchEdit", false) { it.beginBatchEdit() } }
     override fun endBatch() { safe("endBatchEdit", false) { it.endBatchEdit() } }

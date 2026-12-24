@@ -213,7 +213,7 @@ internal class SwipeDecoder @JvmOverloads constructor(val model: TypingModel, va
     private val elision = if (model.language == "fr" && parameters.joinedForms) Elision(model, parameters.joinedCostLimit) else null
 
     /** The French words that join the next with an apostrophe, and which of the model's words may follow each. */
-    private class Elision(val model: TypingModel, val costLimit: Double) {
+    internal class Elision(val model: TypingModel, val costLimit: Double) {
         /** Each prefix's letters and apostrophe as the model's codes. */
         val codes = PREFIXES.map { p -> IntArray(p.length + 1) { model.code(if (it < p.length) p[it] else '\'') } }
         /** Each prefix's own index in the model, for its cost after the word before; -1 when it lacks it. */

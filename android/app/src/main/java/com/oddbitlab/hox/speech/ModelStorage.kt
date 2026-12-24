@@ -1,6 +1,8 @@
 package com.oddbitlab.hox.speech
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import com.oddbitlab.hox.problems.HexProblems
 import com.oddbitlab.hox.problems.ProblemArea
@@ -12,7 +14,10 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class StoredSpeechModel(val id: String, val name: String, val file: File, val sizeBytes: Long,
-                                      val active: Boolean, val custom: Boolean)
+                                      val active: Boolean, val custom: Boolean,
+                                      /** Never offered for removal: not in use only because it is switched off, or
+                                       * not a speech model. */
+                                      val kept: Boolean = false)
 
 internal object ModelStorage {
     const val CUSTOM_DIR = "custom-models"
@@ -21,7 +26,7 @@ internal object ModelStorage {
     private const val WEEK_MS = 7L * DAY_MS
     private const val ABANDONED_PART_MS = 14L * DAY_MS
     internal const val MAX_FORWARD_JUMP_MS = 14L * DAY_MS
-    private val OLD_PINNED_MODEL_RE = Regex("^(whisper-small|parakeet-tdt_ctc-110m)-[0-9a-f]{64}\\.(bin|gguf|part)$")
+    private val OLD_PINNED_MODEL_RE = Regex("^(whisper-small|parakeet-tdt_ctc-110m|type-encoder|type-head)-[0-9a-f]{64}\\.(bin|gguf|onnx|part)$")
     private val ORPHAN_CUSTOM_GGUF_RE = Regex("^custom-[0-9a-f]{16}\\.gguf$")
     private val cleanedOnce = AtomicBoolean(false)
 
@@ -29,7 +34,15 @@ internal object ModelStorage {
      * second one, and the cleanup never deletes under one. Lock-free on purpose: the starters call it while
      * holding their own channel's monitor, so it must take no other channel's lock. */
     internal fun transferActive(): Boolean =
-        ModelImportJob.isActive || ModelUpdateJob.isActive || ModelStore.small.downloading || ModelStore.english.downloading
+        ModelImportJob.isActive || ModelUpdateJob.isActive || ModelStore.small.downloading || ModelStore.english.downloading ||
+            TypeModel.files.any { it.downloading }
+
+    /** A transfer ended, in whichever channel: a Type download waiting its turn starts. Posted, so no caller holds its
+     * own lock while another channel takes one. */
+    internal fun transferEnded(context: Context) {
+        val app = context.applicationContext
+        Handler(Looper.getMainLooper()).post { TypeModel.transferEnded(app) }
+    }
 
     /** Runs [cleanLeftovers] once per process off the main thread at background priority. */
     fun cleanLeftoversAsync(context: Context) {
@@ -135,7 +148,7 @@ internal object ModelStorage {
         val currentPinned = setOf(
             ModelStore.small.fileName, ModelStore.small.partFileName,
             ModelStore.english.fileName, ModelStore.english.partFileName,
-        )
+        ) + TypeModel.files.flatMap { listOf(it.fileName, it.partFileName) }
         noBackupFilesDir.listFiles().orEmpty().forEach { file ->
             if (file.isFile && OLD_PINNED_MODEL_RE.matches(file.name) && file.name !in currentPinned) file.delete()
         }
@@ -212,17 +225,19 @@ internal object ModelStorage {
     fun allowedModelFile(noBackupFilesDir: File, file: File): Boolean {
         val root = noBackupFilesDir.canonicalFile
         val candidate = file.canonicalFile
-        val pinned = setOf(ModelStore.small.fileName, ModelStore.english.fileName)
+        val pinned = setOf(ModelStore.small.fileName, ModelStore.english.fileName) + TypeModel.files.map { it.fileName }
         return (candidate.parentFile == root && candidate.name in pinned) ||
             (candidate.parentFile == customDirectory(root).canonicalFile && candidate.name.endsWith(".gguf"))
     }
 
     fun list(context: Context, active: ActiveSpeechModel): List<StoredSpeechModel> {
         val models = mutableListOf<StoredSpeechModel>()
+        val speech = SpeechPreferences(context)
         CustomModels.list(context).forEach { model ->
             val file = model.file(context)
             if (allowedModelFile(context.noBackupFilesDir, file)) models += StoredSpeechModel(model.id,
-                model.shownName, file, model.size, active.kind == SpeechModelKind.Custom && active.customId == model.id, custom = true)
+                model.shownName, file, model.size, active.kind == SpeechModelKind.Custom && active.customId == model.id, custom = true,
+                kept = Mox.isFamily(model) && !speech.mox)
         }
         ModelStore.small.installed(context)?.let { file ->
             if (allowedModelFile(context.noBackupFilesDir, file)) models += StoredSpeechModel("whisper-small",
@@ -232,11 +247,16 @@ internal object ModelStorage {
             if (allowedModelFile(context.noBackupFilesDir, file)) models += StoredSpeechModel("parakeet",
                 "Parakeet English", file, file.length(), active.kind == SpeechModelKind.Parakeet, custom = false)
         }
+        // Type's pair counts as one model, with whatever of it is on the phone.
+        val type = TypeModel.files.mapNotNull { it.installed(context) }
+        if (type.isNotEmpty()) models += StoredSpeechModel(TYPE_ID, "Type", type.first(), type.sumOf { it.length() },
+            active = false, custom = false, kept = true)
         return models.sortedWith(compareByDescending<StoredSpeechModel> { it.active }.thenByDescending { it.sizeBytes })
     }
 
     fun totalBytes(models: List<StoredSpeechModel>) = models.sumOf { it.sizeBytes }
-    fun inactive(models: List<StoredSpeechModel>) = models.filter { !it.active }
+    fun inactive(models: List<StoredSpeechModel>) = models.filter { !it.active && !it.kept }
+    const val TYPE_ID = "type"
 
     fun delete(context: Context, model: StoredSpeechModel): Boolean {
         if (model.active || !allowedModelFile(context.noBackupFilesDir, model.file)) return false
@@ -247,6 +267,7 @@ internal object ModelStorage {
         when (model.id) {
             "whisper-small" -> ModelStore.small.delete(context)
             "parakeet" -> ModelStore.english.delete(context)
+            TYPE_ID -> TypeModel.delete(context)
             else -> return false
         }
         return true

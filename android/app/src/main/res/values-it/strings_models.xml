@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Mox and Type, each a download and a switch. -->
+    <string name="keyboard_hint_mox_off">Mox è disattivato. Attivalo in Hox, Dettatura, Modello vocale.</string>
+    <string name="home_mox_off">Mox è disattivato</string>
+    <string name="home_turn_on_mox">Attiva Mox</string>
+    <string name="mox_switch">Usa Mox</string>
+    <string name="mox_switch_detail">Se è disattivato, Mox non viene usato. Non viene eliminato nulla.</string>
+    <string name="setup_mox_line">Trasforma in testo quello che dici.</string>
+    <string name="models_download_size">Scarica (%1$s)</string>
+    <string name="type_queued">In attesa dell’altro download</string>
+    <string name="type_ready">Type è pronto su questo telefono.</string>
+    <string name="setup_try_type_detail">Tocca il riquadro e scrivi qualche parola.</string>
+    <string name="setup_try_type_hint">Scrivi qualcosa</string>
+</resources>

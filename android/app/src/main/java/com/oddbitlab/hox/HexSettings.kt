@@ -8,10 +8,12 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.net.Uri
 import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,11 +29,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -95,16 +100,16 @@ internal enum class Page(val title: Int) {
     LearnedFixes(R.string.learned_fixes_row), WordsFile(R.string.import_or_export),
     Problems(R.string.report_problem), PrivacyKeeps(R.string.what_hox_keeps),
     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
-    Diagnostics(R.string.diagnostics), WhatsNew(R.string.whats_new_row);
+    Diagnostics(R.string.diagnostics), WhatsNew(R.string.whats_new_row), SetupStates(R.string.setup_page_title);
 
     val parent get() = when (this) {
         Dictation, Keyboard, MyWords, AboutHelp, Theme -> Home
-        Language, Styles, SpeechModels -> Dictation
+        Language, Styles, SpeechModels, Sounds, Signature, VoiceBar -> Dictation
         SpeechLink -> SpeechModels
         Layout, Height, SecondLanguage, ClipboardSettings, VibrationSound, MoreOptions -> Keyboard
-        Sounds, Signature, Holds, HoldDelays, VoiceBar -> MoreOptions
+        Holds, HoldDelays -> MoreOptions
         NamesAndTerms, Replacements, LearnedFixes, WordsFile -> MyWords
-        Problems, PrivacyKeeps, Licences, WhatsNew -> AboutHelp
+        Problems, PrivacyKeeps, Licences, WhatsNew, SetupStates -> AboutHelp
         Policy -> PrivacyKeeps
         Licence -> Licences
         Diagnostics -> Problems
@@ -121,6 +126,7 @@ private val PageStateSaver = Saver<Page, String>(
 internal fun initialPage(startPage: String?): Page = when (startPage) {
     MainActivity.PAGE_KEYBOARD -> Page.Keyboard
     MainActivity.PAGE_CLIPBOARD -> Page.ClipboardSettings
+    MainActivity.PAGE_SPEECH_MODELS -> Page.SpeechModels
     MainActivity.PAGE_DIAGNOSTICS -> if (BuildConfig.DIAGNOSTICS) Page.Diagnostics else Page.Home
     else -> runCatching { Page.valueOf(startPage ?: "") }.getOrDefault(Page.Home)
 }
@@ -190,8 +196,8 @@ private fun licenceFiles(context: Context) =
 /** The active model's name, as the Home and Dictation rows show it: "No model yet" while no model can dictate, so a
  * row never names a model that is not on the phone. */
 @Composable private fun modelName(activeModel: ActiveSpeechModel, selectedCustomModel: ImportedModel?,
-                                   canDictate: Boolean): String =
-    if (!canDictate) stringResource(R.string.model_none_yet) else when (activeModel.kind) {
+                                   canDictate: Boolean, moxOn: Boolean): String =
+    if (!canDictate) stringResource(if (moxOn) R.string.model_none_yet else R.string.home_mox_off) else when (activeModel.kind) {
         SpeechModelKind.Custom -> selectedCustomModel?.shownName ?: ""
         SpeechModelKind.Parakeet -> stringResource(R.string.speech_model_parakeet)
         SpeechModelKind.WhisperSmall -> stringResource(R.string.speech_model_whisper_small)
@@ -230,7 +236,11 @@ internal fun homeStatus(steps: Int, canDictate: Boolean, small: ModelStore.State
 internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: TypingPreferences,
                          model: ModelStore.State, download: () -> Unit, phase: SpeechPhase, transcript: String,
                          notice: String?, dictate: () -> Unit, cancel: () -> Unit, clear: () -> Unit, setupPage: (Int) -> Unit,
-                         startPage: String? = null) {
+                         startPage: String? = null,
+                         /** Asks for the microphone, or opens Android's page for Hox where it is turned off. */
+                         changeMicrophone: () -> Unit = {},
+                         /** Whether this build carries Type, the typing model. */
+                         typeInApp: Boolean = BuildConfig.FIXER) {
     var page by rememberSaveable(startPage, stateSaver = PageStateSaver) { mutableStateOf(initialPage(startPage)) }
     var licence by rememberSaveable { mutableStateOf("") }
     // TalkBack says the new page's title: the screen root is a polite live region whose description is the
@@ -298,11 +308,20 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
         UpdateCenter.moxPrevious(context)?.let { previous -> importedModels.firstOrNull { it.id == previous } }
     }
     val modelJob = ModelImportJob.state.collectAsState().value
+    val moxOn = remember(revision) { speech.mox }
+    val typeState = rememberTypeState()
+    val switchType = { on: Boolean ->
+        typing.lateCorrection = on
+        // Switched off, a download on its way is dropped too.
+        if (!on) TypeModel.cancel(context)
+    }
     // A tap a running transfer refused is answered with the existing busy message, never ignored in silence.
     // Progress ticks keep the same Copying state, so the note stays until the transfer ends or a new one starts.
     var importBusy by remember { mutableStateOf(false) }
-    LaunchedEffect(modelJob, updateModelJob, model) {
-        if (!ModelStorage.transferActive()) importBusy = false
+    LaunchedEffect(modelJob, updateModelJob, model, importBusy) {
+        // A cancelled download can outlast its last state change while a stalled read times out.
+        while (importBusy && ModelStorage.transferActive()) delay(500)
+        importBusy = false
     }
     val chooseCustomModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && ModelImportJob.startFile(context, uri, CustomModels.details(context, uri)) == null) importBusy = true
@@ -313,7 +332,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     fun pasteLink() {
         val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
             ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
-        if (!clip.isNullOrBlank()) { linkDraft = clip.trim(); linkInvalid = false }
+        // Nothing to paste is said as a link that is not one, never met with silence.
+        if (!clip.isNullOrBlank()) { linkDraft = clip.trim(); linkInvalid = false } else linkInvalid = true
     }
     fun downloadLink() {
         when (val parsed = ModelLinks.parse(linkDraft)) {
@@ -326,7 +346,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
         }
     }
     // The bundled Whisper tiny asset, when this build carries one (a Gradle build always does).
-    val tinyBundled = remember { runCatching { context.assets.open("whisper-tiny.bin").close(); true }.getOrDefault(false) }
+    val tinyBundled = remember { tinyBundled(context) }
     // The active model, and while it is Mox the languages Mox writes (its own metadata), so the Language
     // page can offer only those. Faster English dictation is fixed off, so it never names the model.
     val activeModel = remember(revision, updateModelJob, model) {
@@ -338,6 +358,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
         canDictateNow(selectedCustomModel != null, speech.fastEnglish,
             ModelStore.english.installed(context) != null, model == ModelStore.State.Ready, tinyBundled)
     }
+    // Home's button offers no second download while one runs or waits for Wi-Fi.
+    val modelComing = modelJob is ModelImportJob.State.Copying || modelJob is ModelImportJob.State.WaitingForWifi ||
+        model is ModelStore.State.Loading || model == ModelStore.State.WaitingForWifi
     val moxActive = activeModel.kind == SpeechModelKind.Custom && selectedCustomModel?.let { Mox.isMox(it) } == true
     val moxCodes = remember(revision, moxActive) { if (moxActive) Mox.languages(context) else emptyList() }
     val packageInfo = remember { context.packageManager.getPackageInfo(context.packageName, 0) }
@@ -385,9 +408,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val voiceBarFirst = remember(revision) { typing.voiceBarFirst }
     val voiceBar = remember(voiceOnly, voiceBarFromMenu, voiceBarFirst) { voiceBarChoice(voiceOnly, voiceBarFromMenu, voiceBarFirst) }
     val hexKeyLeft = remember(revision) { typing.hexKeyLeft }
-    // More options › Quick Settings tile is the tile service's enabled state, not a preference.
+    // Dictation › Quick Settings tile is the tile service's enabled state, not a preference.
     var quickDictation by remember { mutableStateOf(QuickDictation.enabled(context)) }
-    // More options › Let other apps dictate with Hox joins the recognition service's and the speech
+    // Dictation › Let other apps dictate with Hox joins the recognition service's and the speech
     // activity's enabled states, neither of which is a preference.
     var speechRequests by remember { mutableStateOf(SpeechRequests.enabled(context)) }
     var speechRecognizer by remember { mutableStateOf(SpeechRecognizerLab.enabled(context)) }
@@ -406,17 +429,33 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     val unreadProblems = remember(problemsRevision) { HexProblems.unreadErrorCount(context) }
     var problemsInitialArea by rememberSaveable { mutableStateOf<ProblemArea?>(null) }
     var problemsParent by rememberSaveable { mutableStateOf(Page.AboutHelp) }
+    var whatsNewParent by rememberSaveable { mutableStateOf(Page.AboutHelp) }
+    /** The page opened from the Setup page's rows, which Back leaves to it and not to the page's usual parent. */
+    var fromSetup by rememberSaveable { mutableStateOf<Page?>(null) }
     var clearingClipboard by remember { mutableStateOf(false) }
     // Read on composition: opening the page, a switch or the inline clear confirmation recomputes it. Only counts are used.
     val clipboardItems = ClipboardHistory.items(context)
     var copied by remember(transcript) { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(2000); copied = false } }
-    fun open(next: Page) {
-        if (phase != SpeechPhase.Idle) cancel(); page = next
+    // What each page saved (where it was scrolled to), for Back to find again.
+    val pageStates = rememberSaveableStateHolder()
+    fun open(next: Page, back: Boolean = false) {
+        if (phase != SpeechPhase.Idle) cancel()
+        // Going forward to a page opens it at the top.
+        if (!back) pageStates.removeState(next.name)
+        if (!back && page == Page.SetupStates) fromSetup = next else if (!back && next == fromSetup) fromSetup = null
+        page = next
     }
-    fun parentOf(current: Page) = if (current == Page.Problems) problemsParent else current.parent
+    fun parentOf(current: Page) = if (current == fromSetup) Page.SetupStates else when (current) {
+        Page.Problems -> problemsParent
+        Page.WhatsNew -> whatsNewParent
+        else -> current.parent
+    }
+    fun openWhatsNew(from: Page) { whatsNewParent = from; open(Page.WhatsNew) }
     // A Speech models choice, mapped onto the existing settings exactly as the old page wrote them.
     fun chooseModel(kind: SpeechModelKind, customId: String? = null) {
+        // Choosing Mox switches it on; another model leaves the switch as it is.
+        if (customId != null && importedModels.any { it.id == customId && Mox.isFamily(it) }) Mox.setOn(context, true)
         val settings = settingsForModelChoice(kind, customId, speech.fastEnglish)
         CustomModels.select(context, settings.selectedCustomId)
         if (settings.fastEnglish != speech.fastEnglish) {
@@ -427,14 +466,16 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
     // A hidden field or leaving the Signature page shows the saved line again, never an unsaved draft.
     LaunchedEffect(page, signature) { if (page != Page.Signature || !signature) signatureDraft = speech.signatureText }
     LaunchedEffect(page) { if (page != Page.MyWords) forgetting = false }
-    BackHandler(page != Page.Home) { open(parentOf(page)) }
+    BackHandler(page != Page.Home) { open(parentOf(page), back = true) }
 
     Box(Modifier.fillMaxSize().background(colorResource(R.color.page)).safeDrawingPadding()
         .semantics { paneTitle = pageTitle }
         .testTag("settings-page-title"),
         contentAlignment = Alignment.TopCenter) {
-        key(page) {
-            Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+        key(page) { pageStates.SaveableStateProvider(page.name) {
+            // The whole width scrolls, so a swipe in a wide screen's margins moves the page too.
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+            Column(Modifier.widthIn(max = 520.dp).fillMaxWidth()
                 .padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column {
@@ -443,7 +484,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
                         else {
                             val back = stringResource(R.string.back)
-                            Box(Modifier.size(48.dp).clickable(role = Role.Button) { open(parentOf(page)) }
+                            Box(Modifier.size(48.dp).clickable(role = Role.Button) { open(parentOf(page), back = true) }
                                 .semantics { contentDescription = back },
                                 contentAlignment = Alignment.CenterStart) {
                                 Image(painterResource(R.drawable.ic_back), null, Modifier.size(24.dp),
@@ -456,18 +497,18 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                     }
                     if (page == Page.Home) {
                         val steps = listOf(setup.mic, setup.chosen).count { !it }
-                        val line = homeStatus(steps, canDictate, model, modelJob)
+                        val line = homeStatus(steps, canDictate, model, if (moxOn) modelJob else ModelImportJob.State.Idle)
                         val todo = line.status != HomeStatus.Ready && line.status != HomeStatus.ReadyDownloading
                         val status = when (line.status) {
                             HomeStatus.FinishSetup -> pluralStringResource(R.plurals.home_finish_setup, line.value, line.value)
-                            HomeStatus.NoModel -> stringResource(R.string.home_no_model)
+                            HomeStatus.NoModel -> null // the big button says it
                             HomeStatus.Downloading -> stringResource(R.string.home_model_downloading, line.value)
                             HomeStatus.ReadyDownloading -> stringResource(R.string.home_ready_downloading, line.value)
                             HomeStatus.WaitingForWifi -> stringResource(R.string.home_model_waiting_wifi)
                             HomeStatus.Failed -> stringResource(R.string.home_model_failed)
                             HomeStatus.Ready -> stringResource(R.string.home_ready)
                         }
-                        Row((if (todo) Modifier.clickable(role = Role.Button) {
+                        if (status != null) Row((if (todo) Modifier.clickable(role = Role.Button) {
                             if (line.status == HomeStatus.FinishSetup) setupPage(1) else open(Page.SpeechModels)
                         } else Modifier)
                             .heightIn(min = if (todo) 48.dp else 26.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -493,23 +534,31 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             phase == SpeechPhase.Transcribing -> stringResource(R.string.keyboard_transcribing)
                             else -> ""
                         }
+                        // Nothing can dictate yet: the same button opens the models, or the running download.
+                        val needsModel = phase == SpeechPhase.Idle && !canDictate
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colorResource(R.color.ink))
-                            .height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                            .heightIn(min = 52.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f).fillMaxHeight()
-                                .clickable(phase != SpeechPhase.Transcribing, role = Role.Button) { dictate() }
+                                .clickable(phase != SpeechPhase.Transcribing, role = Role.Button) {
+                                    if (needsModel) open(Page.SpeechModels) else dictate()
+                                }
                                 .semantics {
                                     liveRegion = LiveRegionMode.Polite
                                     if (dictationState.isNotEmpty()) stateDescription = dictationState
                                 }
                                 .testTag("home-dictate-button"),
                                 contentAlignment = Alignment.Center) {
-                                Label(stringResource(when (phase) {
-                                    SpeechPhase.Idle -> R.string.home_dictate
-                                    SpeechPhase.Transcribing -> R.string.home_transcribing
+                                Label(stringResource(when {
+                                    needsModel -> if (modelComing) R.string.home_show_progress
+                                        else if (moxOn) R.string.home_get_model else R.string.home_turn_on_mox
+                                    phase == SpeechPhase.Idle -> R.string.home_dictate
+                                    phase == SpeechPhase.Transcribing -> R.string.home_transcribing
                                     else -> R.string.home_finish
-                                }), inverted = true, weight = FontWeight.SemiBold)
+                                }), inverted = true, weight = FontWeight.SemiBold,
+                                    mod = Modifier.padding(vertical = 4.dp), align = wrappedAlign())
                             }
-                            if (phase != SpeechPhase.Idle) Box(Modifier.fillMaxHeight().width(68.dp).clickable(role = Role.Button) { cancel() },
+                            if (phase != SpeechPhase.Idle) Box(Modifier.fillMaxHeight().widthForWord(68.dp, 12.dp)
+                                .clickable(role = Role.Button) { cancel() },
                                 contentAlignment = Alignment.Center) { Label(stringResource(R.string.home_cancel), inverted = true, size = 14) }
                         }
                         if (transcript.isNotEmpty()) Card {
@@ -525,18 +574,23 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 Action(stringResource(R.string.home_clear), clear)
                             }
                         }
-                        if (notice != null) Label(notice, muted = true, size = 14,
-                            mod = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                        // The Update available row at the bottom scrolls back up to this card.
-                        val updateCard = remember { BringIntoViewRequester() }
-                        Updates.HomeCard(Modifier.bringIntoViewRequester(updateCard))
+                        // "Mox is off" no longer holds once it was switched on.
+                        if (notice != null && !(moxOn && notice == stringResource(R.string.keyboard_hint_mox_off)))
+                            Label(notice, muted = true, size = 14, mod = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        // A microphone refused for good: the Quick sheet's Settings action.
+                        if (setup.micNeedsSettings && notice == stringResource(R.string.keyboard_hint_microphone))
+                            Action(stringResource(R.string.setup_settings)) {
+                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:" + context.packageName)))
+                            }
+                        Updates.HomeCard(seeAll = { openWhatsNew(Page.Home) })
                         if (showWhatsNew) Changelog.current(context, packageInfo.versionName ?: "")?.let { entry ->
-                            WhatsNewCard(entry) { whatsNewStore.dismiss(); showWhatsNew = false }
+                            WhatsNewCard(entry, seeAll = { openWhatsNew(Page.Home) }) { whatsNewStore.dismiss(); showWhatsNew = false }
                         }
                         // The everyday pages, each with what it is set to now.
                         Card {
                             Entry(stringResource(R.string.settings_dictation), stringResource(R.string.home_dictation_note,
-                                modelName(activeModel, selectedCustomModel, canDictate), selectedLanguage?.label ?: stringResource(R.string.settings_automatic)),
+                                modelName(activeModel, selectedCustomModel, canDictate, moxOn), selectedLanguage?.label ?: stringResource(R.string.settings_automatic)),
                                 action = { open(Page.Dictation) })
                             Rule(); Entry(stringResource(R.string.settings_keyboard), stringResource(R.string.home_keyboard_note,
                                 selectedLayout?.label ?: stringResource(R.string.settings_automatic)), action = { open(Page.Keyboard) })
@@ -562,7 +616,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                     }
                     Page.Dictation -> {
                         Card {
-                            Entry(stringResource(R.string.model_title), value = modelName(activeModel, selectedCustomModel, canDictate),
+                            Entry(stringResource(R.string.model_title),
+                                value = modelName(activeModel, selectedCustomModel, canDictate, moxOn),
                                 action = { open(Page.SpeechModels) })
                             Rule(); Entry(stringResource(R.string.settings_dictation_language),
                                 value = selectedLanguage?.label ?: stringResource(R.string.settings_automatic),
@@ -585,6 +640,30 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 noiseReduction) { speech.noiseReduction = it }
                             Rule(); Toggle(stringResource(R.string.learn_fixes), stringResource(R.string.learn_fixes_detail),
                                 learnFixes) { speech.learnFixes = it }
+                        }
+                        Section(stringResource(R.string.settings_dictation))
+                        Card {
+                            Entry(stringResource(R.string.dictation_sound),
+                                value = if (dictationSounds) stringResource(soundSet.label) else stringResource(R.string.keyboard_off),
+                                action = { open(Page.Sounds) })
+                            Rule(); Entry(stringResource(R.string.signature),
+                                value = if (signature) signatureText else stringResource(R.string.keyboard_off),
+                                action = { open(Page.Signature) })
+                            Rule(); Toggle(stringResource(R.string.hex_key_left), stringResource(R.string.hex_key_left_detail),
+                                hexKeyLeft) { typing.hexKeyLeft = it }
+                            Rule(); Entry(stringResource(R.string.small_voice_bar), stringResource(R.string.small_voice_bar_detail),
+                                value = stringResource(voiceBar.label),
+                                action = { open(Page.VoiceBar) })
+                            Rule(); Toggle(stringResource(R.string.quick_dictation), stringResource(R.string.quick_dictation_detail),
+                                quickDictation) {
+                                QuickDictation.setEnabled(context, it); quickDictation = it
+                            }
+                            // One toggle for the speech recognizer and speech requests: on while either is on, sets both.
+                            Rule(); Toggle(stringResource(R.string.let_other_apps), null,
+                                letOtherAppsDictateOn(speechRecognizer, speechRequests)) { on ->
+                                SpeechRecognizerLab.setEnabled(context, on); speechRecognizer = on
+                                SpeechRequests.setEnabled(context, on); speechRequests = on
+                            }
                         }
                     }
                     Page.Keyboard -> {
@@ -706,6 +785,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                     Box { if (vocabularyDraft.isEmpty()) Label(stringResource(R.string.dictation_vocabulary_hint), muted = true); field() }
                                 })
                         }
+                        if (VocabularySpelling.leavesOut(vocabularyDraft.split('\n')))
+                            Label(stringResource(R.string.dictation_vocabulary_left_out), muted = true, size = 13)
                     }
                     Page.Replacements -> WordReplacementsPage(speech, words, revision)
                     Page.LearnedFixes -> {
@@ -727,23 +808,27 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                     Page.WordsFile -> WordsFilePage(speech, words, revision)
                     Page.AboutHelp -> {
                         val snapshot = UpdateCenter.state
+                        val found = (snapshot.appUpdate != null || snapshot.modelOffer != null) && !snapshot.checking
                         val updateState = when {
                             snapshot.checking -> stringResource(R.string.publisher_update_checking)
                             snapshot.appUpdate != null || snapshot.modelOffer != null -> stringResource(R.string.publisher_update_ready)
                             snapshot.checkFailed -> stringResource(R.string.publisher_update_check_failed)
-                            else -> stringResource(R.string.publisher_update_current)
+                            UpdateCenter.upToDate(context) -> stringResource(R.string.publisher_update_current)
+                            else -> null
                         }
                         Card {
                             if (BuildConfig.UPDATES) {
-                                Entry(stringResource(R.string.updates_row), updateState, value = stringResource(R.string.update_check),
+                                Entry(stringResource(R.string.updates_row), updateState,
+                                    // With an update found the row leads to it: Home's card, or the model page's.
+                                    value = if (found) "›" else stringResource(R.string.update_check),
                                     action = {
-                                        if ((snapshot.appUpdate != null || snapshot.modelOffer != null) && !snapshot.checking) open(Page.Home)
-                                        else UpdateCenter.check(context, manual = true)
+                                        if (!found) UpdateCenter.check(context, manual = true)
+                                        else open(if (snapshot.appUpdate != null) Page.Home else Page.SpeechModels)
                                     })
                                 Rule()
                             }
-                            Entry(stringResource(R.string.whats_new_row), action = { open(Page.WhatsNew) })
-                            Rule(); Entry(stringResource(R.string.home_run_setup), action = { setupPage(1) })
+                            Entry(stringResource(R.string.whats_new_row), action = { openWhatsNew(Page.AboutHelp) })
+                            Rule(); Entry(stringResource(R.string.setup_page_title), action = { open(Page.SetupStates) })
                             Rule(); Entry(stringResource(R.string.report_problem), stringResource(R.string.report_problem_note),
                                 action = { problemsInitialArea = null; problemsParent = Page.AboutHelp; open(Page.Problems) })
                         }
@@ -754,15 +839,47 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         }
                         Label(stringResource(R.string.about_version, packageInfo.versionName ?: ""), muted = true, size = 14)
                     }
-                    Page.WhatsNew -> {
-                        changelogEntries.forEach { entry ->
-                            Card {
-                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Label(entry.version, weight = FontWeight.SemiBold)
-                                    ChangelogSections(entry)
-                                }
-                            }
+                    // What setup asked for, as it is now: each row goes where it is changed.
+                    Page.SetupStates -> Card {
+                        fun android(action: String) = context.startActivity(Intent(action))
+                        fun appSettings() = context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + context.packageName)))
+                        Entry(stringResource(R.string.setup_row_microphone),
+                            value = stringResource(if (setup.mic) R.string.setup_allowed else R.string.setup_not_allowed),
+                            action = changeMicrophone)
+                        Rule(); Entry(stringResource(R.string.settings_keyboard), value = stringResource(when {
+                            setup.chosen -> R.string.setup_keyboard_in_use
+                            setup.enabled -> R.string.setup_keyboard_not_chosen
+                            else -> R.string.keyboard_off
+                        }), action = {
+                            // Turned on but not chosen: Android's switcher. Else its list, where Hox is turned on and off.
+                            if (setup.enabled && !setup.chosen) context.getSystemService(InputMethodManager::class.java).showInputMethodPicker()
+                            else android(Settings.ACTION_INPUT_METHOD_SETTINGS)
+                        })
+                        Rule(); Entry(stringResource(R.string.settings_keyboard_layout),
+                            value = selectedLayout?.label ?: stringResource(R.string.settings_automatic), action = { open(Page.Layout) })
+                        Rule(); Entry(stringResource(R.string.setup_row_photos), value = stringResource(when (screenshotAccess) {
+                            ScreenshotRules.Access.Full -> R.string.setup_photos_all
+                            ScreenshotRules.Access.Partial -> R.string.setup_photos_some
+                            ScreenshotRules.Access.None -> R.string.setup_photos_none
+                        }), action = {
+                            if (screenshotAccess == ScreenshotRules.Access.Full) appSettings() else askPhotos.launch(photoPermissions)
+                        })
+                        Rule(); Entry(stringResource(R.string.model_title),
+                            value = modelName(activeModel, selectedCustomModel, canDictate, moxOn),
+                            action = { open(Page.SpeechModels) })
+                        Rule(); Toggle(Mox.DISPLAY_NAME, stringResource(R.string.mox_switch_detail), moxOn) { Mox.setOn(context, it) }
+                        if (typeInApp) {
+                            Rule(); TypeRow(typeState, lateCorrection, switchType, { TypeModel.download(context) },
+                                { TypeModel.cancel(context) }, { TypeModel.useMobileData(context) })
                         }
+                        Rule(); Entry(stringResource(R.string.home_run_setup), action = { setupPage(1) })
+                    }
+                    Page.WhatsNew -> {
+                        val update = UpdateCenter.state.appUpdate
+                        WhatsNewPage(changelogEntries, remember(update) {
+                            update?.let { comingEntry(it.version, it.changelog) }?.takeUnless { it.empty }
+                        })
                     }
                     Page.PrivacyKeeps -> {
                         // Everything kept, one row per kind: rows with no arrow, so they read as a list, not as links.
@@ -799,8 +916,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 deleteWords) { typing.deleteWords = it }
                             Rule(); Toggle(stringResource(R.string.smart_quotes), stringResource(R.string.smart_quotes_detail),
                                 smartQuotes) { typing.smartQuotes = it }
-                            Rule(); Toggle(stringResource(R.string.late_correction), stringResource(R.string.late_correction_detail),
-                                lateCorrection) { typing.lateCorrection = it }
+                            Rule()
+                            if (typeInApp) TypeRow(typeState, lateCorrection, switchType, { TypeModel.download(context) },
+                                { TypeModel.cancel(context) }, { TypeModel.useMobileData(context) },
+                                delete = { TypeModel.delete(context) })
+                            else Toggle(stringResource(R.string.late_correction), stringResource(R.string.late_correction_detail),
+                                lateCorrection, change = switchType)
                             Rule(); Toggle(stringResource(R.string.settings_swear_words), stringResource(R.string.settings_swear_words_detail),
                                 swearWords) { typing.suggestSwearWords = it }
                             // One toggle for the three emoji switches: on while any is on, and it sets all three.
@@ -819,30 +940,6 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             }
                             Rule(); Toggle(stringResource(R.string.hardware_keyboard), stringResource(R.string.hardware_keyboard_detail),
                                 hardwareKeyboard) { typing.hardwareKeyboard = it }
-                        }
-                        Section(stringResource(R.string.settings_dictation))
-                        Card {
-                            Entry(stringResource(R.string.dictation_sound),
-                                value = if (dictationSounds) stringResource(soundSet.label) else stringResource(R.string.keyboard_off),
-                                action = { open(Page.Sounds) })
-                            Rule(); Entry(stringResource(R.string.signature),
-                                value = if (signature) signatureText else stringResource(R.string.keyboard_off),
-                                action = { open(Page.Signature) })
-                            Rule(); Toggle(stringResource(R.string.hex_key_left), stringResource(R.string.hex_key_left_detail),
-                                hexKeyLeft) { typing.hexKeyLeft = it }
-                            Rule(); Entry(stringResource(R.string.small_voice_bar), stringResource(R.string.small_voice_bar_detail),
-                                value = stringResource(voiceBar.label),
-                                action = { open(Page.VoiceBar) })
-                            Rule(); Toggle(stringResource(R.string.quick_dictation), stringResource(R.string.quick_dictation_detail),
-                                quickDictation) {
-                                QuickDictation.setEnabled(context, it); quickDictation = it
-                            }
-                            // One toggle for the speech recognizer and speech requests: on while either is on, sets both.
-                            Rule(); Toggle(stringResource(R.string.let_other_apps), null,
-                                letOtherAppsDictateOn(speechRecognizer, speechRequests)) { on ->
-                                SpeechRecognizerLab.setEnabled(context, on); speechRecognizer = on
-                                SpeechRequests.setEnabled(context, on); speechRequests = on
-                            }
                         }
                     }
                     Page.Sounds -> SoundsPage(dictationSounds, soundSet) { on, set ->
@@ -895,7 +992,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                     typing.voiceBarFromMenu = fromMenu
                                     typing.voiceBarFirst = first
                                 }
-                                open(Page.MoreOptions)
+                                open(Page.Dictation)
                             })
                         }
                     }
@@ -927,19 +1024,30 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                         val writes = remember(moxCodes) { moxCodes.mapNotNull { DictationLanguage.matching(it) }.toSet() }
                         val choices = if (moxActive) moxLanguageChoices(moxCodes, selectedLanguage)
                             else listOf(null) + DictationLanguage.entries
+                        // The page opens with the chosen language in view; a rotation keeps the person's place.
+                        val chosen = remember { BringIntoViewRequester() }
+                        var shown by rememberSaveable { mutableStateOf(false) }
+                        LaunchedEffect(Unit) {
+                            if (shown) return@LaunchedEffect
+                            withFrameNanos {}
+                            chosen.bringIntoView()
+                            shown = true
+                        }
                         choices.forEachIndexed { i, choice ->
                             if (i != 0) Rule()
                             val moxCannotWrite = moxActive && choice != null && writes.isNotEmpty() && choice !in writes
-                            Entry(choice?.label ?: stringResource(R.string.settings_automatic),
-                                when {
-                                    moxCannotWrite -> stringResource(R.string.mox_cannot_write)
-                                    choice != null -> null
-                                    automaticChoices.size > 1 -> languageList
-                                    else -> languageList + ". " + stringResource(R.string.dictation_language_automatic_detail)
-                                },
-                                if (choice == selectedLanguage) "✓" else "",
-                                selected = choice == selectedLanguage,
-                                action = { speech.language = choice; open(Page.Dictation) })
+                            Box(if (choice == selectedLanguage) Modifier.bringIntoViewRequester(chosen) else Modifier) {
+                                Entry(choice?.label ?: stringResource(R.string.settings_automatic),
+                                    when {
+                                        moxCannotWrite -> stringResource(R.string.mox_cannot_write)
+                                        choice != null -> null
+                                        automaticChoices.size > 1 -> languageList
+                                        else -> languageList + ". " + stringResource(R.string.dictation_language_automatic_detail)
+                                    },
+                                    if (choice == selectedLanguage) "✓" else "",
+                                    selected = choice == selectedLanguage,
+                                    action = { speech.language = choice; open(Page.Dictation) })
+                            }
                         }
                     }
                     Page.Layout -> Card {
@@ -952,7 +1060,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 if (choice != null) null else stringResource(R.string.settings_layout_automatic_detail),
                                 if (choice == selectedLayout) "✓" else "",
                                 selected = choice == selectedLayout,
-                                action = { typing.layout = choice; open(Page.Keyboard) })
+                                action = { typing.layout = choice; if (fromSetup == Page.Layout) open(Page.SetupStates, back = true) else open(Page.Keyboard) })
                         }
                     }
                     Page.SecondLanguage -> Card {
@@ -1019,7 +1127,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             openLink = { open(Page.SpeechLink) },
                             cancelImport = { ModelImportJob.cancel() },
                             renameModel = { id, name -> CustomModels.rename(context, id, name); revision++ },
-                            deleteModel = { id -> CustomModels.delete(context, id); revision++ },
+                            deleteModel = { id -> CustomModels.delete(context, id); UpdateCenter.moxChanged(context); revision++ },
+                            moxOn = moxOn,
+                            onMox = { Mox.setOn(context, it); revision++ },
                             modelUpdate = UpdateCenter.state.modelOffer,
                             modelUpdateJob = updateModelJob,
                             modelUpdateAction = {
@@ -1030,8 +1140,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             modelUpdateMobileData = { ModelUpdateJob.useMobileData(context) },
                             modelUpdateCancel = { ModelUpdateJob.cancel() },
                             modelUpdateKeep = { ModelUpdateJob.keepFailedFile(context); revision++ },
-                            modelUpdateDiscard = { ModelUpdateJob.discardFailedFile(); revision++ },
-                            rollbackLabel = rollbackModel?.shownName,
+                            modelUpdateDiscard = { ModelUpdateJob.discardFailedFile(context); revision++ },
+                            // Nothing about Mox's versions is offered while it is switched off.
+                            rollbackLabel = rollbackModel?.shownName?.takeIf { moxOn },
                             rollbackAction = { UpdateCenter.rollbackMox(context); revision++ },
                             appUpdateAction = { open(Page.Home) },
                             storageTotalMb = if (storedModels.isEmpty()) null else megabytes(ModelStorage.totalBytes(storedModels)),
@@ -1047,6 +1158,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 ModelCleanupCard(cleanup,
                                     deleteCleanup = {
                                         cleanup.forEach { ModelStorage.delete(context, it) }
+                                        UpdateCenter.moxChanged(context)
                                         cleanupStore.markOffered(activeKey)
                                         modelsRevision++; revision++
                                     },
@@ -1091,8 +1203,22 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                     }
                 }
             }
-        }
+            }
+        } }
     }
+}
+
+/** A big button's label is centred line by line at large text only, where it can wrap: at normal size a centred
+ * line lands a fraction of a pixel off. */
+@Composable internal fun wrappedAlign() = if (LocalDensity.current.fontScale > 1f) TextAlign.Center else null
+
+/** [width] wide; only a word that does not fit in it widens the box, with [side] on each side of the word. */
+private fun Modifier.widthForWord(width: Dp, side: Dp) = layout { measurable, constraints ->
+    val word = measurable.maxIntrinsicWidth(constraints.maxHeight)
+    val wanted = if (word <= width.roundToPx()) width.roundToPx() else word + 2 * side.roundToPx()
+    val fixed = wanted.coerceAtMost(constraints.maxWidth)
+    val placeable = measurable.measure(constraints.copy(minWidth = fixed, maxWidth = fixed))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
 /** The Sounds page: Off, then the sets. Off silences dictation and frees the loaded sounds; a set turns
@@ -1139,9 +1265,9 @@ private fun reflow(lines: List<String>) = buildString {
     }
 }
 /** A small title over a group of rows. */
-@Composable internal fun Section(title: String) {
+@Composable internal fun Section(title: String, mod: Modifier = Modifier) {
     Label(title, muted = true, size = 13, weight = FontWeight.SemiBold,
-        mod = Modifier.padding(start = 16.dp, top = 4.dp).offset(y = 8.dp).semantics { heading() })
+        mod = mod.padding(start = 16.dp, top = 4.dp).offset(y = 8.dp).semantics { heading() })
 }
 @Composable internal fun Action(text: String, onClick: () -> Unit) {
     Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
@@ -1153,9 +1279,10 @@ private fun reflow(lines: List<String>) = buildString {
 @Composable internal fun Rule() {
     Spacer(Modifier.fillMaxWidth().padding(start = 16.dp).height(1.dp).background(colorResource(R.color.rule)))
 }
-@Composable internal fun RowScope.RowTitle(title: String, note: String?, noteLines: Int = Int.MAX_VALUE, titleLines: Int = Int.MAX_VALUE) {
+@Composable internal fun RowScope.RowTitle(title: String, note: String?, noteLines: Int = Int.MAX_VALUE, titleLines: Int = Int.MAX_VALUE,
+                                           muted: Boolean = false) {
     Column(Modifier.weight(1f)) {
-        Label(title, weight = FontWeight.Medium, lines = titleLines)
+        Label(title, weight = FontWeight.Medium, lines = titleLines, muted = muted)
         if (note != null) Label(note, size = 13, muted = true, lines = noteLines)
     }
 }
@@ -1188,15 +1315,16 @@ private fun reflow(lines: List<String>) = buildString {
     Row(Modifier.fillMaxWidth().toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change)
         .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        RowTitle(title, note, noteLines)
+        RowTitle(title, note, noteLines, muted = !enabled)
         SwitchMark(on)
     }
 }
 
-/** The switch drawn at the end of a [Toggle] row; the setup's password-field card shows the same one. */
+/** The switch drawn at the end of a [Toggle] row. */
 @Composable internal fun SwitchMark(on: Boolean) {
     Box(Modifier.size(38.dp, 23.dp).background(colorResource(if (on) R.color.ink else R.color.modifier), RoundedCornerShape(50))
         .padding(3.dp), contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
-        Spacer(Modifier.size(17.dp).background(colorResource(if (on) R.color.page else R.color.key), RoundedCornerShape(50)))
+        // Off, the quiet colour is 4.3:1 or more on the track in both themes; the key colour was 1.5:1 or less.
+        Spacer(Modifier.size(17.dp).background(colorResource(if (on) R.color.page else R.color.quiet), RoundedCornerShape(50)))
     }
 }

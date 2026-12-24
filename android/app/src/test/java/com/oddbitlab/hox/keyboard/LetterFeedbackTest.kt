@@ -87,4 +87,15 @@ class LetterFeedbackTest {
             }
         }
     }
+
+    /** Polish has no layout of its own and types on English's keys. */
+    @org.junit.Test fun everyPolishLetterIsHeldOnEnglishKeys() {
+        val bases = mapOf('ą' to 'a', 'ć' to 'c', 'ę' to 'e', 'ł' to 'l', 'ń' to 'n', 'ó' to 'o', 'ś' to 's', 'ź' to 'z', 'ż' to 'z')
+        for ((letter, key) in bases) {
+            org.junit.Assert.assertTrue("$letter", letter.toString() in LetterFeedback.options(key, "en"))
+            org.junit.Assert.assertTrue("$letter", letter.uppercase() in LetterFeedback.options(key.uppercaseChar(), "en"))
+        }
+        // At the end: nobody's usual slide moves.
+        org.junit.Assert.assertEquals(listOf("à", "á", "â", "ä", "æ", "ã", "å", "ā", "ą"), LetterFeedback.options('a', "en"))
+    }
 }

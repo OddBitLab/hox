@@ -8,8 +8,13 @@ import android.net.NetworkInfo
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +26,7 @@ import org.robolectric.shadows.ShadowConnectivityManager
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowNetworkInfo
+import org.robolectric.shadows.ShadowSystemClock
 
 /** A Wi-Fi-first link download waits on a metered network and starts by itself when an unmetered one arrives,
  * the same behaviour ModelStore's built-in downloads have had all along. */
@@ -197,5 +203,130 @@ class ModelImportJobWifiTest {
         assertTrue("in front on Wi-Fi the failure is shown, not retried forever: $state",
             state is ModelImportJob.State.Failed &&
                 (state as ModelImportJob.State.Failed).problem == ModelJobProblem.Connection)
+    }
+
+    /** A screen in front on mobile data, the person taps Use mobile data, and the connection drops. */
+    private fun dropAfterChoosingMobileData(http: FakeHttp) {
+        activeNetwork(unmetered = false)
+        ModelImportJob.screenStarted(context)
+        ModelImportJob.startLink(context, link, http)
+        ModelImportJob.useMobileData(context)
+        val state = awaitTerminal()
+        assertTrue("the drop is a failure with Retry, not another wait: $state",
+            state is ModelImportJob.State.Failed && state.problem == ModelJobProblem.Connection)
+    }
+
+    @Test fun aRetryRightAfterADropStaysOnMobileData() {
+        val http = FakeHttp()
+        dropAfterChoosingMobileData(http)
+        dropAgain(http)
+        http.queued += FakeResponse(200, modelBytes())
+        ModelImportJob.startLink(context, link, http)
+        val state = awaitTerminal()
+        assertTrue("$state", state is ModelImportJob.State.Done)
+    }
+
+    private fun dropAgain(http: FakeHttp) {
+        ModelImportJob.startLink(context, link, http)
+        assertTrue(awaitTerminal() is ModelImportJob.State.Failed)
+    }
+
+    @Test fun aRetryLongAfterADropWaitsForWifi() {
+        val http = FakeHttp()
+        dropAfterChoosingMobileData(http)
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(11))
+        ModelImportJob.startLink(context, link, http)
+        assertTrue(ModelImportJob.state.value is ModelImportJob.State.WaitingForWifi)
+    }
+
+    @Test fun anotherDownloadAfterADropWaitsForWifi() {
+        val http = FakeHttp()
+        dropAfterChoosingMobileData(http)
+        val other = "https://models.example.org/other.gguf"
+        ModelImportJob.startLink(context, ModelLink(other, other, drive = false), http)
+        assertTrue(ModelImportJob.state.value is ModelImportJob.State.WaitingForWifi)
+    }
+
+    @Test fun aCancelEndsTheMobileDataChoice() {
+        activeNetwork(unmetered = false)
+        ModelImportJob.startLink(context, link, FakeHttp())
+        ModelImportJob.useMobileData(context) // no screen in front, so the drop waits with the choice still held
+        assertTrue(awaitTerminal() is ModelImportJob.State.WaitingForWifi)
+        ModelImportJob.cancel()
+        ModelImportJob.screenStarted(context)
+        ModelImportJob.startLink(context, link, FakeHttp())
+        assertTrue(ModelImportJob.state.value is ModelImportJob.State.WaitingForWifi)
+    }
+
+    @Test fun aDropInTheBackgroundResumesOnMobileDataOnlyForAWhile() {
+        activeNetwork(unmetered = false)
+        val http = FakeHttp()
+        ModelImportJob.startLink(context, link, http)
+        ModelImportJob.useMobileData(context) // no screen in front, so the drop waits
+        assertTrue(awaitTerminal() is ModelImportJob.State.WaitingForWifi)
+        http.queued += FakeResponse(200, modelBytes())
+        ModelImportJob.screenStarted(context)
+        val state = awaitTerminal()
+        assertTrue("$state", state is ModelImportJob.State.Done)
+    }
+
+    @Test fun aLongBackgroundWaitAfterADropNeedsWifiAgain() {
+        activeNetwork(unmetered = false)
+        ModelImportJob.startLink(context, link, FakeHttp())
+        ModelImportJob.useMobileData(context)
+        assertTrue(awaitTerminal() is ModelImportJob.State.WaitingForWifi)
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(11))
+        ModelImportJob.screenStarted(context)
+        assertTrue(ModelImportJob.state.value is ModelImportJob.State.WaitingForWifi)
+    }
+
+    /** A download whose first read hangs, as on a stalled connection, until [end] says how it ends. */
+    private class Stalled(private val bytes: ByteArray) : LinkHttpResponse {
+        val reading = CountDownLatch(1)
+        private val release = CountDownLatch(1)
+        private var fails = false
+        fun end(failing: Boolean) { fails = failing; release.countDown() }
+        override val code = 200
+        override val location: String? = null
+        override val contentType: String? = "application/octet-stream"
+        override val contentLength: Long? = bytes.size.toLong()
+        override val contentRange: String? = null
+        override val contentDisposition: String? = null
+        private val data = ByteArrayInputStream(bytes)
+        override val body: InputStream = object : InputStream() {
+            override fun read(): Int = throw UnsupportedOperationException()
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                reading.countDown()
+                release.await()
+                if (fails) throw IOException("read timed out")
+                return data.read(b, off, len)
+            }
+        }
+        override fun close() {}
+    }
+
+    private fun cancelWhileStalled(stalled: Stalled, failing: Boolean) {
+        activeNetwork(unmetered = true)
+        ModelImportJob.screenStarted(context)
+        ModelImportJob.startLink(context, link, FakeHttp().also { it.queued += stalled })
+        assertTrue(stalled.reading.await(5, TimeUnit.SECONDS))
+        ModelImportJob.cancel()
+        assertTrue("shown at once", ModelImportJob.state.value is ModelImportJob.State.Cancelled)
+        assertNull("no second writer while the first still holds the part",
+            ModelImportJob.startLink(context, link, FakeHttp()))
+        stalled.end(failing)
+        val deadline = System.currentTimeMillis() + 5_000
+        while (ModelImportJob.isActive && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertFalse(ModelImportJob.isActive)
+        assertTrue("${ModelImportJob.state.value}", ModelImportJob.state.value is ModelImportJob.State.Cancelled)
+    }
+
+    @Test fun cancellingAStalledDownloadShowsAtOnceAndItsTimeoutIsNoError() {
+        cancelWhileStalled(Stalled(modelBytes()), failing = true)
+    }
+
+    @Test fun bytesArrivingAfterACancelInstallNothing() {
+        cancelWhileStalled(Stalled(modelBytes()), failing = false)
+        assertTrue(CustomModels.list(context).isEmpty())
     }
 }

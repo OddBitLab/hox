@@ -50,6 +50,12 @@ internal enum class EnterPress {
             return Key
         }
 
+        /** Whether Enter here is a line break and nothing else, known before it is pressed: a multi-line field that asks for
+         * no action, or has none. */
+        fun breaksLine(inputType: Int, imeOptions: Int, actionLabel: CharSequence?) = multiLine(inputType) &&
+            (imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0 ||
+                (actionLabel == null && imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_NONE))
+
         private fun explicit(action: Int) = action == EditorInfo.IME_ACTION_SEND || action == EditorInfo.IME_ACTION_SEARCH ||
             action == EditorInfo.IME_ACTION_GO || action == EditorInfo.IME_ACTION_DONE ||
             action == EditorInfo.IME_ACTION_NEXT || action == EditorInfo.IME_ACTION_PREVIOUS

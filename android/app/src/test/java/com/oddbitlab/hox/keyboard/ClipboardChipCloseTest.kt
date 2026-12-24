@@ -34,6 +34,7 @@ class ClipboardChipCloseTest {
     private lateinit var ime: HexKeyboard
 
     @Before fun setUp() {
+        awaitClipboardLeftovers()
         ClipboardHistory.deleteAll(context)
         ClipboardHistory.flush()
         ClipboardOffer.clear(context)

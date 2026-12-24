@@ -43,22 +43,28 @@ internal class EmojiQuery(private val changed: (String) -> Unit, private val don
     private companion object { const val MAX = 40 }
 }
 
-/** The bundled emoji search indexes, read once and lazily on [background] the first time a search opens; a
- * failed read behaves as an empty index and is never retried. */
+/** The bundled emoji search indexes, read lazily on [background] when a search needs them: English's, and those of
+ * the languages in use. A failed read behaves as an empty index and is not retried while its language stays in use. */
 internal class EmojiSearchIndex(private val assets: AssetManager, private val background: Executor) {
     @Volatile var index: EmojiSearch? = null
         private set
-    @Volatile var french: EmojiSearch? = null
-        private set
-    @Volatile private var requested = false
+    @Volatile private var others: Map<String, EmojiSearch> = emptyMap()
+    private var requested: Set<String>? = null
 
-    fun load(ready: () -> Unit) {
-        synchronized(this) { if (requested) return; requested = true }
+    /** [language]'s index, once read; null for English and for a language without one. */
+    fun local(language: String): EmojiSearch? = others[language]
+
+    /** Reads what [languages] need beyond what is here and lets the others go; [ready] runs once that is done, and
+     * not at all when the same languages were already asked for. */
+    fun load(languages: Set<String>, ready: () -> Unit) {
+        val wanted = languages.intersect(EmojiSearch.LANGUAGES)
+        synchronized(this) { if (wanted == requested) return; requested = wanted }
         background.execute {
             // Only what this platform can draw, as EmojiWords: minSdk 31 stops at Emoji 13.1.
             val paint = Paint()
-            index = read(EmojiSearch.ASSET, paint)
-            french = read(EmojiSearch.ASSET_FR, paint)
+            val english = index ?: read(EmojiSearch.ASSET, paint)
+            others = wanted.associateWith { others[it] ?: read(EmojiSearch.asset(it), paint) }
+            index = english
             ready()
         }
     }
@@ -89,24 +95,24 @@ internal fun searchBoost(recent: List<String>): (String) -> Float {
     return { maxOf(at[it] ?: 0f, if (it in everyday) 0.5f else 0f) }
 }
 
-/** The search's results for [text]: an empty query offers the starters; a French typing language searches the
- * French index first and falls back to the English one when nothing French matches; every other language
+/** The search's results for [text]: an empty query offers the starters; a typing language with its own index
+ * ([local]) searches that first and falls back to the English one when nothing in it matches; every other language
  * keeps the English index alone. */
-internal fun emojiResults(english: EmojiSearch?, french: EmojiSearch?, text: String, recent: List<String>,
-                          count: Int, frenchTyping: Boolean): List<String> {
+internal fun emojiResults(english: EmojiSearch?, local: EmojiSearch?, text: String, recent: List<String>,
+                          count: Int, localTyping: Boolean): List<String> {
     if (english == null) return emptyList()
     val boost = searchBoost(recent)
     return when {
-        text.isBlank() -> emojiStarters(recent, if (frenchTyping && french != null) french else english, count)
-        frenchTyping && french != null -> french.search(text, count, boost).ifEmpty { english.search(text, count, boost) }
+        text.isBlank() -> emojiStarters(recent, if (localTyping && local != null) local else english, count)
+        localTyping && local != null -> local.search(text, count, boost).ifEmpty { english.search(text, count, boost) }
         else -> english.search(text, count, boost)
     }
 }
 
-/** A result's spoken name: the app's language's index first — French names for a French app —, the other
- * index's when the first has no name for that emoji. */
-internal fun emojiName(english: EmojiSearch?, french: EmojiSearch?, emoji: String, frenchApp: Boolean): String? =
-    if (frenchApp) french?.name(emoji) ?: english?.name(emoji) else english?.name(emoji)
+/** A result's spoken name: the app's language's index first — French names for a French app —, the English
+ * one when the first has no name for that emoji. */
+internal fun emojiName(english: EmojiSearch?, local: EmojiSearch?, emoji: String, localApp: Boolean): String? =
+    if (localApp) local?.name(emoji) ?: english?.name(emoji) else english?.name(emoji)
 
 /** The emoji panel's search: the results in two rows above the field, where the panel's extra height is, and the field
  * in the strip's place, with the keys below it typing into it. [pick] inserts an emoji into the app's field; [close]
@@ -165,6 +171,7 @@ internal class EmojiSearchView(context: Context, ink: Int, quiet: Int, fill: Int
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 },
                     FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER))
+                TouchAreas.widen(this@EmojiSearchView, this)
             }, LayoutParams(dp(40f), dp(40f)))
         }
         // The field reads as one line to TalkBack: what is searched, or the hint.

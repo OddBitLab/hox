@@ -3,13 +3,18 @@ package com.oddbitlab.hox.speech
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import com.oddbitlab.hox.HexTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -27,12 +32,14 @@ class SpeechModelsPageTest {
     private val events = mutableListOf<String>()
 
     private fun mount(whisper: ModelStore.State, importJob: ModelImportJob.State = ModelImportJob.State.Idle,
-                      importBusy: Boolean = false, tinyBundled: Boolean = false) = compose.setContent {
+                      importBusy: Boolean = false, tinyBundled: Boolean = false, parakeetSupported: Boolean = true,
+                      downloaded: Map<SpeechModelKind, Int> = emptyMap()) = compose.setContent {
         HexTheme {
             Column {
                 SpeechModelsPage(emptyList(), ActiveSpeechModel(SpeechModelKind.Custom, "mox"), whisper, tinyBundled,
                     importJob, { events += "mox" }, { kind, _ -> events += "choose $kind" }, { events += "download" },
                     {}, {}, { events += "cancel" }, { _, _ -> }, {},
+                    downloadedBuiltins = downloaded, parakeetSupported = parakeetSupported,
                     importMobileData = { events += "mobileData" }, importBusy = importBusy)
             }
         }
@@ -56,9 +63,23 @@ class SpeechModelsPageTest {
         mount(ModelStore.State.Available,
             ModelImportJob.State.Copying(1L, ModelImportJob.Source.Link, "Mox", 106_573_465L, 253_146_688L))
         compose.onNodeWithText("Downloading, 42%").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").assertIsDisplayed()
-        compose.onNodeWithText("Mox").performClick()
+        // Only the word Cancel stops the download; a tap elsewhere on the row used to stop it too.
+        compose.onNodeWithText("Mox").performTouchInput { click() }
+        assertEquals(emptyList<String>(), events)
+        compose.onNodeWithText("Cancel").assertIsDisplayed().assertTouchHeightIsEqualTo(48.dp).performClick()
         assertEquals(listOf("cancel"), events)
+    }
+
+    @Test fun rowsWithNothingToDoAreNotButtonsOnAnOldPhone() {
+        mount(ModelStore.State.Loading(10), parakeetSupported = false)
+        compose.onNodeWithText("Mox").assertHasNoClickAction()
+        compose.onNodeWithText("Whisper small (all languages)").assertHasNoClickAction()
+        compose.onNodeWithText("This phone’s processor is too old to add models.").assertExists()
+    }
+
+    @Test fun deletingABuiltInModelIsSpokenWithItsName() {
+        mount(ModelStore.State.Ready, downloaded = mapOf(SpeechModelKind.WhisperSmall to 190))
+        compose.onNodeWithContentDescription("Delete Whisper small (all languages)").assertHasClickAction()
     }
 
     @Test fun aMoxDownloadWaitingForWifiOffersMobileDataOnItsRow() {

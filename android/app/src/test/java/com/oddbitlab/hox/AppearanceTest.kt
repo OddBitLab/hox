@@ -2,8 +2,11 @@ package com.oddbitlab.hox
 
 import android.content.Context
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,5 +59,23 @@ class AppearanceTest {
         val now = viewField.get(ime) as KeyboardView
         assertNotSame(rebuilt, now)
         assertNotEquals(first.paints.key, now.paints.key)
+    }
+
+    @Test fun aChangedPhoneLanguageRebuildsTheKeyboardAndNothingElseDoes() {
+        val ime = Robolectric.buildService(HexKeyboard::class.java).create().get()
+        ime.onCreateInputView()
+        val stale = HexKeyboard::class.java.getDeclaredMethod("themeStale").apply { isAccessible = true }
+        fun shown() = HexKeyboard::class.java.getDeclaredField("view").apply { isAccessible = true }.get(ime) as KeyboardView
+        val first = shown()
+        ime.onConfigurationChanged(ime.resources.configuration)
+        assertSame(first, shown())
+
+        RuntimeEnvironment.setQualifiers("+fr")
+        assertTrue(stale.invoke(ime) as Boolean)
+        ime.onConfigurationChanged(ime.resources.configuration)
+        val french = shown()
+        assertNotSame(first, french)
+        assertEquals("fr", french.resources.configuration.locales[0].language)
+        assertFalse(stale.invoke(ime) as Boolean)
     }
 }

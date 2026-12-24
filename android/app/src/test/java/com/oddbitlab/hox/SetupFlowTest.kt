@@ -9,15 +9,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SetupFlowTest {
-    @Test fun stepOrderMatchesTheSevenSteps() {
-        assertEquals(7, SetupStep.COUNT)
+    @Test fun stepOrderMatchesTheFiveSteps() {
+        assertEquals(5, SetupStep.COUNT)
+        assertEquals(SetupStep.COUNT, SetupStep.entries.size)
         assertEquals(
             listOf(
                 SetupStep.Welcome,
                 SetupStep.Microphone,
                 SetupStep.Keyboard,
-                SetupStep.KeyboardLayout,
-                SetupStep.PhotosClipboard,
                 SetupStep.Mox,
                 SetupStep.Try,
             ),
@@ -43,13 +42,8 @@ class SetupFlowTest {
 
         val bothKeyboard = enabledOnly.copy(keyboardChosen = true, moxInstalled = true)
         assertTrue(bothKeyboard.complete(SetupStep.Keyboard))
-        assertEquals(SetupStep.KeyboardLayout, bothKeyboard.firstUnfinished)
-
-        val afterLayout = bothKeyboard.copy(manualDone = setOf(SetupStep.KeyboardLayout))
-        assertEquals(SetupStep.PhotosClipboard, afterLayout.firstUnfinished)
-
-        val afterPhotos = afterLayout.copy(manualDone = setOf(SetupStep.KeyboardLayout, SetupStep.PhotosClipboard))
-        assertEquals(SetupStep.Try, afterPhotos.firstUnfinished)
+        assertEquals(SetupStep.Try, bothKeyboard.firstUnfinished)
+        assertEquals(SetupStep.Mox, bothKeyboard.copy(moxInstalled = false).firstUnfinished)
     }
 
     @Test fun skippedStepsAreLeftBehindAndSetupResumesAtTheFirstUnfinishedOne() {
@@ -74,7 +68,7 @@ class SetupFlowTest {
     @Test fun nextAfterTheLastStepIsNullWhenEverythingIsFinished() {
         val all = SetupSnapshot(
             disclaimerAccepted = true,
-            manualDone = setOf(SetupStep.KeyboardLayout, SetupStep.PhotosClipboard, SetupStep.Try),
+            manualDone = setOf(SetupStep.Try),
             microphone = true,
             keyboardEnabled = true,
             keyboardChosen = true,
@@ -88,9 +82,7 @@ class SetupFlowTest {
         assertNull(previousSetupStep(SetupStep.Welcome))
         assertEquals(SetupStep.Welcome, previousSetupStep(SetupStep.Microphone))
         assertEquals(SetupStep.Microphone, previousSetupStep(SetupStep.Keyboard))
-        assertEquals(SetupStep.Keyboard, previousSetupStep(SetupStep.KeyboardLayout))
-        assertEquals(SetupStep.KeyboardLayout, previousSetupStep(SetupStep.PhotosClipboard))
-        assertEquals(SetupStep.PhotosClipboard, previousSetupStep(SetupStep.Mox))
+        assertEquals(SetupStep.Keyboard, previousSetupStep(SetupStep.Mox))
         assertEquals(SetupStep.Mox, previousSetupStep(SetupStep.Try))
     }
 
@@ -122,25 +114,17 @@ class SetupFlowTest {
         assertTrue(shouldLaunchSetup(2))
     }
 
-    @Test fun keyboardLayoutDefaultsAndPreviewsCoverCoreLayouts() {
-        assertNull(setupSelectedLayout(pinned = null))
-        assertEquals(Spoken.French, setupSelectedLayout(pinned = Spoken.French))
-        assertNull(setupSelectedLayout(pinned = Spoken.Arabic, arabicLayout = false))
-        assertEquals(Spoken.Arabic, setupSelectedLayout(pinned = Spoken.Arabic, arabicLayout = true))
-
+    @Test fun theKeyboardShownIsInTheLayoutTheKeyboardDraws() {
         assertEquals(Spoken.French, defaultKeyboardLayout(pinned = null, spoken = DictationLanguage.French))
         assertEquals(Spoken.English, defaultKeyboardLayout(pinned = null, spoken = DictationLanguage.English))
         assertEquals(Spoken.German, defaultKeyboardLayout(pinned = Spoken.German, spoken = DictationLanguage.English))
         assertEquals(Spoken.English, defaultKeyboardLayout(pinned = null, spoken = DictationLanguage.Dutch))
+        // A layout the removed Arabic switch let someone pin is not drawn any more.
+        assertEquals(Spoken.English, defaultKeyboardLayout(pinned = Spoken.Arabic, spoken = DictationLanguage.English))
+    }
 
-        val layouts = primarySetupLayouts(null)
-        assertEquals(listOf(Spoken.English, Spoken.French, Spoken.German), layouts)
-        assertEquals(listOf(Spoken.Spanish, Spoken.English, Spoken.French, Spoken.German), primarySetupLayouts(Spoken.Spanish))
-        assertEquals("QWERTYUIOP", setupLayoutTopRow(Spoken.English))
-        assertEquals("AZERTYUIOP", setupLayoutTopRow(Spoken.French))
-        assertEquals("QWERTZUIOPÜ", setupLayoutTopRow(Spoken.German))
-        assertEquals("QWERTY", layoutShortName(Spoken.English))
-        assertEquals("AZERTY", layoutShortName(Spoken.French))
-        assertEquals("QWERTZ", layoutShortName(Spoken.German))
+    @Test fun theModelsStepIsNamedForWhatItShows() {
+        assertEquals(R.string.setup_models_title, setupStepTitle(SetupStep.Mox, typeInApp = true))
+        assertEquals(R.string.model_title, setupStepTitle(SetupStep.Mox, typeInApp = false))
     }
 }

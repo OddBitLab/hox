@@ -84,6 +84,28 @@ class FieldTypingTest {
         assertFalse(google.exact)
     }
 
+    @Test fun aNameFieldReadsWordsAndCorrectsNone() {
+        val name = text(InputType.TYPE_TEXT_VARIATION_PERSON_NAME, InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        assertTrue(name.words); assertTrue(name.name); assertTrue(name.learns)
+        assertFalse(name.corrects); assertFalse(name.exact); assertFalse(name.secure)
+        assertFalse(text().name)
+        assertFalse(text(InputType.TYPE_TEXT_VARIATION_PERSON_NAME, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).corrects)
+    }
+
+    @Test fun inANameFieldTheFixIsOfferedAndNeverPutIn() {
+        val type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PERSON_NAME or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        for (end in listOf<KeysHarness.() -> Unit>({ space() }, { engine.type(",") }, { engine.enter() })) {
+            val h = KeysHarness(inputType = type, imeOptions = EditorInfo.IME_ACTION_NEXT)
+            h.tap("teh")
+            assertEquals(listOf("The"), h.offers(com.oddbitlab.hox.typing.Suggestion.Kind.Word).filter { it == "The" })
+            assertTrue(h.offers(com.oddbitlab.hox.typing.Suggestion.Kind.Fix).isEmpty())
+            h.end()
+            assertEquals("Teh", h.text.trimEnd(' ', ','))
+        }
+        val h = KeysHarness(inputType = type); h.tap("teh"); h.engine.pickSuggestion("The")
+        assertEquals("The ", h.text)
+    }
+
     @Test fun editorsThatKeepTheirOwnTextTakeKeyEvents() {
         // TYPE_NULL (a terminal): the field's text stays on its own side, so only key presses reach it.
         val terminal = FieldTyping.of(InputType.TYPE_NULL, 0)

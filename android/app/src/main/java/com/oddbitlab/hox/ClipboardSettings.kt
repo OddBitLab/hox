@@ -66,11 +66,18 @@ internal fun ClipboardSettingsPage(
     onGrantPhotos: () -> Unit,
 ) {
     var choosingKeep by remember { mutableStateOf(false) }
+    var turningOff by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
     Section(stringResource(R.string.clipboard_section_history))
     Card(mod = Modifier.testTag("clipboard-settings-history")) {
+        // Off deletes everything saved, pinned items too, so it asks first; the switch stays on until the answer.
         Toggle(stringResource(R.string.clipboard_history), stringResource(R.string.clipboard_history_detail),
-            historyOn, change = onHistoryChange)
+            historyOn, change = { on ->
+                turningOff = !on && itemCount > 0
+                if (turningOff) onClearCancel() else onHistoryChange(on)
+            })
+        if (turningOff && historyOn) ConfirmRow(stringResource(R.string.clipboard_history_off_confirm),
+            stringResource(R.string.keyboard_clipboard_delete), { turningOff = false }) { turningOff = false; onHistoryChange(false) }
         Rule()
         Entry(stringResource(R.string.clipboard_retention), stringResource(R.string.clipboard_retention_detail),
             value = stringResource(keep.label), action = { choosingKeep = true })
@@ -80,17 +87,10 @@ internal fun ClipboardSettingsPage(
         if (unpinnedCount > 0 || clearing) {
             Rule()
             if (clearing) {
-                // The question gets the full width: beside the two buttons it is cut off in longer languages.
-                Column(Modifier.fillMaxWidth().padding(top = 13.dp)) {
-                    Label(pluralStringResource(R.plurals.keyboard_clipboard_clear_confirm, unpinnedCount, unpinnedCount),
-                        size = 14, mod = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-                    Row(Modifier.fillMaxWidth().padding(end = 4.dp), horizontalArrangement = Arrangement.End) {
-                        Action(stringResource(R.string.keyboard_clipboard_cancel), onClearCancel)
-                        Action(stringResource(R.string.keyboard_clipboard_clear), onClearConfirm)
-                    }
-                }
+                ConfirmRow(pluralStringResource(R.plurals.keyboard_clipboard_clear_confirm, unpinnedCount, unpinnedCount),
+                    stringResource(R.string.keyboard_clipboard_clear), onClearCancel, onClearConfirm)
             } else {
-                Entry(stringResource(R.string.clipboard_clear_history), action = onClearAsk)
+                Entry(stringResource(R.string.clipboard_clear_history), action = { turningOff = false; onClearAsk() })
             }
         }
     }
@@ -145,6 +145,18 @@ internal fun ClipboardSettingsPage(
             },
             onDismiss = { choosingKeep = false },
         )
+    }
+}
+
+/** The question gets the full width: beside the two buttons it is cut off in longer languages. */
+@Composable
+private fun ConfirmRow(question: String, confirm: String, onCancel: () -> Unit, onConfirm: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 13.dp)) {
+        Label(question, size = 14, mod = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        Row(Modifier.fillMaxWidth().padding(end = 4.dp), horizontalArrangement = Arrangement.End) {
+            Action(stringResource(R.string.keyboard_clipboard_cancel), onCancel)
+            Action(confirm, onConfirm)
+        }
     }
 }
 

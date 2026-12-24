@@ -51,6 +51,8 @@
     <string name="keyboard_undo_dictation">Undo dictation</string>
     <!-- The strip's offer of a dictation whose field went away (the app moved focus or closed it while it was transcribing):
          a tap types it at the cursor; the words are never shown. Its ✕ for TalkBack. -->
+    <string name="keyboard_retry">Couldn’t transcribe. Tap to try again</string>
+    <string name="keyboard_discarded">Dictation discarded. Tap to undo</string>
     <string name="keyboard_kept">Insert dictation</string>
     <string name="keyboard_kept_discard">Discard dictation</string>
     <!-- The strip's offer of a dictation the doubt rule flags (speech/Doubt.kt): Hox is not sure it heard a

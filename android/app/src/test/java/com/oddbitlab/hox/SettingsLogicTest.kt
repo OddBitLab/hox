@@ -86,8 +86,8 @@ class SettingsLogicTest {
             Page.SpeechLink to Page.SpeechModels,
             Page.Layout to Page.Keyboard, Page.Height to Page.Keyboard, Page.SecondLanguage to Page.Keyboard,
             Page.ClipboardSettings to Page.Keyboard, Page.VibrationSound to Page.Keyboard, Page.MoreOptions to Page.Keyboard,
-            Page.Sounds to Page.MoreOptions, Page.Signature to Page.MoreOptions, Page.Holds to Page.MoreOptions,
-            Page.HoldDelays to Page.MoreOptions, Page.VoiceBar to Page.MoreOptions,
+            Page.Sounds to Page.Dictation, Page.Signature to Page.Dictation, Page.VoiceBar to Page.Dictation,
+            Page.Holds to Page.MoreOptions, Page.HoldDelays to Page.MoreOptions,
             Page.NamesAndTerms to Page.MyWords, Page.Replacements to Page.MyWords,
             Page.LearnedFixes to Page.MyWords, Page.WordsFile to Page.MyWords,
             Page.Problems to Page.AboutHelp, Page.PrivacyKeeps to Page.AboutHelp,
@@ -102,6 +102,8 @@ class SettingsLogicTest {
     @Test fun deepLinksAndOldNamesAreSafe() {
         assertEquals(Page.Keyboard, initialPage(MainActivity.PAGE_KEYBOARD))
         assertEquals(Page.ClipboardSettings, initialPage(MainActivity.PAGE_CLIPBOARD))
+        assertEquals(Page.SpeechModels, initialPage(MainActivity.PAGE_SPEECH_MODELS))
+        assertEquals("after setup's microphone step", Page.Home, initialPage(MainActivity.PAGE_MICROPHONE))
         assertEquals(if (BuildConfig.DIAGNOSTICS) Page.Diagnostics else Page.Home, initialPage(MainActivity.PAGE_DIAGNOSTICS))
         assertEquals(Page.Home, initialPage(null))
         assertEquals(Page.Home, initialPage("Labs"))

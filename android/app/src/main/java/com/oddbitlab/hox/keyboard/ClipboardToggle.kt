@@ -29,7 +29,7 @@ internal class ClipboardToggleView(context: Context, initiallyOn: Boolean, priva
     private val quiet = context.getColor(R.color.quiet)
     val offTrackColor = context.getColor(R.color.modifier)
     private val onThumb = context.getColor(R.color.keyboard)
-    val offThumbColor = context.getColor(R.color.clipboard_toggle_off_thumb)
+    val offThumbColor = quiet
     private val offStroke = blendColors(rule, quiet, 0.45f)
     private val trackShape = GradientDrawable().apply { cornerRadius = dp(12f).toFloat() }
     private val thumbShape = GradientDrawable().apply { shape = GradientDrawable.OVAL }

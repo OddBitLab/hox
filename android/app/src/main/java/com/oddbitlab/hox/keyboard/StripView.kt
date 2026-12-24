@@ -8,6 +8,9 @@ import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.text.TextPaint
 import android.text.TextUtils
 import android.util.DisplayMetrics
@@ -15,9 +18,12 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.SurfaceView
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.DecelerateInterpolator
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -101,6 +107,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     private var undoing = false
     /** The hint line holds a dictation's note ("No speech heard", "Recording stopped at its limit"), not the idle hint. */
     private var noting = false
+    /** The idle hint answers a tap on the Hox key (no model, no microphone, a password field): until [answered], or until
+     * something is typed after [answeredAt], it has the line before a copied item, the suggestions and the tools. A hint
+     * nobody asked for gives way to them. */
+    private var answering = false
+    private var answeredAt = 0L
+    private val answered = Runnable { answering = false; update() }
+    private val timer = Handler(Looper.getMainLooper())
     // A dismissible line in the hint's place (Hox Preview's update): it goes for this field once typing starts.
     private val noticeRow = LinearLayout(context)
     private val noticeText = TextView(context)
@@ -113,6 +126,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     private val copyClose = FrameLayout(context)
     private var copy: CopiedText? = null
     private val copyExpired = Runnable { update() }
+    /** Where a copy's or a screenshot's chip was tapped away, and until when a second tap there is still the same
+     * double tap: it must not land on what takes the chip's place. */
+    private val tappedAway = Rect()
+    private var tappedAwayUntil = 0L
     // Settings > Keyboard > Offer my last screenshot: the screenshot's thumbnail chip, once, in the same place.
     private val shotRow = CentredRow(context, trailingBlank = dp(16))
     private val shotImage = ImageChip(R.string.keyboard_screenshot, R.string.keyboard_screenshot_offer)
@@ -163,7 +180,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             useInter(500); setTextColor(quiet); setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), 0, dp(4), 0)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setOnClickListener { if (choosing) host.backInMenu() }
+            setOnClickListener { if (choosing) host.backInMenu() else hintTap()?.invoke() }
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    if (!choosing && hintTap() != null) info.className = Button::class.java.name
+                }
+            }
         }
         toolsKey.visibility = GONE
         idleRow.addView(toolsKey, LinearLayout.LayoutParams(dp(40), -1))
@@ -235,19 +258,18 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_clipboard)?.mutate()?.apply {
                 setTint(ink); setBounds(0, 0, dp(16), dp(16))
             }, null, null, null)
-            setOnClickListener { host.flushRollover(); copy?.let { ClipboardOffer.clear(context, durable = false); copy = null; ime.pasteCopied(it); update() } }
+            setOnClickListener { tapAway(copyRow); host.flushRollover(); copy?.let { ClipboardOffer.clear(context, durable = false); copy = null; ime.pasteCopied(it); update() } }
         }
         copyClose.apply {
             isFocusable = true; contentDescription = context.getString(R.string.keyboard_note_dismiss)
             addView(icon(R.drawable.ic_cancel), LayoutParams(dp(16), dp(16), Gravity.CENTER))
-            setOnClickListener { copy?.let { ClipboardOffer.clear(context, durable = false); copy = null; update() } }
+            setOnClickListener { tapAway(copyRow); copy?.let { ClipboardOffer.clear(context, durable = false); copy = null; update() } }
         }
         copyImage.apply {
-            setOnClickListener { host.flushRollover(); copy?.let { ClipboardOffer.clear(context, durable = false); copy = null; ime.pasteCopied(it); update() } }
+            setOnClickListener { tapAway(copyRow); host.flushRollover(); copy?.let { ClipboardOffer.clear(context, durable = false); copy = null; ime.pasteCopied(it); update() } }
         }
         copyRow.addView(copyImage, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)))
-        // The chip is as wide as its words (at most 220 dp, and no wider than fits about the strip's middle), with its ✕ right beside it: a short copy is a short chip.
-        copyChip.maxWidth = dp((resources.configuration.screenWidthDp - 215).coerceIn(100, 220))
+        // The chip is as wide as its words (at most [copyWidth]), with its ✕ right beside it: a short copy is a short chip.
         copyRow.addView(copyChip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)))
         copyRow.addView(copyClose, LinearLayout.LayoutParams(dp(48), -1))
         copyRow.visibility = GONE
@@ -255,12 +277,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         fullHeightTouch(copyRow, copyImage)
         idleRow.addView(copyRow, LinearLayout.LayoutParams(0, -1, 1f))
         shotImage.apply {
-            setOnClickListener { host.flushRollover(); ime.insertScreenshot() }
+            setOnClickListener { tapAway(shotRow); host.flushRollover(); ime.insertScreenshot() }
         }
         shotClose.apply {
             isFocusable = true; contentDescription = context.getString(R.string.keyboard_note_dismiss)
             addView(icon(R.drawable.ic_cancel), LayoutParams(dp(16), dp(16), Gravity.CENTER))
-            setOnClickListener { ime.dismissScreenshot() }
+            setOnClickListener { tapAway(shotRow); ime.dismissScreenshot() }
         }
         shotRow.addView(shotImage, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)))
         shotRow.addView(shotClose, LinearLayout.LayoutParams(dp(48), -1))
@@ -350,6 +372,19 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             shown.forEach { it.offsetLeftAndRight(shift) }
         }
     }
+
+    /** The chip in [row], with its ✕, is being tapped away. */
+    private fun tapAway(row: ViewGroup) {
+        val shown = (0 until row.childCount).map(row::getChildAt).filter { it.visibility != GONE }
+        tappedAway.set(shown.minOf { it.left }, 0, shown.maxOf { it.right }, row.height)
+        offsetDescendantRectToMyCoords(row, tappedAway)
+        tappedAwayUntil = SystemClock.uptimeMillis() + ViewConfiguration.getDoubleTapTimeout()
+    }
+    /** The second tap of a double tap on a chip stops here, see [tappedAway]. */
+    override fun onInterceptTouchEvent(ev: MotionEvent) = secondTap(ev) || super.onInterceptTouchEvent(ev)
+    override fun onTouchEvent(event: MotionEvent) = secondTap(event) || super.onTouchEvent(event)
+    private fun secondTap(e: MotionEvent) = e.actionMasked == MotionEvent.ACTION_DOWN && e.eventTime < tappedAwayUntil &&
+        tappedAway.contains(e.x.toInt(), e.y.toInt())
 
     private fun hexTouch(v: View, e: MotionEvent): Boolean {
         when (e.actionMasked) {
@@ -465,6 +500,28 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         measurePaint.textSize = dpToPx(StripText.SIZE, resources.displayMetrics)
         return measurePaint.measureText(word.text, 0, word.text.length)
     }
+    /** Whether [hint] at 14 dp is wider than the room the menu and Hox keys leave it. */
+    private fun hintTooWide(): Boolean {
+        return wide(statusText, hint) > roomBeside(R.string.keyboard_menu_open)
+    }
+    /** [view]'s width with [text] at 14 dp. */
+    private fun wide(view: TextView, text: String): Float {
+        measurePaint.set(view.paint)
+        measurePaint.textSize = 14 * density
+        return measurePaint.measureText(text) + view.paddingLeft + view.paddingRight
+    }
+    /** The width the Hox key and the menu key, saying [menu], leave the rest of the line. */
+    private fun roomBeside(menu: Int): Float {
+        val key = if (compact) 0f else maxOf(dp(40).toFloat(), wide(menuKey, context.getString(menu)))
+        val strip = if (width > 0) width else resources.displayMetrics.widthPixels
+        return strip - 2 * side - hexWidth - key
+    }
+    /** The widest the copy chip gets: 220 dp and no wider than fits about the strip's middle. A number is shown whole
+     * as long as it fits beside its ✕ and the keys, even off the middle. */
+    private fun copyWidth(label: String): Int {
+        val centred = dp((resources.configuration.screenWidthDp - 215).coerceIn(100, 220))
+        return if (JustCopied.number(label)) maxOf(centred, roomBeside(R.string.keyboard_menu_more).toInt() - dp(48)) else centred
+    }
     /** Undo dictation shows in the slots' place, or goes. */
     fun undo(shown: Boolean) { undoing = shown; update() }
     /** Whether Undo dictation is held now, even while a note or notice has the line. */
@@ -509,29 +566,36 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         put(inlineArea)
     }
     fun update() {
+        if (answering && ime.engine.lastEditAt > answeredAt) { answering = false; timer.removeCallbacks(answered) }
         // A dictation's note wins over the notice (Hox Preview's update line), which returns with the idle hint:
         // after typing, a tap or the next dictation.
-        val spoken = idle && !choosing && noting
+        val spoken = idle && !choosing && (noting || answering)
         val noted = idle && !choosing && notice != null && !spoken
         val undo = idle && !choosing && undoing && !noted
         // The service's own chips take the slots' place while it has any, and the strip shows nothing
-        // else beside them.
+        // else beside them, except the words beside its pinned icon alone.
         val chips = idle && !choosing && !spoken && !noted && !undo &&
             !inlineChips.isEmpty
-        val line = idle && !choosing && !chips && !undo && !noted && offered.any { it != null }
+        val beside = chips && inlineChips.onlyPinned && offered.any { it != null }
+        val line = idle && !choosing && (!chips || beside) && !undo && !noted && !answering && offered.any { it != null }
         // Between two fields' chips the line stays empty for a moment instead of flashing the hint.
         val settling = inlineSettling && idle && !choosing && !chips && !undo && !noted && !spoken && !line
         // The one offer rule owns the active copied item and newest screenshot. The copied item's durable
-        // reference owns its lifecycle: closing or recreating this view never completes it, and neither does typing.
+        // reference owns its lifecycle: closing or recreating this view never completes it. Typing after the copy does,
+        // as for a screenshot, so the suggestions get the line back; the item stays in the clipboard page.
         val now = System.currentTimeMillis()
-        val copied = if (ime.feedback.offerCopied && ime.feedback.clipboardHistory) ClipboardOffer.current(context, now) else null
+        var copied = if (!ime.locked && ime.feedback.offerCopied && ime.feedback.clipboardHistory) ClipboardOffer.current(context, now) else null
+        if (copied != null && StripOfferRule.typedAfter(copied.copiedAt, ime.engine.lastEditAt)) {
+            ClipboardOffer.clear(context, durable = false)
+            copied = null
+        }
         fun copyCandidate(item: CopiedText?): StripOfferCandidate? {
             if (item == null) return null
             val displayable = JustCopied.displayable(item) { image -> ClipboardImages.file(context, image) != null }
             val kind = if (item.isImage) StripOfferKind.ImageCopy else StripOfferKind.TextCopy
             return StripOfferCandidate(kind, item.copiedAt.toString(), item.copiedAt, done = false, displayable)
         }
-        var shotItem = ime.screenshotOffer
+        var shotItem = ime.screenshotOffer.takeUnless { ime.locked }
         if (shotItem != null && StripOfferRule.typedAfter(shotItem.takenAt, ime.engine.lastEditAt)) {
             ime.markScreenshotTypedPast(shotItem.id)
             shotItem = null
@@ -551,18 +615,18 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         }
         val offerShot = if (offerVisible && choice?.kind == StripOfferKind.Screenshot) shotItem else null
         val hasOffer = offerCopy != null || offerShot != null
-        val swap = line && !hasOffer && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
+        val swap = line && !beside && !hasOffer && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
         val pinned = swap && toolsPinned
         val show = line && !pinned && !hasOffer
         // A password field may offer Paste (the editor pastes; Hox reads nothing). Other non-idle hints
         // still keep the line, as does the password word itself whenever there is no clip.
-        val busy = !idle || choosing || show || chips || settling || undo || noted || (!ime.engine.secure && hint != holdHint)
+        val busy = !idle || choosing || show || chips || settling || undo || noted || answering || (!ime.engine.secure && hint != holdHint)
         showCopy(offerCopy)
         showShot(offerShot)
         val tools = if (hasOffer) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
             busy = busy, secure = { ime.engine.secure },
             emoji = { !compact && ime.engine.emojiAvailable }, canUndo = { ime.engine.canUndoAutocorrection },
-            clipboard = { ime.hasClipboard() }, history = { ime.feedback.clipboardHistory },
+            clipboard = { !ime.locked && ime.hasClipboard() }, history = { !ime.locked && ime.feedback.clipboardHistory },
             clipboardInPasswords = { ime.feedback.clipboardInPasswords })
             // The strip without keys has no page for the clipboard history (it opens the Hox menu's page).
             .filter { !compact || it != StripTool.Clipboard }
@@ -578,8 +642,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         // needs them) at 360 dp and large text; once the note goes, the chip has its words again.
         val look = undoLook(shared)
         // A dictation's note gets the two lines even without Undo beside it: a failed dictation inserts no text,
-        // and its instruction must not be cut to one line.
-        val noteLines = if (spoken) 2 else look.noteLines
+        // and its instruction must not be cut to one line. So does an idle hint too long for one line.
+        val noteLines = if (spoken || !choosing && hintTooWide()) 2 else look.noteLines
         if (undoChip.text.isEmpty() == look.label) {
             undoChip.text = if (look.label) context.getString(R.string.keyboard_undo_dictation) else ""
             undoChip.contentDescription = if (look.label) null else context.getString(R.string.keyboard_undo_dictation)
@@ -598,6 +662,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             } else statusText.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, TypedValue.COMPLEX_UNIT_DIP)
         }
         inlineArea.visibility = if (chips) VISIBLE else GONE
+        (inlineArea.layoutParams as LinearLayout.LayoutParams).apply {
+            val fixed = if (beside) inlineChips.pinnedWidth() else 0
+            if (width != fixed) { width = fixed; weight = if (beside) 0f else 1f; inlineArea.layoutParams = this }
+        }
         toolsKey.visibility = if (swap) VISIBLE else GONE
         toolsKey.isActivated = pinned
         toolsKey.contentDescription = context.getString(if (pinned) R.string.keyboard_tools_hide else R.string.keyboard_tools_show)
@@ -627,6 +695,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             if (fresh != null) {
                 val label = if (fresh.isImage) "" else JustCopied.label(fresh.text)
                 copyChip.text = label
+                copyChip.maxWidth = copyWidth(label)
                 copyChip.contentDescription = context.getString(R.string.keyboard_paste_copied, label)
                 copyImage.visibility = if (fresh.isImage) VISIBLE else GONE
                 copyChip.visibility = if (fresh.isImage) GONE else VISIBLE
@@ -663,8 +732,17 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         }, null, null, null)
         inlineZOrder()
     }
+    /** What a tap on the hint does: a missing model or microphone is fixed in Hox. No other hint does anything, and
+     * none in a password field. */
+    private fun hintTap(): (() -> Unit)? = when {
+        !idle || ime.engine.secure -> null
+        hint == context.getString(R.string.keyboard_hint_no_model) ||
+            hint == context.getString(R.string.keyboard_hint_mox_off) -> ime::openSpeechModels
+        hint == context.getString(R.string.keyboard_hint_microphone) -> ime::openMicrophone
+        else -> null
+    }
     fun menuClosed() {
-        statusText.isClickable = false
+        statusText.isClickable = hintTap() != null
         statusText.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, null, null)
         statusText.contentDescription = null
         menuActionKey.visibility = GONE
@@ -686,11 +764,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     fun status(phase: SpeechPhase, hint: String, menuVisible: Boolean, note: Boolean = false) {
         this.hint = hint
         this.phase = phase
+        answering = false; timer.removeCallbacks(answered)
         noting = note && phase == SpeechPhase.Idle
         val wasIdle = idleRow.visibility == VISIBLE
         idle = phase == SpeechPhase.Idle
         val processing = phase == SpeechPhase.Transcribing
-        if (!menuVisible) { statusText.isClickable = false; menuKey.text = context.getString(R.string.keyboard_menu_open); statusText.text = hint }
+        if (!menuVisible) { statusText.isClickable = hintTap() != null; menuKey.text = context.getString(R.string.keyboard_menu_open); statusText.text = hint }
         if (idle != wasIdle) showIdle(idle)
         spinner.visibility = if (processing) VISIBLE else GONE
         check.visibility = if (!idle && !processing) VISIBLE else GONE
@@ -704,6 +783,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         val state = context.getString(if (processing) R.string.keyboard_transcribing else R.string.keyboard_recording)
         if (idle) scope.contentDescription = null else scope.postDelayed({ if (this.phase == phase) scope.contentDescription = state }, 200)
         if (idle || phase == SpeechPhase.Opening) scope.clear()
+    }
+    /** The hint just set answers a tap: it shows now. */
+    fun answer() {
+        answering = true; answeredAt = System.currentTimeMillis()
+        timer.postDelayed(answered, ANSWER_MS)
+        update()
     }
     /** Before [status]: this phase's hint and whether it is idle, so the caller can close the menu first. */
     fun prepare(phase: SpeechPhase, hint: String) { this.hint = hint; this.phase = phase; idle = phase == SpeechPhase.Idle }
@@ -838,6 +923,9 @@ private fun dpToPx(size: Float, metrics: DisplayMetrics): Float =
 /** How long the strip stays empty for the next field's chips after the last field's went, in ms: longer than a
  * password manager usually takes, short enough that a field without chips has its hint back at once. */
 private const val INLINE_SETTLE_MS = 300L
+
+/** How long a hint that answers a tap keeps the line, as a learned word's note does. */
+private const val ANSWER_MS = 4_000L
 
 /** How Undo dictation looks beside the hint line: while a dictation's note shares the line ([shared]) the chip is its
  * ↶ alone and the note may take two lines; otherwise the chip says "Undo dictation" and the line is one. */

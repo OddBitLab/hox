@@ -20,7 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** More options › Small voice bar: re-tapping the ticked row rewrites nothing, so a combination an older
+/** Dictation › Small voice bar: re-tapping the ticked row rewrites nothing, so a combination an older
  * version saved keeps its hidden switches; picking a different row writes its complete combination. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -73,5 +73,7 @@ class VoiceBarPageTest {
         assertFalse(typingPrefs().getBoolean("voiceOnly", true))
         assertTrue(typingPrefs().getBoolean("voiceBarFromMenu", false))
         assertFalse(typingPrefs().getBoolean("voiceBarFirst", true))
+        // Back on the page the row is on.
+        compose.onNodeWithText("Say the punctuation").assertExists()
     }
 }

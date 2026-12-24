@@ -451,6 +451,19 @@ internal class SpatialDecoder(val model: TypingModel) {
     // a rare word re-read as a commoner ordinary word (nit for not), which needs the higher margin.
     // An accent-only reading of a common word (cote or côté) needs context-sized evidence too, while
     // the same reading of a rare word stays cheap (etudiant -> étudiant).
+    // Whether a two-word split reading of an unknown spelling is implausible in the language: the
+    // model has never seen the second word after the first, or the pair is rarely seen and the
+    // second word is rare. Such a split needs stronger evidence than UNKNOWN_MARGIN.
+    private fun implausibleSplit(reading: String): Boolean {
+        val space = reading.indexOf(' ')
+        if (space <= 0 || reading.indexOf(' ', space + 1) >= 0) return false
+        val left = model.index(reading.substring(0, space))
+        val right = model.index(reading.substring(space + 1))
+        if (left < 0 || right < 0) return false
+        val pair = model.pairCost(left, right)
+        return pair < 0.0 || (pair >= IMPLAUSIBLE_PAIR_COST && model.frequencyCost(right) >= IMPLAUSIBLE_SECOND_WORD_COST)
+    }
+
     private fun margin(typed: String, reading: String, literal: Int, knownLiteral: Boolean,
                        listed: Double?): Double {
         val rare = literal < 0 || model.frequencyCost(literal) >= RARE_WORD_COST
@@ -458,6 +471,7 @@ internal class SpatialDecoder(val model: TypingModel) {
         val nameReading = (model.capitals?.percent(reading.lowercase()) ?: -1) >= 95
         return when {
             !knownLiteral && listed == null && ' ' !in reading && rewritten(reading, typed) -> REWRITTEN_MARGIN
+            !knownLiteral && listed == null && ' ' in reading && implausibleSplit(reading) -> IMPLAUSIBLE_SPLIT_MARGIN
             !knownLiteral -> UNKNOWN_MARGIN
             sameFold -> if (rare) UNKNOWN_MARGIN else SAME_FOLD_COMMON_MARGIN
             listed != null && ' ' !in reading -> LISTED_MARGIN
@@ -761,6 +775,9 @@ internal class SpatialDecoder(val model: TypingModel) {
         // common word typed dead-on keeps its spelling unless the reading is much likelier, and a
         // rare known word (the books' frequency byte at or above RARE_WORD_COST) needs more still.
         private const val UNKNOWN_MARGIN = 2.0
+        private const val IMPLAUSIBLE_SPLIT_MARGIN = 5.0
+        private const val IMPLAUSIBLE_PAIR_COST = 8.0
+        private const val IMPLAUSIBLE_SECOND_WORD_COST = 95
         private const val REWRITTEN_MARGIN = 7.0
         private const val LISTED_MARGIN = 2.0
         private const val SAME_FOLD_COMMON_MARGIN = 3.0

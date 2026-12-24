@@ -84,6 +84,8 @@
     <string name="keyboard_cancel_dictation">Annulla dettatura</string>
     <string name="keyboard_finish_dictation">Termina dettatura</string>
     <string name="keyboard_undo_dictation">Annulla l’inserimento dettato</string>
+    <string name="keyboard_retry">Impossibile trascrivere. Tocca per riprovare</string>
+    <string name="keyboard_discarded">Dettatura eliminata. Tocca per recuperarla</string>
     <string name="keyboard_kept">Inserisci dettatura</string>
     <string name="keyboard_kept_discard">Elimina dettatura</string>
     <string name="keyboard_doubtful">Non so se ho sentito bene. Tocca per inserire</string>

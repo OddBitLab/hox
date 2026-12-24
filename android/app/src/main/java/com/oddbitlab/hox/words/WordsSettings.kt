@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,7 +59,8 @@ internal fun WordReplacementsPage(speech: SpeechPreferences, store: WordsStore, 
     var problem by rememberSaveable { mutableStateOf<WordReplacements.Problem?>(null) }
     Label(stringResource(R.string.words_replacements_intro), muted = true, size = 14)
     Card {
-        Field(heard, stringResource(R.string.words_heard_hint)) { heard = it; problem = null }
+        // Next goes on to the second field, which keeps its Enter key: what Hox writes may take several lines.
+        Field(heard, stringResource(R.string.words_heard_hint), imeAction = ImeAction.Next) { heard = it; problem = null }
         Rule()
         Field(write, stringResource(R.string.words_write_hint), singleLine = false) { write = it; problem = null }
         Rule()
@@ -90,9 +93,11 @@ internal fun WordReplacementsPage(speech: SpeechPreferences, store: WordsStore, 
     }
 }
 
-@Composable private fun Field(value: String, hint: String, singleLine: Boolean = true, change: (String) -> Unit) {
+@Composable private fun Field(value: String, hint: String, singleLine: Boolean = true,
+                              imeAction: ImeAction = ImeAction.Default, change: (String) -> Unit) {
     val ink = colorResource(R.color.ink)
     BasicTextField(value = value, onValueChange = change, singleLine = singleLine, maxLines = if (singleLine) 1 else 4,
+        keyboardOptions = KeyboardOptions(imeAction = imeAction),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
         textStyle = TextStyle(color = ink, fontFamily = inter, fontSize = 16.sp), cursorBrush = SolidColor(ink),
         decorationBox = { field -> Box { if (value.isEmpty()) Label(hint, muted = true); field() } })

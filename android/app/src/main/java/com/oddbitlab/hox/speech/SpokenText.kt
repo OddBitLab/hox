@@ -73,10 +73,14 @@ internal object SpokenText {
         val cleaned = if (cleanAfterPunctuation && punctuation && punctuated != listed)
             cleanLines(punctuated, code(language))
         else punctuated
+        // A dictation that is only line breaks has nothing to style, and the trims below would empty it.
+        if (cleaned.isNotEmpty() && cleaned.all { it == '\n' }) return cleaned
+        // Casual and Notes trim the text's end; a dictated break there stays, as Polished keeps it.
+        val breaks = cleaned.takeLastWhile(Char::isWhitespace).filter { it == '\n' }
         return when (style) {
             Style.Polished -> polish(cleaned, english, language, greetingCommas = lists)
-            Style.Casual -> casual(cleaned, english, language)
-            else -> notes(cleaned, english, language)
+            Style.Casual -> casual(cleaned, english, language).trimEnd() + breaks
+            else -> notes(cleaned, english, language).trimEnd() + breaks
         }
     }
 

@@ -38,9 +38,13 @@ internal object SpaceRules {
         return paragraph.count { it == '"' } % 2 == 1 || paragraph.count { it == '“' } > paragraph.count { it == '”' }
     }
 
-    /** Whether ". " may replace the space that ends [before]: it follows a letter or a digit. */
-    fun periodFits(before: String) = before.length >= 2 && before.last() == ' ' &&
-        before[before.length - 2].let { it.isLetterOrDigit() }
+    /** Whether ". " may replace the space that ends [before]: it follows a letter or a digit, or a quote, bracket or % that
+     * closes on one. A round bracket is a clause mark here ([CLAUSE_MARKS]): the space after it is its own. */
+    fun periodFits(before: String): Boolean {
+        if (before.length < 2 || before.last() != ' ') return false
+        val last = before[before.length - 2]
+        return last.isLetterOrDigit() || (last in "]}\"”’»%" && before.getOrNull(before.length - 3)?.isLetterOrDigit() == true)
+    }
 
     /** Whether the text after the cursor already separates the word before it from what follows: a
      * space (not a line break) or a closing mark. A picked word then holds its space (iPhone Hox

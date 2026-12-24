@@ -2,32 +2,24 @@ package com.oddbitlab.hox
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import com.oddbitlab.hox.keyboard.ScreenshotRules
 import com.oddbitlab.hox.speech.ModelImportJob
-import com.oddbitlab.hox.speech.Spoken
-import com.oddbitlab.hox.typing.TypingPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -55,15 +47,11 @@ class SetupFlowScreenTest {
                 SetupFlowScreen(
                     step = SetupStep.Welcome,
                     snapshot = snapshot,
-                    selectedLayout = null,
-                    arabicLayout = false,
-                    photosDenied = false,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
                     onBack = null,
                     accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {},
+                    enableKeyboard = {}, chooseKeyboard = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -84,15 +72,11 @@ class SetupFlowScreenTest {
                 SetupFlowScreen(
                     step = SetupStep.Try,
                     snapshot = SetupSnapshot(disclaimerAccepted = true, microphone = true, keyboardEnabled = true, keyboardChosen = true),
-                    selectedLayout = null,
-                    arabicLayout = false,
-                    photosDenied = false,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
                     onBack = {},
                     accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {},
+                    enableKeyboard = {}, chooseKeyboard = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -103,166 +87,93 @@ class SetupFlowScreenTest {
         compose.onNodeWithText("It worked. You can use Hox in any app.").assertIsDisplayed()
     }
 
-    @Test fun keyboardLayoutDefaultsToAutomaticAndSkipKeepsAutomatic() {
-        val typing = TypingPreferences(compose.activity)
-        typing.layout = null
-        var skippedStep: SetupStep? = null
-        var doneStep: SetupStep? = null
-        compose.setContent {
-            var revision by remember { mutableIntStateOf(0) }
-            val selected = remember(revision) { setupSelectedLayout(typing.layout, typing.arabicLayout) }
-            HexTheme {
-                SetupFlowScreen(
-                    step = SetupStep.KeyboardLayout,
-                    snapshot = SetupSnapshot(disclaimerAccepted = true, microphone = true, keyboardEnabled = true, keyboardChosen = true),
-                    selectedLayout = selected,
-                    arabicLayout = false,
-                    photosDenied = false,
-                    transfer = ModelImportJob.State.Idle,
-                    partialMoxBytes = 0L,
-                    onBack = {},
-                    accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {},
-                    chooseLayout = { typing.layout = it; revision++ },
-                    requestPhotos = {},
-                    downloadMox = {}, mobileData = {}, cancelMox = {},
-                    done = { doneStep = it }, skip = { skippedStep = it },
-                )
-            }
+    private var typeOn by mutableStateOf<Boolean?>(null)
+    private var backTapped = false
+
+    private fun show(step: SetupStep, snapshot: SetupSnapshot = SetupSnapshot(disclaimerAccepted = true)) = compose.setContent {
+        HexTheme {
+            SetupFlowScreen(step = step, snapshot = snapshot, transfer = ModelImportJob.State.Idle, partialMoxBytes = 0L,
+                typeOn = typeOn, onType = { typeOn = it }, onBack = { backTapped = true }, accept = {}, microphone = {},
+                openMicSettings = {}, enableKeyboard = {}, chooseKeyboard = {}, downloadMox = {}, mobileData = {},
+                cancelMox = {}, done = {}, skip = {})
         }
-        compose.onNodeWithTag("setup-layout-auto").assertIsDisplayed().assertIsSelected()
-        compose.onNodeWithText("Automatic").assertIsDisplayed()
-        compose.onNodeWithText("Matches your language").assertIsDisplayed()
-        compose.onNodeWithTag("setup-layout-en").assertIsDisplayed().assertIsNotSelected()
-        compose.onNodeWithTag("setup-layout-fr").assertIsDisplayed().assertIsNotSelected()
-        compose.onNodeWithTag("setup-layout-de").assertIsDisplayed().assertIsNotSelected()
-        compose.onNodeWithTag("setup-layout-toggle-more").assertIsDisplayed()
-
-        // Expanding more layouts makes the list scrollable and shows the bottom fade hint.
-        compose.onNodeWithTag("setup-layout-toggle-more").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithTag("setup-scroll-fade").assertExists()
-
-        compose.onNodeWithTag("setup-primary").performClick()
-        assertEquals(SetupStep.KeyboardLayout, doneStep)
-        assertNull(typing.layout)
-
-        compose.onNodeWithTag("setup-secondary").performClick()
-        assertEquals(SetupStep.KeyboardLayout, skippedStep)
-        assertNull(typing.layout)
     }
 
-    @Test fun keyboardLayoutPickingACardStoresItAndAutomaticClearsIt() {
-        val typing = TypingPreferences(compose.activity)
-        typing.layout = null
-        var backTapped = false
+    @Test fun typeIsASwitchWithNoDownloadOrDelete() {
+        typeOn = true
+        show(SetupStep.Mox)
+        compose.onNodeWithText("Models").assertIsDisplayed()
+        val type = compose.onNodeWithText("Type")
+        type.assertIsDisplayed().assertIsOn().performClick()
+        type.assertIsOff()
+        assertEquals(false, typeOn)
+        // The one download on the step is Mox's.
+        compose.onAllNodesWithText("Download", substring = true).assertCountEquals(1)
+        compose.onAllNodesWithText("Delete", substring = true).assertCountEquals(0)
+    }
+
+    @Test fun withoutTypeInTheAppTheStepNamesOnlyMox() {
+        show(SetupStep.Mox)
+        compose.onNodeWithText("Speech model").assertIsDisplayed()
+        compose.onNodeWithText("Mox").assertIsDisplayed()
+        compose.onAllNodesWithText("Type").assertCountEquals(0)
+        compose.onAllNodesWithText("Models").assertCountEquals(0)
+    }
+
+    @Test fun chooseIsOfferedOnlyOnceHoxIsTurnedOn() {
+        show(SetupStep.Keyboard)
+        compose.onNodeWithText("Open").assertIsDisplayed()
+        compose.onAllNodesWithText("Choose").assertCountEquals(0)
+    }
+
+    @Test fun talkBackHearsTheTitleThatIsOnTheScreen() {
+        fun spoken() = compose.onNodeWithTag("setup-step-title").fetchSemanticsNode().config[SemanticsProperties.PaneTitle]
+        var step by mutableStateOf(SetupStep.Welcome)
         compose.setContent {
-            var revision by remember { mutableIntStateOf(0) }
-            val selected = remember(revision) { setupSelectedLayout(typing.layout, typing.arabicLayout) }
             HexTheme {
-                SetupFlowScreen(
-                    step = SetupStep.KeyboardLayout,
-                    snapshot = SetupSnapshot(disclaimerAccepted = true, microphone = true, keyboardEnabled = true, keyboardChosen = true),
-                    selectedLayout = selected,
-                    arabicLayout = false,
-                    photosDenied = false,
-                    transfer = ModelImportJob.State.Idle,
-                    partialMoxBytes = 0L,
-                    onBack = { backTapped = true },
-                    accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {},
-                    chooseLayout = { typing.layout = it; revision++ },
-                    requestPhotos = {},
-                    downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
-                )
+                SetupFlowScreen(step = step, snapshot = SetupSnapshot(), transfer = ModelImportJob.State.Idle, partialMoxBytes = 0L,
+                    typeOn = typeOn, onBack = {}, accept = {}, microphone = {}, openMicSettings = {}, enableKeyboard = {},
+                    chooseKeyboard = {}, downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {})
             }
         }
-        compose.onAllNodesWithText("Done").assertCountEquals(0)
-        compose.onNodeWithTag("setup-layout-fr").performScrollTo().performClick()
+        for (type in listOf(null, true)) for (next in SetupStep.entries) {
+            typeOn = type; step = next
+            compose.waitForIdle()
+            compose.onNodeWithText(spoken()).assertIsDisplayed()
+        }
+        step = SetupStep.Mox
         compose.waitForIdle()
-        assertEquals(Spoken.French, typing.layout)
-        compose.onNodeWithTag("setup-layout-fr").assertIsSelected()
-        compose.onNodeWithTag("setup-layout-auto").assertIsNotSelected()
+        assertEquals("Models", spoken())
+    }
 
-        compose.onNodeWithTag("setup-layout-auto").performScrollTo().performClick()
-        compose.waitForIdle()
-        assertNull(typing.layout)
-        compose.onNodeWithTag("setup-layout-auto").assertIsSelected()
-
+    @Test fun backArrowGoesBack() {
+        show(SetupStep.Microphone)
         compose.onNodeWithTag("setup-back").performClick()
         assertTrue(backTapped)
     }
 
-    @Test fun photosAndClipboardStepShowsDeniedHint() {
-        var photosRequested = false
-        compose.setContent {
-            HexTheme {
-                SetupFlowScreen(
-                    step = SetupStep.PhotosClipboard,
-                    snapshot = SetupSnapshot(disclaimerAccepted = true, photosAccess = ScreenshotRules.Access.None),
-                    selectedLayout = null,
-                    arabicLayout = false,
-                    photosDenied = true,
-                    transfer = ModelImportJob.State.Idle,
-                    partialMoxBytes = 0L,
-                    onBack = {},
-                    accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = { photosRequested = true },
-                    downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
-                )
-            }
-        }
-        compose.onNodeWithText("No problem. You can turn this on later in Settings.").assertIsDisplayed()
-        compose.onNodeWithTag("setup-allow-photos").performScrollTo().performClick()
-        assertTrue(photosRequested)
+    @Test fun theMicrophoneRowSaysItsRealState() {
+        show(SetupStep.Microphone, SetupSnapshot(disclaimerAccepted = true, microphone = true))
+        compose.onNodeWithText("Allowed", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Continue").assertIsDisplayed()
+        compose.onAllNodesWithText("Not now").assertCountEquals(0)
     }
 
-    @Test fun photosClipboardStepTurnsOnTheClipboardInPasswordFields() {
-        val typing = TypingPreferences(compose.activity)
-        assertFalse(typing.clipboardInPasswords)
-        showPhotosClipboard(typing, historyOn = true)
-        val card = compose.onNodeWithTag("setup-clipboard-in-passwords")
-        card.performScrollTo().assertIsDisplayed().assertIsOff()
-        compose.onNodeWithText("Show clipboard in password fields").assertIsDisplayed()
-        card.performClick()
-        card.assertIsOn()
-        assertTrue(typing.clipboardInPasswords)
-        card.performClick()
-        card.assertIsOff()
-        assertFalse(typing.clipboardInPasswords)
+    @Test fun theKeyboardPictureIsSilentAndTheNoticeIsWhole() {
+        show(SetupStep.Welcome, SetupSnapshot())
+        compose.onNodeWithTag("setup-keyboard").assertIsDisplayed()
+        val config = compose.onNodeWithTag("setup-keyboard").fetchSemanticsNode()
+        assertTrue(config.children.isEmpty())
+        assertFalse(config.config.contains(SemanticsProperties.ContentDescription))
+        compose.onNodeWithText(compose.activity.getString(R.string.setup_welcome_notice)).assertIsDisplayed()
     }
 
-    @Test fun clipboardInPasswordFieldsIsLockedWithoutHistory() {
-        val typing = TypingPreferences(compose.activity)
-        typing.clipboardInPasswords = true
-        showPhotosClipboard(typing, historyOn = false)
-        compose.onNodeWithTag("setup-clipboard-in-passwords").performScrollTo().assertIsOff().assertIsNotEnabled()
-        assertTrue(typing.clipboardInPasswords)
-    }
-
-    private fun showPhotosClipboard(typing: TypingPreferences, historyOn: Boolean) {
-        compose.setContent {
-            var on by remember { mutableStateOf(typing.clipboardInPasswords) }
-            HexTheme {
-                SetupFlowScreen(
-                    step = SetupStep.PhotosClipboard,
-                    snapshot = SetupSnapshot(disclaimerAccepted = true, photosAccess = ScreenshotRules.Access.None),
-                    selectedLayout = null,
-                    arabicLayout = false,
-                    photosDenied = false,
-                    transfer = ModelImportJob.State.Idle,
-                    partialMoxBytes = 0L,
-                    clipboardInPasswords = on,
-                    clipboardHistoryOn = historyOn,
-                    onClipboardInPasswords = { typing.clipboardInPasswords = it; on = it },
-                    onBack = {},
-                    accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {},
-                    downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
-                )
-            }
-        }
+    /** Where the three do not fit, the picture goes and the notice stays in view, unscrolled. */
+    @Test @Config(qualifiers = "w360dp-h560dp-xhdpi")
+    fun onASmallScreenTheNoticeWinsOverThePicture() {
+        show(SetupStep.Welcome, SetupSnapshot())
+        compose.onNodeWithTag("setup-keyboard").assertIsNotDisplayed()
+        compose.onNodeWithText(compose.activity.getString(R.string.setup_welcome_notice)).assertIsDisplayed()
+        compose.onAllNodesWithTag("setup-scroll-fade").assertCountEquals(0)
     }
 }

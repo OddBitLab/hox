@@ -234,4 +234,16 @@ class ElisionSuggestionTest {
         assertNull(w.finish(','))
         assertNull(w.replacement())
     }
+
+    @Test fun nothingFollowsAnElisionBeforeItsWordStarts() {
+        for ((lang, texts) in mapOf("fr" to listOf("j'", "l\u2019", "je crois qu'"), "it" to listOf("l'", "dell\u2019"), "en" to listOf("don'"))) {
+            val w = word(lang)
+            for (text in texts) assertEquals(text, emptyList<String>(), w.predictions(text))
+            assertEquals(3, w.predictions("").size)
+        }
+        val en = word("en")
+        assertEquals(3, en.predictions("up to").size)
+        assertEquals(3, en.predictions("you'll").size)
+        assertEquals(3, en.predictions("the dogs' ").size)
+    }
 }

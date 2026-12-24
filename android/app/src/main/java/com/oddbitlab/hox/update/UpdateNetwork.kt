@@ -99,9 +99,10 @@ internal object UpdateNetwork {
         return allowedDownloadUrl(uri.toString()) || allowedRedirectHost(host)
     }
 
-    /** Resumable file download into [target]. Complete size and SHA-256 must match before it is treated as downloaded. */
+    /** Resumable file download into [target]. Complete size and SHA-256 must match before it is treated as downloaded.
+     * [noSpace] tells that false means the phone has too little room for it. */
     fun downloadFile(url: String, target: File, expectedSize: Long, expectedSha256: String,
-                     progress: (done: Long, total: Long) -> Unit = { _, _ -> }, cancelled: () -> Boolean = { false }): Boolean {
+                     noSpace: () -> Unit = {}, progress: (done: Long, total: Long) -> Unit = { _, _ -> }, cancelled: () -> Boolean = { false }): Boolean {
         val part = File(target.parentFile, target.name + ".part")
         target.parentFile?.mkdirs()
         var done = if (part.isFile) part.length() else 0L
@@ -109,16 +110,23 @@ internal object UpdateNetwork {
             part.delete()
             done = 0
         }
-        // The same space precheck the model downloads make, with their margin: a full disk ends the download here
-        // rather than halfway through a write.
-        if ((target.parentFile?.usableSpace ?: Long.MAX_VALUE) <= expectedSize - done + 8_000_000) return false
-        val response = try {
-            open(url, done)
-        } catch (_: Exception) {
-            return false
+        // A part already at full size has nothing left to ask for (a server answers that range with 416) and needs no
+        // more room: its hash decides.
+        val response = if (done == expectedSize) null else {
+            // The same space precheck the model downloads make, with their margin: a full disk ends the download here
+            // rather than halfway through a write.
+            if ((target.parentFile?.usableSpace ?: Long.MAX_VALUE) <= expectedSize - done + 8_000_000) {
+                noSpace()
+                return false
+            }
+            try {
+                open(url, done)
+            } catch (_: Exception) {
+                return false
+            }
         }
         try {
-            response.use {
+            response?.use {
                 if (done > 0 && it.code != 206) {
                     part.delete()
                     done = 0

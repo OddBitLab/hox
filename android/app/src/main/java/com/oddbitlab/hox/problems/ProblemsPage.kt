@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicText
@@ -163,7 +164,7 @@ private fun LevelTag(level: ProblemLevel) {
 @Composable
 private fun FilterChip(area: ProblemArea?, label: String, count: Int, chosen: Boolean, choose: () -> Unit) {
     Box(Modifier.clip(RoundedCornerShape(50)).background(colorResource(if (chosen) R.color.ink else R.color.sheet))
-        .clickable(role = Role.Button) { choose() }
+        .selectable(chosen, role = Role.RadioButton) { choose() }
         .heightIn(min = 36.dp).padding(horizontal = 13.dp).testTag("problem-filter-${area?.wire ?: "all"}"),
         contentAlignment = Alignment.Center) {
         Label("$label $count", size = 13, weight = FontWeight.Medium, inverted = chosen)

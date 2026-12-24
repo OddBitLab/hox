@@ -3,7 +3,9 @@ package com.oddbitlab.hox.update
 import android.app.Application
 import android.content.Context
 import com.oddbitlab.hox.BuildConfig
+import com.oddbitlab.hox.keyboard.StripNotice
 import com.oddbitlab.hox.problems.HexProblems
+import com.oddbitlab.hox.updates.UpdatesShared
 import java.io.File
 import java.security.MessageDigest
 import org.json.JSONArray
@@ -255,6 +257,38 @@ class UpdateCenterSavedStateTest {
         // A missing directory is not an error.
         directory.deleteRecursively()
         UpdateCenter.cleanOldApks(context)
+    }
+
+    @Test fun upToDateIsSaidOnlyAfterACheckThatWorkedAndIsRemembered() {
+        assertFalse("never checked", UpdateCenter.upToDate(context))
+        UpdateCenter.finishCheck(context, null, manual = false)
+        assertFalse("an automatic failure", UpdateCenter.upToDate(context))
+        assertFalse(UpdateCenter.state.checkFailed)
+        UpdateCenter.finishCheck(context, UpdateManifest(emptyMap(), emptyList()), manual = false)
+        assertTrue(UpdateCenter.upToDate(context))
+        UpdateCenter.resetForTest()
+        assertTrue("remembered after a restart", UpdateCenter.upToDate(context))
+        prefs.edit().putLong("currentVersionCode", BuildConfig.VERSION_CODE - 1L).commit()
+        assertFalse("another build's check says nothing about this one", UpdateCenter.upToDate(context))
+        UpdateCenter.finishCheck(context, UpdateManifest(emptyMap(), emptyList()), manual = true)
+        UpdateCenter.finishCheck(context, null, manual = false)
+        assertFalse("a later failure takes it back", UpdateCenter.upToDate(context))
+    }
+
+    @Test fun theKeyboardsUpdateLineStaysClosedForThatVersionOnly() {
+        fun offer(code: Long) = UpdateCenter.setStateForTest(UpdateCenter.Snapshot(appUpdate = PlatformUpdate("android",
+            "9.9.$code", code, "https://oddbitlab.com/hox.apk", 1, sha, "1", LocalizedChanges(emptyMap(), emptyMap()))))
+        fun line(): StripNotice? {
+            var shown: StripNotice? = null
+            UpdatesShared.keyboardShown(context, secure = false) { shown = it }
+            return shown
+        }
+        offer(99)
+        line()!!.dismiss()
+        assertNull(line())
+        assertEquals("Home still has it", 99L, UpdateCenter.state.appUpdate?.versionCode)
+        offer(100)
+        assertTrue("a newer version shows again", line() != null)
     }
 
     @Test fun moxVersionPrefsDefaultAndRecord() {

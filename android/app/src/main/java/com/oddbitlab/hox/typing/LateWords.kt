@@ -45,6 +45,43 @@ internal object LateWords {
     /** Extra sound-alikes per language and word, for the model benchmark; null in the app. */
     @JvmField internal var EXTRA: Map<String, Map<String, List<String>>>? = null
 
+    /** What a word outside the language's list costs beside each neighbour, as in the late-correction model's training. */
+    const val UNKNOWN_PAIR = 12.0
+
+    /** English words and their contractions, offered to the late-correction model alone: the pairs barely spell
+     * contractions, so without it [ContextWords] decides the few it can. */
+    private val contractions = mapOf(
+        "your" to listOf("you're"), "you're" to listOf("your"), "their" to listOf("they're"), "there" to listOf("they're"),
+        "they're" to listOf("their", "there"), "its" to listOf("it's"), "it's" to listOf("its"), "ill" to listOf("i'll"),
+        "i'll" to listOf("ill"), "id" to listOf("i'd"), "i'd" to listOf("id"), "im" to listOf("i'm"), "cant" to listOf("can't"),
+        "dont" to listOf("don't"), "wont" to listOf("won't"), "were" to listOf("we're"), "we're" to listOf("were"),
+    )
+
+    /** What [word] may be with or without its apostrophe, for the late-correction model only. */
+    fun contractions(language: String, word: String): List<String> =
+        if (language == "en") contractions[word].orEmpty() else emptyList()
+
+    // Texting slang the word lists lack or call rare: what a slip may have meant, for the late-correction model only.
+    private val slang = mapOf(
+        "en" to ("btw tbh ngl idk imo imho rn af smh omg lol lmao brb nvm fyi tmrw pls plz thx np yw jk irl thru wanna gonna " +
+            "gotta kinda sorta bruh lowkey highkey sus legit prolly fav convo msg txt dm gg afk yep nope nah broski afaik ikr " +
+            "bestie pic pics vid vids").split(' '),
+        "fr" to ("jvais j'vais jsuis j'suis jveux jpeux frr tkt tqt mdr ptdr xptdr jsp jpp wesh ouais ouaip bcp dsl stp svp ajd " +
+            "pcq pck slt bjr bsr trkl vrmt mtn oklm cimer vsy vasy tlm rdv aprem appart resto flemme chelou relou exo exos " +
+            "amphi prépa taf coucou bisous").split(' '),
+    )
+    // Slips of slang the model was trained on, with what each reading costs by its keys.
+    private val slips = mapOf(
+        "en" to mapOf("bdw" to listOf("btw" to 1.2, "by the way" to 2.4), "idkk" to listOf("idk" to 0.9), "tbhh" to listOf("tbh" to 0.9)),
+        "fr" to mapOf("jvas" to listOf("jvais" to 1.1, "je vais" to 2.6), "tkk" to listOf("tkt" to 1.0), "tkr" to listOf("tkt" to 1.0),
+            "jso" to listOf("jsp" to 1.0), "mde" to listOf("mdr" to 1.0), "fgr" to listOf("frr" to 1.1)),
+    )
+
+    fun slang(language: String): List<String> = slang[language].orEmpty()
+    fun slips(language: String, word: String): List<Pair<String, Double>> = slips[language]?.get(word).orEmpty()
+    /** What a slang word costs on its own; the lists were counted in books and hardly know them. */
+    fun slangCost(language: String) = if (language == "fr") 7.8 else 8.8
+
     fun margin(language: String) = MARGIN ?: tuning[language]?.get(0) ?: 6.0
     fun confusionCost(language: String) = CONFUSION_COST ?: tuning[language]?.get(1) ?: 3.0
     fun unseenPair(language: String) = UNSEEN_PAIR ?: tuning[language]?.get(2) ?: 0.0

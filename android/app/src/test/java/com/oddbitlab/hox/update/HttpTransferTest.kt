@@ -1,7 +1,28 @@
 package com.oddbitlab.hox.update
 
 import android.content.Context
+import android.app.Activity
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkInfo
+import com.oddbitlab.hox.speech.CustomModels
+import com.oddbitlab.hox.speech.LinkHttp
+import com.oddbitlab.hox.speech.LinkHttpResponse
+import com.oddbitlab.hox.speech.ModelImportJob
+import com.oddbitlab.hox.speech.ModelLink
+import com.oddbitlab.hox.speech.ModelSourceDetails
 import com.oddbitlab.hox.speech.ModelStore
+import com.oddbitlab.hox.speech.TypeFiles
+import com.oddbitlab.hox.speech.TypeModel
+import com.oddbitlab.hox.speech.gguf
+import com.oddbitlab.hox.typing.TypingPreferences
+import org.robolectric.Robolectric
+import org.robolectric.Shadows
+import org.robolectric.shadows.ShadowConnectivityManager
+import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.shadows.ShadowNetworkInfo
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -19,6 +40,8 @@ import javax.net.ssl.HttpsURLConnection
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -516,6 +539,32 @@ class HttpTransferTest {
         assertFalse(File(targetDir, "app.apk.part").exists())
     }
 
+    @Test fun downloadFileInstallsACompletePartWithoutAskingAgain() {
+        // Every byte arrived but the rename did not happen: asking for the rest would only get a 416.
+        val url = "https://oddbitlab.com/app.apk"
+        val bytes = content(3000)
+        val target = File(targetDir, "app.apk")
+        File(targetDir, "app.apk.part").writeBytes(bytes)
+        FakeHttp.reply(url, FakeHttp.Reply(416))
+        assertTrue(UpdateNetwork.downloadFile(url, target, bytes.size.toLong(), sha256(bytes)))
+        assertEquals(bytes.toList(), target.readBytes().toList())
+        assertFalse(File(targetDir, "app.apk.part").exists())
+        assertEquals(0, FakeHttp.requests().size)
+    }
+
+    @Test fun downloadFileDeletesACompletePartWithAWrongHashAndFetchesItAgain() {
+        val url = "https://oddbitlab.com/app.apk"
+        val bytes = content(3000)
+        val target = File(targetDir, "app.apk")
+        File(targetDir, "app.apk.part").writeBytes(content(3000, seed = 99))
+        assertFalse(UpdateNetwork.downloadFile(url, target, bytes.size.toLong(), sha256(bytes)))
+        assertFalse(File(targetDir, "app.apk.part").exists())
+        assertFalse(target.exists())
+        FakeHttp.reply(url, FakeHttp.Reply(200, body = bytes))
+        assertTrue(UpdateNetwork.downloadFile(url, target, bytes.size.toLong(), sha256(bytes)))
+        assertEquals(listOf(FakeHttp.Request(url, null)), FakeHttp.requests())
+    }
+
     @Test fun downloadFileDeletesThePartWhenTheServerIgnoresTheRange() {
         val url = "https://oddbitlab.com/app.apk"
         val bytes = content(3000)
@@ -586,5 +635,293 @@ class HttpTransferTest {
         assertTrue(part.isFile)
         assertTrue(part.length() in 1 until bytes.size.toLong())
         assertFalse(target.exists())
+    }
+
+    // ---------------------------------------------------------------- Type's pair of files
+
+    private val encoderUrl = "https://huggingface.co/test/type-encoder.onnx"
+    private val headUrl = "https://huggingface.co/test/type-head.onnx"
+
+    @After fun forgetType() {
+        ModelImportJob.resetForTest()
+        ModelUpdateJob.resetForTest()
+        TypeModel.resetForTest(context)
+        ModelStore.small.delete(context)
+        ModelStore.english.delete(context)
+        ShadowConnectivityManager.reset()
+        CustomModels.list(context).forEach { CustomModels.delete(context, it.id) }
+    }
+
+    /** The active network, metered or not. */
+    private fun network(unmetered: Boolean) {
+        val shadow = Shadows.shadowOf(context.getSystemService(ConnectivityManager::class.java))
+        val network = ShadowNetwork.newInstance(ConnectivityManager.TYPE_WIFI)
+        val info = ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED,
+            ConnectivityManager.TYPE_WIFI, 0, true, NetworkInfo.State.CONNECTED)
+        shadow.addNetwork(network, info)
+        shadow.setActiveNetworkInfo(info)
+        shadow.setDefaultNetworkActive(true)
+        val caps = ShadowNetworkCapabilities.newInstance()
+        if (unmetered) Shadows.shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        shadow.setNetworkCapabilities(network, caps)
+    }
+
+    private fun type(): List<ModelStore> { network(unmetered = true); return TypeFiles.standIn() }
+    private fun whole(index: Int) = FakeHttp.Reply(200, body = TypeFiles.bytes(index))
+    private fun serveType() { FakeHttp.reply(encoderUrl, whole(0)); FakeHttp.reply(headUrl, whole(1)) }
+    private fun asked() = FakeHttp.requests().map { it.url }
+
+    /** The main thread's turns are run while waiting: the second file starts from one. */
+    private fun await(done: () -> Boolean) {
+        val end = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < end) {
+            ShadowLooper.idleMainLooper()
+            if (done()) return
+            Thread.sleep(20)
+        }
+        ShadowLooper.idleMainLooper()
+        assertTrue("still ${TypeModel.state(context)}", done())
+    }
+
+    private fun awaitType(want: TypeModel.State) =
+        await { TypeModel.state(context) == want && TypeModel.files.none { it.downloading } }
+
+    @Test fun typeDownloadsBothFilesOneAfterTheOther() {
+        type()
+        serveType()
+        var heard = 0
+        TypeModel.listen { heard++ }
+
+        TypeModel.download(context)
+
+        awaitType(TypeModel.State.Ready)
+        assertEquals(listOf(encoderUrl, headUrl), asked())
+        assertTrue(TypeModel.here)
+        assertEquals(1, heard)
+        assertEquals(2, TypeModel.verified(context)?.size)
+    }
+
+    @Test fun typeWithOneFileHereIsNotHereAndAsksOnlyForTheOther() {
+        type()
+        TypeFiles.put(context, 0)
+        TypeModel.refresh(context)
+        assertFalse(TypeModel.here)
+        assertEquals(TypeModel.State.Missing(75), TypeModel.state(context))
+        FakeHttp.reply(headUrl, whole(1))
+
+        TypeModel.download(context)
+
+        awaitType(TypeModel.State.Ready)
+        assertEquals(listOf(headUrl), asked())
+    }
+
+    @Test fun typeResumesItsPartialFile() {
+        val files = type()
+        val bytes = TypeFiles.bytes(0)
+        partFile(files[0]).writeBytes(bytes.copyOf(1_000))
+        FakeHttp.reply(encoderUrl, FakeHttp.Reply(206,
+            headers = mapOf("Content-Range" to "bytes 1000-${bytes.size - 1}/${bytes.size}"),
+            body = bytes.copyOfRange(1_000, bytes.size)))
+        FakeHttp.reply(headUrl, whole(1))
+
+        TypeModel.download(context)
+
+        awaitType(TypeModel.State.Ready)
+        assertEquals("bytes=1000-", FakeHttp.requests().first().range)
+    }
+
+    @Test fun aFileThatFailsItsChecksumIsRemovedAndTypeIsOfferedAgain() {
+        val files = type()
+        FakeHttp.reply(encoderUrl, FakeHttp.Reply(200, body = ByteArray(TypeFiles.bytes(0).size)))
+
+        TypeModel.download(context)
+
+        awaitType(TypeModel.State.Failed(ModelStore.Problem.Server))
+        assertFalse(installedFile(files[0]).exists())
+        assertFalse(TypeModel.here)
+        TypeModel.pump(context)
+        assertEquals("a failure waits for the person", listOf(encoderUrl), asked())
+        serveType()
+        TypeModel.download(context)
+        awaitType(TypeModel.State.Ready)
+    }
+
+    @Test fun typeSaysThereIsNoRoom() {
+        network(unmetered = true)
+        TypeModel.files = listOf(ModelStore("type-encoder", Long.MAX_VALUE / 4, "0".repeat(64), encoderUrl, "onnx"))
+
+        TypeModel.download(context)
+
+        awaitType(TypeModel.State.Failed(ModelStore.Problem.Space))
+        assertTrue(asked().isEmpty())
+    }
+
+    @Test fun typeDeletedWhileDownloadingLeavesNothing() {
+        val files = type()
+        FakeHttp.reply(encoderUrl, FakeHttp.Reply(200, body = TypeFiles.bytes(0), chunkSize = 500, gate = "type"))
+        TypeModel.download(context)
+        await { partFile(files[0]).length() > 0 }
+
+        TypeModel.delete(context)
+        FakeHttp.gate("type").countDown()
+
+        assertTrue(FakeHttp.streamClosed("type").await(5, TimeUnit.SECONDS))
+        awaitType(TypeModel.State.Missing())
+        assertFalse(partFile(files[0]).exists())
+        assertFalse(installedFile(files[0]).exists())
+        assertEquals(listOf(encoderUrl), asked())
+    }
+
+    @Test fun aCancelledTypeDownloadKeepsWhatArrivedAndGoesOnFromThere() {
+        val files = type()
+        FakeHttp.reply(encoderUrl, FakeHttp.Reply(200, body = TypeFiles.bytes(0), chunkSize = 500, gate = "type"))
+        TypeModel.download(context)
+        await { partFile(files[0]).length() == 500L }
+
+        TypeModel.cancel(context)
+        FakeHttp.gate("type").countDown()
+
+        assertTrue(FakeHttp.streamClosed("type").await(5, TimeUnit.SECONDS))
+        awaitType(TypeModel.State.Missing(12))
+        assertEquals(500L, partFile(files[0]).length())
+        val bytes = TypeFiles.bytes(0)
+        FakeHttp.reply(encoderUrl, FakeHttp.Reply(206,
+            headers = mapOf("Content-Range" to "bytes 500-${bytes.size - 1}/${bytes.size}"),
+            body = bytes.copyOfRange(500, bytes.size)))
+        FakeHttp.reply(headUrl, whole(1))
+        TypeModel.download(context)
+        awaitType(TypeModel.State.Ready)
+    }
+
+    @Test fun typeWaitsForWifiUnlessMobileDataIsChosen() {
+        network(unmetered = false)
+        TypeFiles.standIn()
+
+        TypeModel.download(context)
+
+        assertEquals(TypeModel.State.WaitingForWifi, TypeModel.state(context))
+        assertTrue(asked().isEmpty())
+        serveType()
+        TypeModel.useMobileData(context)
+        awaitType(TypeModel.State.Ready)
+    }
+
+    /** An import's answer, held until the test lets it through. */
+    private class HeldHttp(private val held: CountDownLatch, private val bytes: ByteArray) : LinkHttp {
+        override fun open(url: String, rangeStart: Long): LinkHttpResponse = object : LinkHttpResponse {
+            override val code = 200
+            override val location: String? = null
+            override val contentType: String? = "application/octet-stream"
+            override val contentLength: Long? = bytes.size.toLong()
+            override val contentRange: String? = null
+            override val contentDisposition: String? = null
+            override val body: InputStream = object : ByteArrayInputStream(bytes) {
+                override fun read(): Int { held.await(5, TimeUnit.SECONDS); return super.read() }
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    held.await(5, TimeUnit.SECONDS)
+                    return super.read(b, off, len)
+                }
+            }
+            override fun close() {}
+        }
+    }
+
+    private val link = ModelLink("https://models.example.org/speech.gguf", "https://models.example.org/speech.gguf", drive = false)
+    private fun offer() = UpdateCenter.ModelOffer(
+        ModelUpdate("mox", "2.1.0", EngineSpec("cohere_v2", 1), "0.0.1", emptyList(), emptyList(), emptyList()),
+        ModelVariant("mox-nano", listOf("android"), 1, "https://huggingface.co/test/model.gguf", 1_000, "0".repeat(64)))
+
+    private fun queuedBehindAnImport(bytes: ByteArray = gguf("cohere_v2", "nano")): CountDownLatch {
+        type()
+        val held = CountDownLatch(1)
+        assertNotNull(ModelImportJob.startLink(context, link, HeldHttp(held, bytes)))
+        TypeModel.download(context)
+        assertEquals(TypeModel.State.Queued, TypeModel.state(context))
+        assertTrue(asked().isEmpty())
+        serveType()
+        return held
+    }
+
+    @Test fun typeStartsByItselfWhenTheTransferBeforeItEnds() {
+        queuedBehindAnImport().countDown()
+        awaitType(TypeModel.State.Ready)
+    }
+
+    @Test fun typeStartsByItselfWhenTheTransferBeforeItFails() {
+        queuedBehindAnImport(ByteArray(2_000)).countDown()
+        awaitType(TypeModel.State.Ready)
+        assertTrue(ModelImportJob.state.value is ModelImportJob.State.Failed)
+    }
+
+    @Test fun typeStartsByItselfWhenTheTransferBeforeItIsCancelled() {
+        val held = queuedBehindAnImport()
+        ModelImportJob.cancel()
+        held.countDown()
+        awaitType(TypeModel.State.Ready)
+    }
+
+    @Test fun typeWaitsBehindAnUpdateAndFollowsIt() {
+        type()
+        val held = CountDownLatch(1)
+        ModelUpdateJob.start(context, offer(), HeldHttp(held, gguf("cohere_v2", "nano")))
+        TypeModel.download(context)
+        assertEquals(TypeModel.State.Queued, TypeModel.state(context))
+        serveType()
+        held.countDown()
+        awaitType(TypeModel.State.Ready)
+    }
+
+    @Test fun typeWaitsBehindTheBuiltInModelsAndFollowsThem() {
+        for (other in listOf(ModelStore.small, ModelStore.english)) {
+            type()
+            other.begin()
+            TypeModel.download(context)
+            assertEquals(TypeModel.State.Queued, TypeModel.state(context))
+            serveType()
+            other.delete(context)
+            awaitType(TypeModel.State.Ready)
+            TypeModel.resetForTest(context)
+        }
+    }
+
+    @Test fun aQueuedTypeDownloadSurvivesARestart() {
+        val held = queuedBehindAnImport()
+        // A new process knows of no transfer, only of the download that was asked for.
+        ModelImportJob.resetForTest()
+        held.countDown()
+        Robolectric.buildActivity(Activity::class.java).create().start()
+        awaitType(TypeModel.State.Ready)
+    }
+
+    @Test fun aQueuedTypeDownloadIsDroppedWhenTypeIsSwitchedOff() {
+        val held = queuedBehindAnImport()
+        TypingPreferences(context).lateCorrection = false
+        TypeModel.cancel(context)
+        held.countDown()
+        await { !ModelImportJob.isActive }
+        ShadowLooper.idleMainLooper()
+        assertEquals(TypeModel.State.Missing(), TypeModel.state(context))
+        assertTrue(asked().isEmpty())
+        TypingPreferences(context).lateCorrection = true
+    }
+
+    @Test fun nothingElseStartsWhileTypeDownloads() {
+        type()
+        FakeHttp.reply(encoderUrl, FakeHttp.Reply(200, body = TypeFiles.bytes(0), chunkSize = 500, gate = "type"))
+        TypeModel.download(context)
+        try {
+            assertNull(ModelImportJob.startLink(context, link, HeldHttp(CountDownLatch(1), gguf("cohere_v2", "nano"))))
+            assertNull(ModelImportJob.startFile(context, android.net.Uri.parse("content://test/model.gguf"),
+                ModelSourceDetails("model.gguf", 100)))
+            ModelUpdateJob.start(context, offer(), HeldHttp(CountDownLatch(1), gguf("cohere_v2", "nano")))
+            assertEquals(ModelUpdateJob.State.Idle, ModelUpdateJob.state.value)
+            for (other in listOf(ModelStore.small, ModelStore.english)) {
+                other.download(context)
+                assertEquals(ModelStore.State.Available, other.state.value)
+            }
+        } finally {
+            TypeModel.delete(context)
+            FakeHttp.gate("type").countDown()
+        }
     }
 }

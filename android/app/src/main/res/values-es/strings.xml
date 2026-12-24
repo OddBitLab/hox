@@ -7,6 +7,7 @@
     <string name="clipboard_in_passwords">Mostrar portapapeles en campos de contraseña</string>
     <string name="clipboard_in_passwords_detail">Permite pegar elementos guardados en campos de contraseña. Las contraseñas y copias sensibles siguen sin guardarse nunca.</string>
     <string name="clipboard_history">Historial del portapapeles</string>
+    <string name="clipboard_history_off_confirm">¿Desactivar y eliminar todos los elementos guardados? Los fijados también.</string>
     <string name="clipboard_history_detail">Guarda los textos e imágenes copiados recientemente en este teléfono. Las capturas requieren «Ofrecer mi última captura»</string>
     <string name="clipboard_retention">Cuánto tiempo se guardan</string>
     <string name="clipboard_retention_detail">Hox guarda los 20 textos y 10 imágenes más recientes. Los fijados permanecen hasta que los desfijes o los borres.</string>
@@ -51,10 +52,11 @@
     <string name="speech_model_whisper_tiny">Whisper tiny (integrado)</string>
     <string name="speech_model_tiny_note">Se usa cuando Whisper small no está descargado</string>
     <string name="home_ready">Listo</string>
-    <string name="home_no_model">Descarga un modelo de voz para dictar</string>
+    <string name="home_get_model">Obtener un modelo de voz</string>
+    <string name="home_show_progress">Ver el progreso</string>
     <string name="home_model_downloading">Descargando el modelo de voz, %1$d %%</string>
     <string name="home_model_waiting_wifi">Esperando Wi-Fi para descargar el modelo de voz</string>
-    <string name="home_model_failed">Falló la descarga del modelo de voz. Toca para reintentar.</string>
+    <string name="home_model_failed">Falló la descarga del modelo de voz. Toca para ver por qué.</string>
     <string name="home_ready_downloading">Listo, modelo de voz al %1$d %%</string>
     <plurals name="home_finish_setup">
         <item quantity="one">Termina la configuración: %d paso</item>
@@ -83,7 +85,7 @@
     <string name="dictation_spoken_punctuation">Decir la puntuación</string>
     <string name="dictation_spoken_punctuation_detail">Di «coma» o «signo de interrogación»</string>
     <string name="dictation_voice_edit">Editar con la voz</string>
-    <string name="dictation_voice_edit_detail">Di solo «borra la última palabra», «deshaz eso» o «selecciona todo»</string>
+    <string name="dictation_voice_edit_detail">Al dictar en inglés o francés, di solo «delete the last word», «undo that» o «select all»</string>
     <string name="dictation_noise_reduction">Reducción de ruido</string>
     <string name="dictation_noise_reduction_detail">Reduce el ruido del viento e ignora ruidos y voces alejados del micrófono</string>
     <string name="auto_stop_off">Desactivado</string>
@@ -94,6 +96,7 @@
     <string name="settings_clean">Depurar lo que digo</string>
     <string name="settings_clean_detail">Quita muletillas, repeticiones y palabras que retiras</string>
     <string name="dictation_vocabulary_hint">Un nombre o término por línea</string>
+    <string name="dictation_vocabulary_left_out">Algunas entradas no se guardan: de 2 a 64 caracteres cada una, 100 como máximo.</string>
     <string name="settings_keyboard_layout">Distribución</string>
     <string name="settings_layout_follows">Según el dictado (%1$s)</string>
     <string name="settings_layout_automatic_detail">Según tu idioma de dictado</string>
@@ -140,7 +143,7 @@
     <string name="settings_privacy_dictionary">Una palabra desconocida que conservas tal como la escribiste se añade a la lista de Android. Puedes borrarla allí.</string>
     <string name="settings_privacy_names">Los nombres y términos que escribes en la página Mis palabras, para que Hox los escriba a tu manera al dictar. Los editas allí.</string>
     <string name="settings_privacy_replacements">Los reemplazos de palabras que añades en la página Mis palabras. Hox los escribe en lugar de las palabras que oye. Los editas allí.</string>
-    <string name="settings_privacy_signature">La línea de firma que eliges en la página Dictado, añadida después de cada dictado. La desactivas o la editas allí.</string>
+    <string name="settings_privacy_signature">La línea de firma que eliges en Dictado, añadida después de cada dictado. La desactivas o la editas allí.</string>
     <string name="pinned_emoji">Emojis fijados</string>
     <string name="settings_privacy_pinned_emoji">Los emojis que fijas en la fila sobre la cuadrícula de emojis. Mantén pulsado uno allí para dejar de fijarlo.</string>
     <string name="settings_privacy_speech_requests">«Permitir que otras apps dicten con Hox» dicta en este teléfono cuando otra app pide entrada de voz, y entrega el texto a esa app, que lo trata según su propia política. Hox no guarda grabación ni copia.</string>
@@ -170,8 +173,7 @@
     <string name="number_row_detail">Muestra los números del 1 al 0 encima de las letras</string>
     <string name="smart_quotes">Comillas tipográficas</string>
     <string name="smart_quotes_detail">Escribe ’ ‘ “ ” en vez de \' y \"</string>
-    <string name="late_correction">Corregir palabras anteriores</string>
-    <string name="late_correction_detail">Inglés y francés: la palabra siguiente puede corregir la anterior</string>
+    <string name="late_correction_detail">Corrige las palabras anteriores mientras escribes las siguientes, en inglés y francés</string>
     <string name="hold_delay">Tiempo de pulsación</string>
     <string name="hold_delay_detail">Cuánto mantener una tecla hasta ver acentos y símbolos, y la barra espaciadora hasta que actúe</string>
     <string name="hold_delay_very_short">Muy corto</string>
@@ -411,12 +413,11 @@
     <string name="hardware_keyboard">Teclado físico</string>
     <string name="hardware_keyboard_detail">Con un teclado Bluetooth o USB conectado, deja una barra con el micrófono y las sugerencias en vez de ocultar el teclado, y corrige lo que escribes en él. Ctrl+Espacio dicta</string>
     <string name="publisher_update_available">Hox %1$s está disponible</string>
-    <string name="publisher_update_size_build">Compilación %1$s, %2$s</string>
     <string name="publisher_update_download">Descargar actualización</string>
-    <string name="publisher_update_downloading">Descargando %1$s de %2$s</string>
     <string name="publisher_update_install">Instalar actualización</string>
     <string name="publisher_update_website">Obtener desde la web</string>
     <string name="publisher_update_download_failed">No se pudo descargar la actualización.</string>
+    <string name="publisher_update_no_space">No hay espacio para la actualización.</string>
     <string name="publisher_update_try_again">Reintentar</string>
     <string name="publisher_update_checking">Comprobando…</string>
     <string name="publisher_update_current">Actualizado</string>
@@ -427,7 +428,6 @@
     <string name="model_update_available">Mox %1$s está disponible</string>
     <string name="model_update_size">%1$s de descarga</string>
     <string name="model_update_download">Descargar modelo</string>
-    <string name="model_update_downloading">Descargando %1$s de %2$s</string>
     <string name="model_update_validating">Comprobando el modelo nuevo…</string>
     <string name="model_update_ready">Mox está listo</string>
     <string name="model_update_failed">Falló la actualización del modelo.</string>

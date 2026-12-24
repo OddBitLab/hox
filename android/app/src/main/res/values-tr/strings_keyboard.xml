@@ -33,6 +33,8 @@
     <string name="keyboard_cancel_dictation">Dikteyi iptal et</string>
     <string name="keyboard_finish_dictation">Dikteyi bitir</string>
     <string name="keyboard_undo_dictation">Dikteyi geri al</string>
+    <string name="keyboard_retry">Yazıya dökülemedi. Tekrar denemek için dokunun</string>
+    <string name="keyboard_discarded">Dikte atıldı. Geri almak için dokunun</string>
     <string name="keyboard_kept">Dikteyi ekle</string>
     <string name="keyboard_kept_discard">Dikteyi at</string>
     <string name="keyboard_doubtful">Sizi duyduğumdan emin değilim. Eklemek için dokunun</string>
@@ -106,7 +108,7 @@
         <item quantity="other">Kopyalanan %1$d öğe temizlensin mi? Sabitlenenler kalır.</item>
     </plurals>
     <string name="keyboard_clipboard_pin">Sabitle</string>
-    <string name="keyboard_clipboard_pin_limit">En fazla 20 sabit. Birinin sabitlemesini kaldır.</string>
+    <string name="keyboard_clipboard_pin_limit">En fazla 20 sabit. Birinin sabitlemesini kaldırın.</string>
     <string name="keyboard_clipboard_unpin">Sabitlemeyi kaldır</string>
     <string name="keyboard_clipboard_pinned">Sabitlendi</string>
     <string name="keyboard_clipboard_delete">Sil</string>

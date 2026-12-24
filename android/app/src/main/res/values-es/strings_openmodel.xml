@@ -51,6 +51,7 @@
     <string name="link_open_drive">Abrir en Drive</string>
     <string name="link_problem_title">La descarga no terminó</string>
     <string name="link_problem_detail">Comprueba la conexión e inténtalo de nuevo.</string>
+    <string name="link_not_model_detail">Este enlace no da un archivo de modelo. Pega el enlace directo del archivo del modelo.</string>
     <string name="link_too_large_title">El archivo es demasiado grande</string>
     <string name="link_too_large_detail">Hox descarga modelos de voz de hasta 4 GB.</string>
     <string name="custom_model_import_detail">Los archivos de Drive pueden elegirse aquí en el selector de archivos de Android.</string>
@@ -76,10 +77,12 @@
     <string name="speech_model_more">Más opciones para %1$s</string>
     <string name="speech_model_rename">Renombrar</string>
     <string name="speech_model_delete">Eliminar</string>
+    <string name="speech_model_delete_named">Eliminar %1$s</string>
+    <string name="speech_models_add_old_processor">El procesador de este teléfono es demasiado antiguo para añadir modelos.</string>
     <string name="speech_model_save">Guardar</string>
     <string name="speech_model_rename_title">Renombrar modelo</string>
     <string name="speech_model_delete_title">¿Eliminar modelo?</string>
     <string name="speech_model_delete_detail">Elimina %1$s y libera %2$d MB en este teléfono.</string>
-    <string name="speech_model_delete_active">Es el modelo activo. El dictado usará el modelo integrado.</string>
+    <string name="speech_model_delete_active">Es el modelo activo. Hox usará otro modelo del teléfono o te pedirá que descargues uno.</string>
     <string name="clipboard_permission_partial_detail">Solo se comparten las fotos seleccionadas. Elige Permitir todas para que Hox vea las capturas.</string>
 </resources>

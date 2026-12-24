@@ -32,7 +32,7 @@ internal object VoiceCommands {
             VoiceCommand.DeleteLastSentence to listOf(
                 "delete the last sentence", "delete last sentence", "remove the last sentence", "erase the last sentence"),
             VoiceCommand.DeleteThat to listOf(
-                "delete that", "delete this", "delete it", "remove that", "erase that", "erase this"),
+                "delete that", "delete this", "delete it", "remove that", "erase that", "erase this", "scratch that"),
             VoiceCommand.UndoThat to listOf(
                 "undo that", "undo this", "undo it"),
             VoiceCommand.SelectAll to listOf(

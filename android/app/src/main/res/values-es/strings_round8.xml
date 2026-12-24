@@ -1,11 +1,17 @@
 <resources>
-    <string name="whats_new_title">Novedades de %1$s</string>
+    <string name="whats_new_title">Hox se ha actualizado a %1$s</string>
+    <string name="see_all_changes">Ver todos los cambios</string>
     <string name="whats_new_dismiss">Entendido</string>
     <string name="changelog_new">Nuevo</string>
     <string name="changelog_better">Mejorado</string>
     <string name="changelog_fixed">Corregido</string>
     <string name="changelog_changed">Cambiado</string>
     <string name="changelog_worse">Peor o eliminado</string>
+    <plurals name="changelog_fixes">
+        <item quantity="one">%1$d corrección</item>
+        <item quantity="many">%1$d correcciones</item>
+        <item quantity="other">%1$d correcciones</item>
+    </plurals>
     <string name="about_version">Hox %1$s</string>
     <string name="about_changelog_title">Registro de cambios</string>
     <string name="about_notice_title">Sin garantía</string>

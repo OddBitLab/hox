@@ -1,5 +1,7 @@
 package com.oddbitlab.hox.keyboard
 
+import com.oddbitlab.hox.speech.SpokenText
+
 /** Add only the separators missing at the cursor (or on either side of a selection). */
 internal fun insertion(transcript: String, before: Char?, after: Char?): String {
     val words = transcript.trim()
@@ -15,8 +17,50 @@ internal fun insertion(transcript: String, before: Char?, after: Char?): String 
  * below a signed dictation ([standalone]), the line break that puts it there. Its spacing treats that
  * line break as the previous character, so it adds no space in front; the trailing space is unchanged. */
 internal fun dictationInsertion(transcript: String, before: String?, after: Char?, standalone: Boolean): String {
-    val spaced = insertion(transcript, if (standalone) '\n' else joiningEnd(before), after)
-    return if (spaced.isEmpty() || !standalone) spaced else "\n$spaced"
+    // Dictated line breaks go in as said: [insertion] trims them, so they are set aside, and only the words
+    // between are spaced, with no space beside a break.
+    val words = transcript.trim()
+    val lead = transcript.takeWhile(Char::isWhitespace).filter { it == '\n' }
+    if (words.isEmpty()) return lead
+    val trail = transcript.takeLastWhile(Char::isWhitespace).filter { it == '\n' }
+    val spaced = insertion(words, if (standalone || lead.isNotEmpty()) '\n' else joiningEnd(before),
+        if (trail.isNotEmpty()) '\n' else after)
+    val start = if (standalone && lead.isEmpty()) "\n" else lead
+    return start + spaced + trail
+}
+
+/** Whether the line's text [after] the cursor carries a sentence on: it starts in lowercase or with a digit. */
+internal fun carriesOn(after: String?): Boolean {
+    val next = after?.firstOrNull { it == '\n' || !it.isWhitespace() } ?: return false
+    return next.isLowerCase() || next.isDigit()
+}
+
+private val DOMAIN_END = Regex("\\.\\p{L}{2,}\\.$")
+
+/** [text] without the full stop the formatter added. [SpokenText.droppingFinalFullStop] takes a web or e-mail
+ * address for an abbreviation and keeps its stop, so a domain's goes here. */
+internal fun withoutFinalStop(text: String): String =
+    if (DOMAIN_END.containsMatchIn(text)) text.dropLast(1) else SpokenText.droppingFinalFullStop(text)
+
+/** The marks a web or e-mail address goes on after, so nothing is spaced onto them. */
+private const val ADDRESS_JOINERS = "./@:-_=&#"
+
+/** A dictation going into an address field: no space in an e-mail field, and none where it continues an
+ * address in a web one, which also takes searches, so words there keep their spaces. */
+internal fun addressInsertion(transcript: String, before: String?, after: Char?, email: Boolean): String {
+    val words = transcript.trim()
+    val joins = email || before?.lastOrNull()?.let { it in ADDRESS_JOINERS } == true ||
+        words.firstOrNull()?.let { it in ".@/" } == true
+    return if (joins) words else insertion(words, before?.lastOrNull(), after)
+}
+
+/** [text] without the capital that opens an address ("Youtube.com"): only a first word with a "." or "@"
+ * inside and no other capital, so a proper name said alone keeps its own. */
+internal fun uncapitalisedAddress(text: String): String {
+    val first = text.takeWhile { !it.isWhitespace() }
+    val body = first.trimEnd('.', ',', '!', '?')
+    if (body.none { it == '.' || it == '@' } || first.drop(1).any { it.isUpperCase() }) return text
+    return text.replaceFirstChar { it.lowercaseChar() }
 }
 
 /** The words an apostrophe elides in the languages Hox dictates, as the typing engine knows them: a

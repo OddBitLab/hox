@@ -104,6 +104,45 @@ class ClipboardSettingsPageTest {
         compose.onNodeWithText("Clear").assertIsDisplayed()
     }
 
+    private fun history(items: Int, calls: MutableList<String>) = compose.setContent {
+        HexTheme {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ClipboardSettingsPage(
+                    historyOn = true, keep = ClipboardKeep.OneHour, itemCount = items, unpinnedCount = 0,
+                    offerCopied = false, offerScreenshot = false, inPasswords = false,
+                    screenshotAccess = ScreenshotRules.Access.Full, clearing = false,
+                    onHistoryChange = { calls += "history:$it" }, onKeepChange = {}, onOfferCopiedChange = {},
+                    onOfferScreenshotChange = {}, onInPasswordsChange = {}, onClearAsk = {}, onClearCancel = {}, onClearConfirm = {},
+                    onGrantPhotos = {},
+                )
+            }
+        }
+    }
+
+    @Test fun turningHistoryOffWithSavedItemsAsksFirst() {
+        val calls = mutableListOf<String>()
+        history(items = 2, calls)
+        val question = "Turn off and delete all saved items? Pinned items go too."
+        compose.onNodeWithText("Clipboard history").performClick()
+        compose.onNodeWithText(question).assertIsDisplayed()
+        compose.onNodeWithText("Clipboard history").assertIsOn()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onAllNodesWithText(question).assertCountEquals(0)
+        compose.onNodeWithText("Clipboard history").assertIsOn()
+        assertEquals(emptyList<String>(), calls)
+
+        compose.onNodeWithText("Clipboard history").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals(listOf("history:false"), calls)
+    }
+
+    @Test fun turningHistoryOffWithNothingSavedDoesNotAsk() {
+        val calls = mutableListOf<String>()
+        history(items = 0, calls)
+        compose.onNodeWithText("Clipboard history").performClick()
+        assertEquals(listOf("history:false"), calls)
+    }
+
     private fun suggestions(historyOn: Boolean, calls: MutableList<String>) {
         compose.setContent {
             HexTheme {

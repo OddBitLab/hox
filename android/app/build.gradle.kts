@@ -18,8 +18,9 @@ plugins {
 // French typing models. The speech model is imported separately (Dictation › Speech model).
 val hoxSlim = providers.gradleProperty("hoxSlim").orNull == "true"
 
-// "Fix earlier words" with the small fixer model: -PhoxFixerDir=<folder> packs that folder's files (under fixer/) into
-// the assets and ships ONNX Runtime to run them. Without it the APK carries neither.
+// "Fix earlier words" with the small fixer model: -PhoxFixerDir=<folder> packs that folder's three small tables (under
+// fixer/) into the assets and ships ONNX Runtime; the two model graphs are downloaded by the app, never packed. Without
+// it the APK carries neither.
 val hoxFixerDir = providers.gradleProperty("hoxFixerDir").orNull?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
     ?.also { require(it.resolve("fixer").isDirectory) { "hoxFixerDir has no fixer/ folder: $it" } }
 
@@ -103,6 +104,12 @@ val prepareExtraTypingPacks by tasks.registering {
     }
 }
 
+val fixerAssets = layout.buildDirectory.dir("generated/fixer/assets")
+val prepareFixerTables by tasks.registering(Sync::class) {
+    hoxFixerDir?.let { from(it) { include("fixer/rules.tsv", "fixer/extra.tsv", "fixer/tokenizer.tsv") } }
+    into(fixerAssets)
+}
+
 // Resolve the key relative to its private properties file, never to a checked-in path.
 val uploadProperties = providers.environmentVariable("HOX_ANDROID_KEYSTORE_PROPERTIES").orNull
     ?.let(::file) ?: File(System.getProperty("user.home"), ".config/hox-android/keystore.properties")
@@ -150,8 +157,8 @@ android {
         applicationId = "com.oddbitlab.hox"
         minSdk = 31
         targetSdk = 36
-        versionCode = 49
-        versionName = "0.3.24"
+        versionCode = 50
+        versionName = "0.3.25"
         // Labs › Diagnostics: Hex Preview and debug builds (below), never the Play release.
         buildConfigField("boolean", "DIAGNOSTICS", "false")
         // The publisher's update feed and Hox's own installer; off only in the private test app (`trial`).
@@ -242,7 +249,7 @@ android {
     if (!hoxSlim) sourceSets["main"].assets.srcDir(modelAssets)
     sourceSets["main"].assets.srcDir(soundAssets)
     sourceSets["main"].assets.srcDir(extraTypingAssets)
-    hoxFixerDir?.let { sourceSets["main"].assets.srcDir(it) }
+    if (hoxFixerDir != null) sourceSets["main"].assets.srcDir(fixerAssets)
     // The same plain-text Android policy ships in Settings and in the Play listing drafts.
     sourceSets["main"].assets.srcDir(rootProject.file("play/policy"))
     // The Hex words file's shared cases, read by path rather than copied (docs/specs/hex-words.md).
@@ -292,8 +299,16 @@ val verifyTypingModels by tasks.registering {
         }
     }
 }
+// Type's graphs are a download: one that got into an APK's assets, from any folder, stops the build.
+tasks.matching { it.name.matches(Regex("merge(Debug|Release|Preview|Trial)Assets")) }.configureEach {
+    doLast {
+        val graphs = outputs.files.asFileTree.matching { include("**/*.onnx") }.files
+        check(graphs.isEmpty()) { "A model graph is packed in the assets: ${graphs.joinToString { it.name }}" }
+    }
+}
 tasks.named("preBuild").configure {
     dependsOn(prepareDictationSounds, prepareExtraTypingPacks, verifyInter, verifyTypingModels)
+    if (hoxFixerDir != null) dependsOn(prepareFixerTables)
     if (!hoxSlim) dependsOn(prepareSpeechModel)
 }
 // Every native library the APK ships, Hex's own and AndroidX's prebuilt ones, gets the check Hex's get when they are built
@@ -305,10 +320,11 @@ tasks.matching { it.name.matches(Regex("merge(Debug|Release|Preview|Trial)Native
     val nm = android.ndkDirectory.resolve("toolchains/llvm/prebuilt").listFiles().orEmpty().map { it.resolve("bin/llvm-nm") }
     doLast {
         val tool = nm.first { it.canExecute() }
-        // ONNX Runtime calls dlopen and prctl and exports a C API, so it does not meet this rule. Only a debug or trial
-        // build with the fixer model may carry it, and there it must still start no process. Preview and release builds stop here
-        // until that is decided on purpose.
-        val fixerBuild = hoxFixerDir != null && name in setOf("mergeDebugNativeLibs", "mergeTrialNativeLibs")
+        // ONNX Runtime calls dlopen and prctl and exports a C API, so it does not meet this rule. Only a debug, trial or
+        // release build with the fixer model may carry it, and there it must still start no process and carry no telemetry.
+        // Preview builds stop here until that is decided on purpose.
+        val fixerBuild = hoxFixerDir != null &&
+            name in setOf("mergeDebugNativeLibs", "mergeTrialNativeLibs", "mergeReleaseNativeLibs")
         val libraries = outputs.files.asFileTree.matching { include("**/*.so") }.files
         check(libraries.isNotEmpty()) { "No native libraries to check" }
         for (library in libraries) {

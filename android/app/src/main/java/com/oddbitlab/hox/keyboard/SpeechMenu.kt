@@ -83,6 +83,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
     }
     /** More characters came from a key, so going back leaves the menu. */
     fun back() { if (page == Page.Home || page == Page.Accents || page == Page.Clipboard && direct) close() else home() }
+    val onClipboard get() = page == Page.Clipboard
     fun clipboardPage(direct: Boolean) {
         this.direct = direct; clipboard.open(); show(Page.Clipboard)
     }
@@ -104,7 +105,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
         when (next) {
             Page.Home -> {
                 // Labs › Keyboard › Clipboard history; in password fields only when allowed in Clipboard settings.
-                if (ime.feedback.clipboardHistory && (!ime.engine.secure || ime.feedback.clipboardInPasswords))
+                if (!ime.locked && ime.feedback.clipboardHistory && (!ime.engine.secure || ime.feedback.clipboardInPasswords))
                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
                 row(s(R.string.keyboard_menu_style), more(s(prefs.style.label))) { show(Page.Style) }
                 row(s(R.string.keyboard_menu_language), more(prefs.language?.label ?: automatic())) { show(Page.Language) }

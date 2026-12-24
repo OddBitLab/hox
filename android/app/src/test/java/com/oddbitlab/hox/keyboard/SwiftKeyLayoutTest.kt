@@ -33,7 +33,7 @@ class SwiftKeyLayoutTest {
         assertEquals("%^~|[]<>{}", "qwertyuiop".map { LetterFeedback.swiftKeySymbol(it, topRow = true) }.joinToString(""))
         // A held letter offers its accents first, then its symbol or digit at the end; no-accent keys keep their symbol.
         assertEquals(listOf("/"), LetterFeedback.holds('m', "en", null, swiftKey = true))
-        assertEquals(listOf("à", "á", "â", "ä", "æ", "ã", "å", "ā", "@"), LetterFeedback.holds('a', "en", null, swiftKey = true))
+        assertEquals(listOf("à", "á", "â", "ä", "æ", "ã", "å", "ā", "ą", "@"), LetterFeedback.holds('a', "en", null, swiftKey = true))
         assertEquals("3", LetterFeedback.holds('e', "en", '3', swiftKey = true, topRow = true).last())
         // A local currency takes $'s place on x, as on the 123 page.
         assertEquals('€', LetterFeedback.swiftKeySymbol('x', currency = '€'))

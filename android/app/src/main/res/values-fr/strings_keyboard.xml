@@ -81,6 +81,8 @@
     <string name="keyboard_cancel_dictation">Annuler la dictée</string>
     <string name="keyboard_finish_dictation">Terminer la dictée</string>
     <string name="keyboard_undo_dictation">Retirer la dictée</string>
+    <string name="keyboard_retry">Transcription impossible. Touchez pour réessayer</string>
+    <string name="keyboard_discarded">Dictée abandonnée. Touchez pour la récupérer</string>
     <string name="keyboard_kept">Insérer la dictée</string>
     <string name="keyboard_kept_discard">Abandonner la dictée</string>
     <string name="keyboard_doubtful">Je ne suis pas sûr d’avoir entendu. Touchez pour insérer</string>
@@ -105,7 +107,7 @@
     <string name="emoji_search_none">Aucun emoji</string>
     <string name="emoji_search_close">Fermer la recherche</string>
     <string name="keyboard_tool_paste">Coller</string>
-    <string name="keyboard_tool_settings">Réglages du clavier</string>
+    <string name="keyboard_tool_settings">Paramètres du clavier</string>
     <string name="keyboard_tool_undo">Annuler la correction</string>
     <string name="keyboard_tools_show">Afficher les outils du clavier</string>
     <string name="keyboard_tools_hide">Afficher les suggestions</string>

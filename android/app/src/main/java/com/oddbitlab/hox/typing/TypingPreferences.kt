@@ -199,7 +199,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
     var smartQuotes: Boolean
         get() = cached(SMART_QUOTES) { prefs.getBoolean(SMART_QUOTES, false) }
         set(value) { putCachedBoolean(SMART_QUOTES, value) }
-    /** Settings › More options › Fix earlier words: the word after a word can still fix it (English and French,
+    /** Settings › More options › Type: the word after a word can still fix it (English and French,
      * [TypingWord.lateCorrection]). On by default. */
     var lateCorrection: Boolean
         get() = cached(LATE_CORRECTION) { prefs.getBoolean(LATE_CORRECTION, true) }

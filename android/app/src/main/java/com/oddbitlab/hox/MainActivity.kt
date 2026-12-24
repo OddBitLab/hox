@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.ContentObserver
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,8 +24,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.oddbitlab.hox.keyboard.ScreenshotRules
-import com.oddbitlab.hox.keyboard.Screenshots
 import com.oddbitlab.hox.keyboard.speechNote
 import com.oddbitlab.hox.speech.DictationPlace
 import com.oddbitlab.hox.speech.LocalSpeech
@@ -38,10 +35,12 @@ import com.oddbitlab.hox.speech.Mox
 import com.oddbitlab.hox.speech.SpeechModel
 import com.oddbitlab.hox.speech.SpeechPhase
 import com.oddbitlab.hox.speech.SpeechPreferences
-import com.oddbitlab.hox.speech.Spoken
+import com.oddbitlab.hox.speech.TypeModel
+import com.oddbitlab.hox.speech.noModelNote
 import com.oddbitlab.hox.speech.CustomModels
 import com.oddbitlab.hox.speech.canDictateNow
 import com.oddbitlab.hox.speech.keepAwake
+import com.oddbitlab.hox.speech.tinyBundled
 import com.oddbitlab.hox.typing.TypingPreferences
 import com.oddbitlab.hox.updates.Updates
 import kotlinx.coroutines.delay
@@ -60,8 +59,10 @@ class MainActivity : ComponentActivity() {
         const val PAGE_CLIPBOARD = "clipboard"
         /** The keyboard's "Speed test done" line opens Labs › Diagnostics. */
         const val PAGE_DIAGNOSTICS = "diagnostics"
+        /** The strip's "No speech model yet" and microphone hints. */
+        const val PAGE_SPEECH_MODELS = "speechModels"
+        const val PAGE_MICROPHONE = "microphone"
         private const val KEY_SETUP_STEP = "setup_step"
-        private const val KEY_PHOTOS_DENIED = "photos_denied"
         private const val KEY_START_PAGE = "start_page"
         private const val KEY_PAGE = "page"
         private const val KEY_TRANSCRIPT = "transcript"
@@ -73,8 +74,6 @@ class MainActivity : ComponentActivity() {
     private var setupSnapshot by mutableStateOf(SetupSnapshot())
     private var setupStep by mutableStateOf(SetupStep.Welcome)
     private var autoAdvancingStep by mutableStateOf<SetupStep?>(null)
-    private var photosDenied by mutableStateOf(false)
-    private var layoutRevision by mutableIntStateOf(0)
     private var page by mutableIntStateOf(1)
     /** Tracks when onResume last refreshed so a cold open refreshes only once. */
     private val focusRefresh = FocusRefreshGate()
@@ -97,11 +96,6 @@ class MainActivity : ComponentActivity() {
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         refreshAndCheckAutoAdvance()
     }
-    private val photosPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-        refresh()
-        photosDenied = results.isNotEmpty() && results.all { !it.value } &&
-            setupSnapshot.photosAccess == ScreenshotRules.Access.None
-    }
 
     /** Dark mode no longer recreates the screen, so the system bars' icons are coloured again for the new mode. */
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -115,7 +109,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         com.oddbitlab.hox.speech.ModelStorage.cleanLeftoversAsync(applicationContext)
         capture = MicCapture(applicationContext, LocalSpeech(applicationContext), DictationPlace.Home,
-            // Home's Dictate bar too: onStop cancels, so the screen mustn't sleep mid-dictation.
+            // Home's Dictate bar too: onStop ends the recording, so the screen mustn't sleep mid-dictation.
             update = { next, reason -> phase = next; notice = speechNote(reason); window.keepAwake(next) },
             meter = {}, insert = { text, _, _, _ -> transcript = text })
         val noSavedPage = !prefs.contains("page")
@@ -162,8 +156,13 @@ class MainActivity : ComponentActivity() {
         val restoredStep = savedInstanceState?.getString(KEY_SETUP_STEP)?.let { name ->
             runCatching { SetupStep.valueOf(name) }.getOrNull()
         }
-        photosDenied = savedInstanceState?.getBoolean(KEY_PHOTOS_DENIED, false) ?: false
         setupStep = restoredStep ?: setupStore.awaitingStep ?: setupSnapshot.firstUnfinished ?: SetupStep.Welcome
+        // The strip's hints, on a fresh launch only and never past an unread notice. Neither changes the saved
+        // page: a setup still open goes on at the next cold launch, a finished one stays finished.
+        if (savedInstanceState == null && (page == 3 || setupStore.disclaimerAccepted)) when (startPage) {
+            PAGE_SPEECH_MODELS -> page = 3
+            PAGE_MICROPHONE -> if (!setup.mic) { page = 1; setupStep = SetupStep.Microphone }
+        }
         ModelStore.small.refresh(this)
         ModelStore.english.refresh(this)
         setContent {
@@ -180,7 +179,12 @@ class MainActivity : ComponentActivity() {
                     if (transfer is ModelImportJob.State.Done || transfer is ModelImportJob.State.Cancelled ||
                         transfer is ModelImportJob.State.Failed) {
                         // A transfer just ended: the model may be installed now, so ask for a fresh answer.
-                        if (transfer is ModelImportJob.State.Done) Mox.forgetAnswer()
+                        if (transfer is ModelImportJob.State.Done) {
+                            Mox.forgetAnswer()
+                            // Home's "No speech model yet" no longer holds.
+                            if (notice == getString(R.string.keyboard_hint_no_model) ||
+                                notice == getString(R.string.keyboard_hint_mox_off)) notice = null
+                        }
                         checkMoxInstalled()
                         refresh()
                     }
@@ -195,34 +199,38 @@ class MainActivity : ComponentActivity() {
                 }
                 if (inSetup) {
                     val partialMox = remember(transfer) { Mox.partialBytes(this@MainActivity) }
-                    val selectedLayout = remember(layoutRevision) {
-                        setupSelectedLayout(typing.layout, typing.arabicLayout)
-                    }
-                    val arabicLayout = remember(layoutRevision) { typing.arabicLayout }
                     // Whether a model that runs is on the phone now, from the files themselves: the voice-test step
                     // must not look ready while nothing can dictate. A finished download flips this at once.
-                    val tinyBundled = remember {
-                        runCatching { assets.open("whisper-tiny.bin").close(); true }.getOrDefault(false)
-                    }
-                    val canDictate = remember(setupSnapshot, model, transfer) {
+                    val tinyBundled = remember { tinyBundled(this@MainActivity) }
+                    // The two switches, read again on each step, so a choice changed in Settings shows when setup is
+                    // opened again.
+                    var moxOn by remember(setupStep) { mutableStateOf(speech.mox) }
+                    var typeOn by remember(setupStep) { mutableStateOf(typing.lateCorrection) }
+                    val typeState = rememberTypeState()
+                    val canDictate = remember(setupSnapshot, model, transfer, moxOn) {
                         canDictateNow(CustomModels.selected(this@MainActivity) != null, speech.fastEnglish,
                             ModelStore.english.installed(this@MainActivity) != null,
                             model == ModelStore.State.Ready, tinyBundled)
                     }
-                    // Read again on each step, so a choice changed in Settings shows when setup is opened again.
-                    var inPasswords by remember(setupStep) { mutableStateOf(typing.clipboardInPasswords) }
                     SetupFlowScreen(
                         step = setupStep,
                         snapshot = setupSnapshot,
-                        selectedLayout = selectedLayout,
-                        arabicLayout = arabicLayout,
-                        photosDenied = photosDenied,
                         transfer = transfer,
                         partialMoxBytes = partialMox,
                         canDictate = canDictate,
-                        clipboardInPasswords = inPasswords,
-                        clipboardHistoryOn = typing.clipboardHistory,
-                        onClipboardInPasswords = { typing.clipboardInPasswords = it; inPasswords = it },
+                        typeOn = typeOn.takeIf { BuildConfig.FIXER },
+                        onType = {
+                            typing.lateCorrection = it
+                            typeOn = it
+                            if (!it) TypeModel.cancel(this)
+                            refresh()
+                        },
+                        typeState = typeState,
+                        downloadType = { TypeModel.download(this) },
+                        cancelType = { TypeModel.cancel(this) },
+                        typeMobileData = { TypeModel.useMobileData(this) },
+                        moxOn = moxOn,
+                        onMox = { Mox.setOn(this, it); moxOn = it; refresh() },
                         autoAdvancing = autoAdvancingStep == setupStep,
                         onBack = if (previousSetupStep(setupStep) != null) ::goBackInSetup else null,
                         accept = {
@@ -241,15 +249,7 @@ class MainActivity : ComponentActivity() {
                             setupStore.awaitingStep = SetupStep.Keyboard
                             imm.showInputMethodPicker()
                         },
-                        chooseLayout = { spoken: Spoken? ->
-                            typing.layout = spoken
-                            layoutRevision++
-                        },
-                        requestPhotos = {
-                            photosDenied = false
-                            photosPermission.launch(ScreenshotRules.permissionsFor(Build.VERSION.SDK_INT))
-                        },
-                        downloadMox = { Mox.download(this); refresh() },
+                        downloadMox = { downloadMoxFirst(this); moxOn = true; refresh() },
                         mobileData = { ModelImportJob.useMobileData(this) },
                         cancelMox = { ModelImportJob.cancel(); refresh() },
                         done = { advance(it, skipped = false) },
@@ -257,7 +257,7 @@ class MainActivity : ComponentActivity() {
                     )
                 } else HexSettings(setup, speech, typing, model, ::modelRowAction,
                     phase, transcript, notice, ::dictate, { capture.cancel(sound = true) }, { transcript = "" }, { go(it) },
-                    startPage = startPage)
+                    startPage = startPage, changeMicrophone = { if (setup.mic) openAppSettings() else askForMic() })
             }
         }
     }
@@ -265,7 +265,6 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_SETUP_STEP, setupStep.name)
-        outState.putBoolean(KEY_PHOTOS_DENIED, photosDenied)
         outState.putString(KEY_START_PAGE, startPage)
         outState.putInt(KEY_PAGE, page)
         outState.putString(KEY_TRANSCRIPT, transcript)
@@ -281,7 +280,12 @@ class MainActivity : ComponentActivity() {
     private fun dictate() {
         when (phase) {
             SpeechPhase.Idle -> if (setup.mic) {
-                transcript = ""; capture.start(speech.options(null))
+                transcript = ""
+                if (canDictateNow(this)) capture.start(speech.options(null))
+                else notice = getString(noModelNote(this))
+            } else if (setup.micNeedsSettings) {
+                // Android will not ask again: say why before its app page opens, from the Settings row under it.
+                notice = getString(R.string.keyboard_hint_microphone)
             } else askForMic()
             SpeechPhase.Opening, SpeechPhase.Listening -> capture.finish()
             SpeechPhase.Transcribing -> Unit
@@ -319,9 +323,7 @@ class MainActivity : ComponentActivity() {
         autoAdvancingStep = null
         if (setupStore.awaitingStep == step) setupStore.awaitingStep = null
         if (skipped) setupStore.markSkipped(step)
-        else if (step == SetupStep.KeyboardLayout || step == SetupStep.PhotosClipboard || step == SetupStep.Try) {
-            setupStore.markDone(step)
-        }
+        else if (step == SetupStep.Try) setupStore.markDone(step)
         refresh()
         val adjusted = if (skipped) setupSnapshot.copy(skipped = setupSnapshot.skipped + step)
             else setupSnapshot.copy(manualDone = setupSnapshot.manualDone + step)
@@ -334,10 +336,9 @@ class MainActivity : ComponentActivity() {
         val selected = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
         val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (granted && prefs.getBoolean("asked", false)) prefs.edit().remove("asked").apply()
+        if (granted && notice == getString(R.string.keyboard_hint_microphone)) notice = null
         val needsSettings = prefs.getBoolean("asked", false) && !granted &&
             !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
-        val photos = Screenshots.access(this)
-        if (photos != ScreenshotRules.Access.None) photosDenied = false
         setup = Setup(granted, id != null, id != null && id == selected, needsSettings)
         // The 253 MB hash never runs on this thread: the answer comes from Mox's worker-thread check, and until it
         // first answers the cheap manifest-and-size look decides, so an installed Mox never flashes as not installed.
@@ -348,7 +349,8 @@ class MainActivity : ComponentActivity() {
             keyboardEnabled = id != null,
             keyboardChosen = id != null && id == selected,
             moxInstalled = moxNow,
-            photosAccess = photos,
+            moxOff = !speech.mox,
+            typeMissing = BuildConfig.FIXER && typing.lateCorrection && !TypeModel.installed(this),
         )
     }
 
@@ -420,9 +422,12 @@ class MainActivity : ComponentActivity() {
             }, 300)
         }
     }
-    // Leaving Home (another app, the screen off) discards the dictation, as the Quick Settings sheet does.
-    // A configuration change is not leaving: the manifest handles rotation, dark mode and font size itself,
-    // so the activity — and the recording in it — carries on.
-    override fun onStop() { if (!isChangingConfigurations) capture.cancel(); super.onStop() }
+    // Leaving Home (another app, the screen off) stops the microphone as ✓ does: the text is in Home on return.
+    // Closing Home discards it. A configuration change is not leaving: the manifest handles rotation, dark mode
+    // and font size itself, so the activity — and the recording in it — carries on.
+    override fun onStop() {
+        if (!isChangingConfigurations) if (isFinishing) capture.cancel() else capture.finish()
+        super.onStop()
+    }
     override fun onDestroy() { capture.close(); contentResolver.unregisterContentObserver(changed); super.onDestroy() }
 }

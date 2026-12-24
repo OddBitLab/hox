@@ -7,6 +7,7 @@
     <string name="clipboard_in_passwords">Vis utklippstavle i passordfelt</string>
     <string name="clipboard_in_passwords_detail">Lar deg lime inn lagrede elementer i passordfelt. Passord og sensitive kopier lagres fortsatt aldri.</string>
     <string name="clipboard_history">Utklippstavlehistorikk</string>
+    <string name="clipboard_history_off_confirm">Slå av og slette alle lagrede elementer? Festede slettes også.</string>
     <string name="clipboard_history_detail">Beholder nylig kopiert tekst og bilder på denne telefonen. Skjermbilder krever «Tilby det siste skjermbildet mitt»</string>
     <string name="clipboard_retention">Hvor lenge elementer beholdes</string>
     <string name="clipboard_retention_detail">Hox beholder de 20 nyeste tekstene og de 10 nyeste bildene. Festede elementer blir værende til du løsner eller sletter dem.</string>
@@ -51,10 +52,11 @@
     <string name="speech_model_whisper_tiny">Whisper tiny (innebygd)</string>
     <string name="speech_model_tiny_note">Brukes når Whisper small ikke er lastet ned</string>
     <string name="home_ready">Klar</string>
-    <string name="home_no_model">Last ned en talemodell for å diktere</string>
+    <string name="home_get_model">Hent en talemodell</string>
+    <string name="home_show_progress">Vis fremdrift</string>
     <string name="home_model_downloading">Laster ned talemodellen, %1$d %%</string>
     <string name="home_model_waiting_wifi">Venter på Wi-Fi for å laste ned talemodellen</string>
-    <string name="home_model_failed">Kunne ikke laste ned talemodellen. Trykk for å prøve igjen.</string>
+    <string name="home_model_failed">Kunne ikke laste ned talemodellen. Trykk for å se hvorfor.</string>
     <string name="home_ready_downloading">Klar, talemodellen er på %1$d %%</string>
     <plurals name="home_finish_setup">
         <item quantity="one">Fullfør oppsettet: %d trinn</item>
@@ -82,7 +84,7 @@
     <string name="dictation_spoken_punctuation">Si tegnsettingen</string>
     <string name="dictation_spoken_punctuation_detail">Si «komma» eller «spørsmålstegn»</string>
     <string name="dictation_voice_edit">Rediger med stemmen</string>
-    <string name="dictation_voice_edit_detail">Si bare «slett det siste ordet», «angre» eller «merk alt»</string>
+    <string name="dictation_voice_edit_detail">Virker når du dikterer på engelsk eller fransk. Si bare «delete the last word», «undo that» eller «select all»</string>
     <string name="dictation_noise_reduction">Støyreduksjon</string>
     <string name="dictation_noise_reduction_detail">Demper vind og høy bakgrunnsstøy</string>
     <string name="auto_stop_off">Av</string>
@@ -93,6 +95,7 @@
     <string name="settings_clean">Rydd opp i det jeg sier</string>
     <string name="settings_clean_detail">Fjerner «eh», gjentakelser og ord du tar tilbake</string>
     <string name="dictation_vocabulary_hint">Ett navn eller uttrykk per linje</string>
+    <string name="dictation_vocabulary_left_out">Noen oppføringer beholdes ikke: 2 til 64 tegn hver, høyst 100.</string>
     <string name="settings_keyboard_layout">Oppsett</string>
     <string name="settings_layout_follows">Følger dikteringen (%1$s)</string>
     <string name="settings_layout_automatic_detail">Følger dikteringsspråket ditt</string>
@@ -139,7 +142,7 @@
     <string name="settings_privacy_dictionary">Et ukjent ord du beholder slik du skrev det, legges i Androids egen liste. Du kan slette det der.</string>
     <string name="settings_privacy_names">Navnene og uttrykkene du skriver på siden Mine ord, så Hox staver dem slik du vil når du dikterer. Du redigerer dem der.</string>
     <string name="settings_privacy_replacements">Ordbyttene du legger til på siden Mine ord. Hox skriver disse i stedet for ordene den hører. Du redigerer dem der.</string>
-    <string name="settings_privacy_signature">Signaturlinjen du velger på siden Diktering, som legges til etter hver diktering. Du slår den av eller redigerer den der.</string>
+    <string name="settings_privacy_signature">Signaturlinjen du velger under Diktering, som legges til etter hver diktering. Du slår den av eller redigerer den der.</string>
     <string name="pinned_emoji">Festede emojier</string>
     <string name="settings_privacy_pinned_emoji">Emojiene du fester i raden over emojirutenettet. Hold på en der for å løsne den.</string>
     <string name="settings_privacy_speech_requests">«La andre apper diktere med Hox» dikterer på denne telefonen når en annen app ber om taleinndata, og gir teksten til den appen, som håndterer den etter sine egne regler. Hox beholder verken opptak eller kopi.</string>
@@ -168,8 +171,7 @@
     <string name="number_row_detail">Viser sifrene 1 til 0 over bokstavene</string>
     <string name="smart_quotes">Typografiske anførselstegn</string>
     <string name="smart_quotes_detail">Skriver ’ ‘ “ ” for \' og \"</string>
-    <string name="late_correction">Rett tidligere ord</string>
-    <string name="late_correction_detail">Engelsk og fransk: det neste ordet kan rette det forrige</string>
+    <string name="late_correction_detail">Retter tidligere ord mens du skriver de neste, på engelsk og fransk</string>
     <string name="hold_delay">Holdetid</string>
     <string name="hold_delay_detail">Hvor lenge du holder en tast før aksenter og symboler vises, og mellomromstasten før holdingen virker</string>
     <string name="hold_delay_very_short">Svært kort</string>
@@ -396,12 +398,11 @@
     <string name="hardware_keyboard">Fysisk tastatur</string>
     <string name="hardware_keyboard_detail">Med et Bluetooth- eller USB-tastatur tilkoblet beholdes et felt med mikrofon og forslag i stedet for å skjule tastaturet, og det du skriver rettes. Ctrl+mellomrom dikterer</string>
     <string name="publisher_update_available">Hox %1$s er tilgjengelig</string>
-    <string name="publisher_update_size_build">Bygg %1$s, %2$s</string>
     <string name="publisher_update_download">Last ned oppdateringen</string>
-    <string name="publisher_update_downloading">Laster ned %1$s av %2$s</string>
     <string name="publisher_update_install">Installer oppdateringen</string>
     <string name="publisher_update_website">Hent fra nettstedet</string>
     <string name="publisher_update_download_failed">Kunne ikke laste ned oppdateringen.</string>
+    <string name="publisher_update_no_space">Ikke nok lagringsplass til oppdateringen.</string>
     <string name="publisher_update_try_again">Prøv igjen</string>
     <string name="publisher_update_checking">Sjekker…</string>
     <string name="publisher_update_current">Oppdatert</string>
@@ -412,7 +413,6 @@
     <string name="model_update_available">Mox %1$s er tilgjengelig</string>
     <string name="model_update_size">%1$s å laste ned</string>
     <string name="model_update_download">Last ned modellen</string>
-    <string name="model_update_downloading">Laster ned %1$s av %2$s</string>
     <string name="model_update_validating">Sjekker den nye modellen…</string>
     <string name="model_update_ready">Mox er klar</string>
     <string name="model_update_failed">Modelloppdateringen mislyktes.</string>

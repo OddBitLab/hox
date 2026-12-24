@@ -16,9 +16,13 @@ import kotlin.math.hypot
 internal object SwipeText {
     /** Whether a swiped word needs a space before it: unless the text before the cursor is empty or ends in a
      * space, a line break or opening punctuation (a bracket, an opening quote, ¿ or ¡, or a mark that starts a word
-     * such as @ # /). A quote opens when nothing or a space comes before it, straight or typographic. */
-    fun needsSpace(before: String?): Boolean {
+     * such as @ # /). A quote opens when nothing or a space comes before it, straight or typographic. A hyphen on a word
+     * joins the next one to it ("rendez-vous"), and so does an apostrophe that ends one of the language's elisions
+     * ("l'homme", never "the dogs'"): [elides] says so of the text before the cursor. */
+    fun needsSpace(before: String?, elides: (String) -> Boolean = { false }): Boolean {
         val last = before?.lastOrNull() ?: return false
+        if (last == '-' && before.getOrNull(before.length - 2)?.isLetter() == true) return false
+        if ((last == '\'' || last == '’') && elides(before)) return false
         if (last.isWhitespace() || last == '\uFFFC' || last in OPENING) return false
         if (last == '"' || last == '\'' || last == '”') {
             val previous = before.getOrNull(before.length - 2)

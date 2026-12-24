@@ -49,6 +49,7 @@ internal object ProblemReport {
                 (hyper?.let { " hyperOS=$it" } ?: ""),
             "defaultKeyboard=${if (ClipboardDiagnostics.defaultIme(context, fresh = true)) "yes" else "no"}",
             "speechModel=${modelInUse(context)}",
+            "freeMb=${context.noBackupFilesDir.usableSpace / 1_000_000}",
             "switches clipboardHistory=${typing.clipboardHistory} clipboardKeep=${typing.clipboardKeep} offerCopied=${typing.offerCopied} " +
                 "offerScreenshot=${typing.offerScreenshot} keyboardTools=${typing.keyboardTools} autocorrect=${typing.autocorrect} " +
                 "swipe=${typing.swipe} fastEnglish=${speech.fastEnglish}",

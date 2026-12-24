@@ -2,6 +2,7 @@ package com.oddbitlab.hox.keyboard
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -69,6 +70,7 @@ import com.oddbitlab.hox.speech.LocalSpeech
 import com.oddbitlab.hox.speech.DictationFixStore
 import com.oddbitlab.hox.speech.DictationPlace
 import com.oddbitlab.hox.speech.MicCapture
+import com.oddbitlab.hox.speech.Held
 import com.oddbitlab.hox.speech.Signature
 import com.oddbitlab.hox.speech.SpeechPhase
 import com.oddbitlab.hox.speech.isMicRecording
@@ -80,9 +82,9 @@ import com.oddbitlab.hox.speech.SpeechModel
 import com.oddbitlab.hox.speech.SpeechPreferences
 import com.oddbitlab.hox.speech.SpeechWordFrequencies
 import com.oddbitlab.hox.speech.Spoken
-import com.oddbitlab.hox.speech.CustomModels
-import com.oddbitlab.hox.speech.ModelStore
 import com.oddbitlab.hox.speech.canDictateNow
+import com.oddbitlab.hox.speech.noModelNote
+import com.oddbitlab.hox.speech.TypeModel
 import com.oddbitlab.hox.speech.keepAwake
 import com.oddbitlab.hox.speech.swipeUnreadableIn
 import com.oddbitlab.hox.speech.typingLayout
@@ -115,10 +117,11 @@ internal fun Context.speechNote(note: String?) = when (note) {
 
 /** The strip's idle line: the first thing that blocks dictation, in the order a person meets it. With no model that
  * can run on the phone, the note says so and names the next action instead of inviting a dictation that fails. */
-internal fun keyboardIdleHint(secure: Boolean, micGranted: Boolean, canDictate: Boolean, compactShown: Boolean): Int = when {
+internal fun keyboardIdleHint(secure: Boolean, micGranted: Boolean, canDictate: Boolean, compactShown: Boolean,
+                              moxOff: Boolean = false): Int = when {
     secure -> R.string.keyboard_hint_password
     !micGranted -> R.string.keyboard_hint_microphone
-    !canDictate -> R.string.keyboard_hint_no_model
+    !canDictate -> if (moxOff) R.string.keyboard_hint_mox_off else R.string.keyboard_hint_no_model
     compactShown -> R.string.keyboard_hint_hardware
     else -> R.string.keyboard_hint_hold
 }
@@ -190,8 +193,9 @@ class HexKeyboard : InputMethodService() {
         { Thread(it, "Hox screenshots").apply { isDaemon = true } }, ThreadPoolExecutor.DiscardPolicy())
     private val mediaCopy = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
         { Thread(it, "Hox screenshot copies").apply { isDaemon = true } }, ThreadPoolExecutor.DiscardPolicy())
+    // Normal priority, as it holds a typing model's lock while opening it and the main thread may be waiting.
     private val typingPacks = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(),
-        { Thread(it, "Hox typing pack").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } },
+        { Thread(it, "Hox typing pack").apply { isDaemon = true } },
         ThreadPoolExecutor.DiscardPolicy())
     private val preparingPacks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     @Volatile private var destroyed = false
@@ -199,7 +203,6 @@ class HexKeyboard : InputMethodService() {
     private fun prepareTypingPack(language: String) {
         if (destroyed || TypingModel.hasFailedExtraction(language) || !preparingPacks.add(language)) return
         typingPacks.execute {
-            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
             try {
                 // Extract and mmap off the IME main thread so the follow-up reconfigure hits memory only.
                 SpeechWordFrequencies.loaded(language, TypingModel.sharedAsset(assets, language, noBackupFilesDir))
@@ -303,6 +306,8 @@ class HexKeyboard : InputMethodService() {
         if (key == TypingPreferences.OFFER_SCREENSHOT) watchScreenshots(isInputViewShown)
         if (key == TypingPreferences.OFFER_COPIED || key == TypingPreferences.CLIPBOARD_HISTORY || key == TypingPreferences.OFFER_SCREENSHOT) view?.toolsChanged()
     }
+    /** Type arrived from a download or is about to be deleted: the keyboard takes it up, or lets it go, as for its switch. */
+    private val typeModelChanged: () -> Unit = { engine.lateCorrectionChanged() }
     // The strip's Paste tool comes and goes with the clipboard (Labs › Keyboard › Keyboard tools): the
     // listener exists only while the lab is on and the input view is shown.
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
@@ -368,7 +373,7 @@ class HexKeyboard : InputMethodService() {
      * field's own ([privateFieldAt]), because a copy made while the keyboard is closed cannot be attributed to
      * any field otherwise. */
     private fun notePrivateFieldLeft() {
-        if (inField && (engine.secure || !engine.learnsTyping)) privateFieldAt = System.currentTimeMillis()
+        if (inField && engine.privateField) privateFieldAt = System.currentTimeMillis()
     }
 
     /** Clipboard reads can be denied by the system even for the default keyboard. The denial is diagnostic, never fatal. */
@@ -444,7 +449,7 @@ class HexKeyboard : InputMethodService() {
         // moment of Hox's own last such field, is that field's own and never kept. A copy made while the keyboard
         // is closed in another app cannot be attributed to any field; only the app's sensitive mark stops it.
         // The text stays on the system clipboard, pastable right away as before.
-        val shownPrivate = inField && isInputViewShown && (engine.secure || !engine.learnsTyping)
+        val shownPrivate = inField && isInputViewShown && engine.privateField
         ClipboardHistory.copied(this, primaryClipDescriptionLogged(), { primaryClipLogged() },
             privateField = ClipboardRules.privateFieldCopy(shownPrivate, privateFieldAt, System.currentTimeMillis()),
             announced = announced)
@@ -506,8 +511,47 @@ class HexKeyboard : InputMethodService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(wakeOrClock, filter, RECEIVER_NOT_EXPORTED)
         else registerReceiver(wakeOrClock, filter)
     }
+    // A lock screen can show the keyboard (a reply from a notification): while the phone is locked nothing copied or
+    // captured is shown or collected, and nothing typed is learned. Asked as the keyboard opens and as the lock may
+    // have changed, never per key.
+    @Volatile internal var locked = false
+        private set
+    private val lockMayHaveChanged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!checkLock()) return
+            // An open menu lists the Clipboard page, or lacks its row.
+            view?.closeMenu()
+            updateScreenshotOffer()
+            view?.toolsChanged()
+        }
+    }
+    private var watchingLock = false
+
+    /** Whether the answer changed. */
+    private fun checkLock(): Boolean {
+        val now = getSystemService(KeyguardManager::class.java).isDeviceLocked
+        if (now == locked) return false
+        locked = now
+        engine.locked = now
+        if (now) screenshotOffer = null
+        return true
+    }
+
+    private fun watchLock(on: Boolean) {
+        if (on == watchingLock) return
+        watchingLock = on
+        if (!on) return unregisterReceiver(lockMayHaveChanged)
+        // Android announces no locking: it can take hold some time after the screen goes off, so the screen coming
+        // back on asks again. All three are protected system broadcasts.
+        val filter = IntentFilter(Intent.ACTION_USER_PRESENT).apply {
+            addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(lockMayHaveChanged, filter, RECEIVER_NOT_EXPORTED)
+        else registerReceiver(lockMayHaveChanged, filter)
+    }
     /** A Clipboard page item goes in as typed text or as image content; in a password field only text when allowed. */
     internal fun pasteCopied(item: CopiedText) {
+        if (locked) return
         if (engine.secure && (!feedback.clipboardInPasswords || item.isImage)) return
         val image = item.image
         // An editor that takes neither the item's text nor its key presses gets nothing pasted, and the strip says so:
@@ -571,7 +615,7 @@ class HexKeyboard : InputMethodService() {
         val token = ++screenshotQuery
         // Keep the current offer while this look runs: a null intermediate state must not flicker the chip.
         val access = Screenshots.access(this)
-        val gate = ScreenshotRules.gate(feedback.offerScreenshot, engine.secure, access)
+        val gate = if (locked) "phone locked" else ScreenshotRules.gate(feedback.offerScreenshot, engine.secure, access)
         if (gate != null) {
             screenshotOffer = null
             view?.toolsChanged()
@@ -671,7 +715,7 @@ class HexKeyboard : InputMethodService() {
     private val screenshotCollectQueued = AtomicBoolean(false)
     private val screenshotCollectAgain = AtomicBoolean(false)
     private fun collectScreenshots() {
-        if (!feedback.offerScreenshot || !feedback.clipboardHistory || engine.secure) return
+        if (!feedback.offerScreenshot || !feedback.clipboardHistory || engine.secure || locked) return
         if (!ScreenshotRules.granted(Screenshots.access(this))) return
         // Byte copies never queue up behind one another: they are trailing work after the visible lookup.
         if (!screenshotCollectQueued.compareAndSet(false, true)) {
@@ -679,6 +723,9 @@ class HexKeyboard : InputMethodService() {
             return
         }
         val now = System.currentTimeMillis()
+        // In a private field a fresh screenshot is only offered in the strip: it is marked handled, so no later
+        // field collects it either. Older ones are from before and join history as always.
+        val privateField = !engine.learnsTyping
         mediaCopy.execute {
             try {
                 val prefs = getSharedPreferences(SCREENSHOT_PREFS, MODE_PRIVATE)
@@ -694,11 +741,14 @@ class HexKeyboard : InputMethodService() {
                 notePendingScreenshots(scan.pending)
                 // A pending or unreadable row must not be hidden by a newer success. The opening look-back is what
                 // lets an older late row through; the watermark still never hops over work that is not complete.
+                val keptOut = if (!privateField) emptySet() else
+                    (scan.screenshots + scan.pending).filter { it.takenAt / 1000 >= first }.map { it.id }.toSet()
+                if (keptOut.isNotEmpty()) store.markHandled(keptOut.toList())
                 val pendingAt = scan.pending.minOfOrNull { it.takenAt / 1000 } ?: Long.MAX_VALUE
                 val handled = store.handled()
                 val added = ArrayList<Pair<CopiedImage, Long>>()
                 val doneIds = ArrayList<Long>()
-                for (shot in scan.screenshots.filter { it.id !in collectedScreenshots && it.id !in handled }) {
+                for (shot in scan.screenshots.filter { it.id !in collectedScreenshots && it.id !in handled && it.id !in keptOut }) {
                     val copied = ClipboardImages.copy(this@HexKeyboard, shot.uri, shot.mimeType)
                     if (copied == null) { failedAt = minOf(failedAt, shot.takenAt / 1000); continue }
                     synchronized(collectedScreenshots) { collectedScreenshots += shot.id }
@@ -747,7 +797,7 @@ class HexKeyboard : InputMethodService() {
             expiry.post {
                 // The field may have changed while the bytes copied: commit only into the field the chip was
                 // tapped in, never into another field or app, never into a password one.
-                if (!field.takes(spokenIn, currentInputConnection != null, engine.secure)) return@post
+                if (locked || !field.takes(spokenIn, currentInputConnection != null, engine.secure)) return@post
                 val info = currentInputEditorInfo
                 val connection = currentInputConnection
                 val accepts = copied != null && info != null &&
@@ -793,10 +843,11 @@ class HexKeyboard : InputMethodService() {
         loadSwipeNet()
         SpeechWordFrequencies.install(applicationContext)
         getSharedPreferences("typing", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(typingChanged)
+        TypeModel.listen(typeModelChanged)
         if (feedback.keySound == KeySound.On) KeyClick.load(this)
         contentResolver.registerContentObserver(UserDictionary.Words.CONTENT_URI, true, dictionaryChanged)
         capture = MicCapture(applicationContext, LocalSpeech(applicationContext), DictationPlace.Keyboard, update = ::showStatus, meter = ::showLevel,
-            insert = ::commitSpeech, offer = ::commitDoubtful)
+            insert = ::commitSpeech, offer = ::commitDoubtful, held = ::offerHeld)
         // The lab off is the keyboard it always was: never touch the system's subtype list for it.
         if (feedback.voiceOnly) VoiceOnly.setEnabled(this, true)
         collapsed = opensCollapsed()
@@ -808,7 +859,7 @@ class HexKeyboard : InputMethodService() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         matchNavigationBar()
-        // A keyboard attached or folded away, Android's "Show on-screen keyboard", or the phone's own dark mode.
+        // A keyboard attached or folded away, Android's "Show on-screen keyboard", the phone's own dark mode or language.
         if (themeStale() || view != null && compactShown != hardwareStrip()) rebuildView()
     }
 
@@ -875,8 +926,11 @@ class HexKeyboard : InputMethodService() {
 
     /** The same for Android's own second check: without it the keys stay hidden even when the input view says it
      * wants to show (the "Show on-screen keyboard" setting is off while a keyboard is attached). */
-    override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean =
-        hardwareStrip() || super.onShowInputRequested(flags, configChange)
+    override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean {
+        // A tap in the app's text asks for the keyboard again, even while it is up: the person wants the keys.
+        if (!configChange) view?.textTapped()
+        return hardwareStrip() || super.onShowInputRequested(flags, configChange)
+    }
 
     /** Whether the showing is Labs › Keyboard › Hardware keyboard's strip: the lab is on, a Bluetooth or USB keyboard
      * is attached, and the person has not asked Android to keep the on-screen keyboard up with it. The voice bar,
@@ -894,22 +948,25 @@ class HexKeyboard : InputMethodService() {
         false
     }
 
-    /** The theme and phone night mode the current input view's colour integers were read with. Android keeps an
+    /** The theme, phone night mode and languages the current input view's colours and texts were read with. Android keeps an
      * input view alive while it is hidden, so these are checked again every showing even if a preference callback
      * was missed while the app was in the background. */
     private var inputTheme: com.oddbitlab.hox.Theme? = null
     private var inputNight: Int? = null
+    private var inputLocales: android.os.LocaleList? = null
     private fun nightMode() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     private fun themeStale(): Boolean {
         if (view == null && bar == null) return false
         val now = com.oddbitlab.hox.Theme.current(this)
-        return inputTheme != now || (now == com.oddbitlab.hox.Theme.System && inputNight != nightMode())
+        return inputTheme != now || (now == com.oddbitlab.hox.Theme.System && inputNight != nightMode()) ||
+            inputLocales != resources.configuration.locales
     }
 
     /** The bar for the voice subtype with the lab on, or the collapsed bar, else the full keyboard. */
     private fun inputView(): View {
         inputTheme = com.oddbitlab.hox.Theme.current(this)
         inputNight = nightMode()
+        inputLocales = resources.configuration.locales
         bar?.removeCallbacks(pendingLeave)
         // A fresh view has no search UI: a query the discarded view left in the engine (a rotation drops the
         // view without closing the search) would keep every key typing into an invisible search.
@@ -991,6 +1048,8 @@ class HexKeyboard : InputMethodService() {
      * next input-view start may then keep a word whose text still verifies. WebViews can reuse one restart for another
      * input, so their field ID 0/-1 starts always begin cleanly. */
     private var typingRestart = false
+    /** The current start is the same box restarting, whatever its text and selection: its keys go on under the fingers. */
+    private var boxRestart = false
     /* HyperOS can deliver the previous app's finish after the next app's start. Android gives the finish no token,
      * so these bounded epoch counts are the only way to tell a current finish (starts and finishes balance) from
      * a stale one (the next non-restarting start has already been counted). A stale finish must not reset the new
@@ -1030,10 +1089,11 @@ class HexKeyboard : InputMethodService() {
             // not a password one) even when typing dismissed its chip in the last one.
             kept?.offered = false
         }
-        engine.startInput(attribute, keepState = typingRestart || sameEditor)
+        boxRestart = InputRestart.keys(sameInput, attribute.fieldId)
+        engine.startInput(attribute, keepState = typingRestart || sameEditor, sameBox = boxRestart)
         inField = true
         // The field Hox now serves replaces the last one in the copy gate's memory: private, or not.
-        privateFieldAt = if (engine.secure || !engine.learnsTyping) System.currentTimeMillis() else 0L
+        privateFieldAt = if (engine.privateField) System.currentTimeMillis() else 0L
     }
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
@@ -1042,7 +1102,11 @@ class HexKeyboard : InputMethodService() {
         inputViewOpen = true
         val restartWord = typingRestart
         typingRestart = false
+        val sameBox = boxRestart && restarting
+        boxRestart = false
         matchNavigationBar()
+        if (checkLock()) view?.closeMenu(configure = false)
+        watchLock(true)
         clipKeeper.opened()
         expireClips()
         watchScreenshots(true)
@@ -1069,7 +1133,7 @@ class HexKeyboard : InputMethodService() {
         // now, before they show. Labs › Keyboard › Hardware keyboard's lab may have changed too: the strip or the keys.
         if (view?.sized(feedback.height) == false || view?.colored(feedback.drawnKeyColor) == false ||
             (view != null && view?.compact != hardwareStrip())) setInputView(inputView())
-        view?.cancelGestures()
+        if (!sameBox) view?.cancelGestures() else if (!restartWord) view?.dropDeleteSlide()
         // Another type in the same box: back to its keys, as a new field opens (configureTyping draws them).
         if (typeChanged) view?.closeMenu(configure = false)
         engine.configureTyping(keepWord = restartWord)
@@ -1225,7 +1289,9 @@ class HexKeyboard : InputMethodService() {
             .setPadding(px(12), 0, px(12), 0).build()
         val singleIconChip = ViewStyle.Builder().setBackgroundColor(Color.TRANSPARENT)
             .setPadding(px(5), 0, px(5), 0).build()
-        val icons = ImageViewStyle.Builder().setScaleType(ImageView.ScaleType.CENTER)
+        // Managers send icons of any size (an entry's at 24 dp, their app's own at 48 dp or more): CENTER cut those to
+        // the middle, CENTER_INSIDE shrinks them whole.
+        val icons = ImageViewStyle.Builder().setScaleType(ImageView.ScaleType.CENTER_INSIDE)
             .setMaxWidth(icon).setMaxHeight(icon).setLayoutMargin(0, 0, 0, 0).build()
         val style = InlineSuggestionUi.newStyleBuilder()
             .setChipStyle(chip)
@@ -1269,6 +1335,14 @@ class HexKeyboard : InputMethodService() {
     internal fun openClipboardSettings() = startActivity(Intent(this, MainActivity::class.java)
         .putExtra(MainActivity.EXTRA_PAGE, MainActivity.PAGE_CLIPBOARD)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+    /** The strip's "No speech model yet" hint opens the page that downloads one. */
+    internal fun openSpeechModels() = startActivity(Intent(this, MainActivity::class.java)
+        .putExtra(MainActivity.EXTRA_PAGE, MainActivity.PAGE_SPEECH_MODELS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+    /** The strip's microphone hint opens setup's step that asks for the permission. */
+    internal fun openMicrophone() = startActivity(Intent(this, MainActivity::class.java)
+        .putExtra(MainActivity.EXTRA_PAGE, MainActivity.PAGE_MICROPHONE)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
 
     /** Settings › Keyboard › Height changed: the keys are built again at the new size, at once unless a
      * dictation is running (its bar stays until it ends; the next time the keyboard opens has them). */
@@ -1277,23 +1351,23 @@ class HexKeyboard : InputMethodService() {
         if (old.sized(feedback.height) || capture.phase != SpeechPhase.Idle) return
         old.cancelGestures(); old.reset()
         setInputView(inputView())
-        if (isInputViewShown) { engine.configureTyping(keepWord = true); view?.status(capture.phase, idleHint()) }
+        if (isInputViewShown) {
+            engine.configureTyping(keepWord = true); view?.status(capture.phase, idleHint())
+            viewing = true; watchClipboard()
+        }
     }
 
     internal fun nextIme() {
         capture.cancel()
         if (!switchToNextInputMethod(false)) getSystemService(InputMethodManager::class.java).showInputMethodPicker()
     }
-    /** The bundled Whisper tiny asset, when this build carries one (the slim build does not). */
-    private val tinyBundled by lazy { runCatching { assets.open("whisper-tiny.bin").close(); true }.getOrDefault(false) }
     /** Whether a model that runs is on the phone now, from the files themselves: the note must not invite a dictation
      * that can only fail. Every dictation re-reads these, so a download that finishes mid-field is seen at once. */
-    private fun modelCanDictate() = canDictateNow(CustomModels.selected(this) != null, preferences.fastEnglish,
-        ModelStore.english.installed(this) != null, ModelStore.small.installed(this) != null, tinyBundled)
+    private fun modelCanDictate() = canDictateNow(this)
 
     private fun idleHint() = getString(keyboardIdleHint(engine.secure,
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
-        modelCanDictate(), compactShown))
+        modelCanDictate(), compactShown, moxOff = !preferences.mox))
     // Labs › Keyboard › Learn new words: what this process added, touched only on the words thread.
     private val added = HashSet<String>()
     /** Labs › Keyboard › Learn new words: [word] joins Android's personal dictionary off the main thread (the content
@@ -1326,8 +1400,13 @@ class HexKeyboard : InputMethodService() {
     }
     internal fun beginSpeech(): Boolean {
         if (engine.secure || currentInputConnection == null || !capture.canStart ||
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            view?.status(capture.phase, idleHint())
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+            !modelCanDictate()) {
+            val hint = idleHint()
+            // Why this tap can't dictate, when the hint says so: it shows over whatever else the strip offers.
+            if (capture.phase == SpeechPhase.Idle && hint in listOf(R.string.keyboard_hint_password, R.string.keyboard_hint_microphone,
+                    R.string.keyboard_hint_no_model, R.string.keyboard_hint_mox_off).map(::getString)) view?.answer(hint)
+            else view?.status(capture.phase, hint)
             return false
         }
         engine.clearForDictation()
@@ -1357,6 +1436,7 @@ class HexKeyboard : InputMethodService() {
             !capture.canStart -> getString(R.string.keyboard_note_microphone)
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
                 getString(R.string.keyboard_hint_microphone)
+            !modelCanDictate() -> getString(noModelNote(this))
             else -> null
         }
         if (blocked != null) { voice.status(SpeechPhase.Idle, blocked); return }
@@ -1417,7 +1497,7 @@ class HexKeyboard : InputMethodService() {
         val effective = note ?: if (phase == SpeechPhase.Idle) pendingSpeechNote.also { pendingSpeechNote = null } else null
         // A dictation that failed because no model can run says so, with the next action, not "try again".
         val spoken = if (effective == "Couldn’t transcribe. Try again." && !modelCanDictate())
-            getString(R.string.keyboard_hint_no_model) else speechNote(effective)
+            getString(noModelNote(this)) else speechNote(effective)
         val voice = bar
         if (voice != null) {
             voice.status(phase, spoken ?: barText(phase), note = spoken != null)
@@ -1514,6 +1594,32 @@ class HexKeyboard : InputMethodService() {
         return inserted
     }
 
+    private var heldNotice: StripNotice? = null
+    /** A dictation's audio [MicCapture] holds for a few seconds: the strip offers one more try in its field. Where
+     * that can't be offered (the voice bar has no strip), it is dropped at once. */
+    private fun offerHeld(why: Held?, spokenIn: Int) {
+        val stale = heldNotice
+        heldNotice = null
+        if (stale != null && view?.shownNotice === stale) view?.notice(null)
+        if (why == null) return
+        val strip = view
+        if (strip == null || bar != null || !isInputViewShown || !modelCanDictate() ||
+            !field.takes(spokenIn, currentInputConnection != null, engine.secure)) { capture.forgetHeld(); return }
+        val line = if (why == Held.Failed) R.string.keyboard_retry else R.string.keyboard_discarded
+        val notice = StripNotice(getString(line), getString(R.string.keyboard_note_dismiss),
+            tap = {
+                if (field.takes(spokenIn, currentInputConnection != null, engine.secure)) {
+                    engine.clearForDictation()
+                    capture.resume()
+                } else capture.forgetHeld()
+            },
+            dismiss = { capture.forgetHeld() })
+        // A failure's own note would cover the offer, which says the same.
+        if (capture.phase == SpeechPhase.Idle) strip.status(capture.phase, idleHint(), false)
+        heldNotice = notice
+        strip.notice(notice)
+    }
+
     /** A dictation whose field went away, held in memory only for [KEPT_MS], never written to disk, the clipboard or a
      * log. The strip offers it in a field of the same app (or the exact same live field when the app has no package
      * name) that isn't a password one; it survives hides and rotations until inserted, dismissed, or after [KEPT_MS].
@@ -1600,6 +1706,7 @@ class HexKeyboard : InputMethodService() {
         taken.clear()
         if (fieldGone) invalidateInline() else hideInline()
         view?.reset(); view?.cancelGestures(); engine.leave(); nextEnglish = null
+        capture.forgetHeld()
         if (fieldGone) capture.leave() else finishSpeech()
         if (fieldGone && kept?.app == null) dropKept()
         else if (kept?.offered == true) {
@@ -1680,6 +1787,7 @@ class HexKeyboard : InputMethodService() {
         if (inputViewEpochs == 0) {
             inputViewOpen = false
             watchScreenshots(false)
+            watchLock(false)
             leaveEditor(finishingInput)
             notePrivateFieldLeft()
         }
@@ -1703,7 +1811,7 @@ class HexKeyboard : InputMethodService() {
     override fun onWindowHidden() {
         inputViewEpochs = 0; inputViewOpen = false
         notePrivateFieldLeft()
-        watchScreenshots(false); leaveEditor(fieldGone = false); collapsed = opensCollapsed(); super.onWindowHidden()
+        watchScreenshots(false); watchLock(false); leaveEditor(fieldGone = false); collapsed = opensCollapsed(); super.onWindowHidden()
         releaseSounds()
     }
     // The speech model is HexApplication's to give back.
@@ -1716,11 +1824,12 @@ class HexKeyboard : InputMethodService() {
     override fun onDestroy() {
         destroyed = true
         dropKept()
+        TypeModel.unlisten(typeModelChanged)
         LateFixerHost.get(this)?.release()
         getSharedPreferences("typing", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(typingChanged)
         KeyClick.release()
         contentResolver.unregisterContentObserver(dictionaryChanged); words.shutdownNow(); media.shutdownNow(); mediaCopy.shutdownNow(); typingPacks.shutdownNow()
-        viewing = false; watchClipboard(); watchScreenshots(false)
+        viewing = false; watchClipboard(); watchScreenshots(false); watchLock(false)
         clipKeeper.stop()
         ClipboardHistory.flush()
         ClipboardHistory.changed = null; expiry.removeCallbacks(expire); awaitExpiry(false)

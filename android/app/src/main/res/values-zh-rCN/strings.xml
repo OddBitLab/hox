@@ -14,7 +14,7 @@
     <string name="model_stopped">下载已停止。点按即可重试。</string>
     <string name="model_no_connection">没有网络连接。点按即可重试。</string>
     <string name="model_no_space">存储空间不足，无法保存该模型。</string>
-    <string name="model_loading">正在下载 190 MB, %1$d%%</string>
+    <string name="model_loading">正在下载 190 MB，%1$d%%</string>
     <string name="model_waiting_wifi">190 MB，连上 Wi-Fi 后自动开始下载。</string>
     <string name="model_use_mobile_data">使用移动数据</string>
     <string name="model_download">下载</string>
@@ -26,13 +26,14 @@
     <string name="speech_model_tiny_note">未下载 Whisper small 时使用</string>
 
     <string name="home_ready">就绪</string>
-    <string name="home_no_model">下载语音模型后即可听写</string>
+    <string name="home_get_model">获取语音模型</string>
+    <string name="home_show_progress">查看进度</string>
     <string name="home_model_downloading">正在下载语音模型，%1$d%%</string>
     <string name="home_model_waiting_wifi">正在等待 Wi-Fi，以下载语音模型</string>
-    <string name="home_model_failed">语音模型下载失败。点按重试。</string>
-    <string name="home_ready_downloading">就绪, 语音模型 %1$d%%</string>
+    <string name="home_model_failed">语音模型下载失败。点按查看原因。</string>
+    <string name="home_ready_downloading">就绪，语音模型 %1$d%%</string>
     <plurals name="home_finish_setup">
-        <item quantity="other">完成设置, %d 步</item>
+        <item quantity="other">完成设置：还剩 %d 步</item>
     </plurals>
     <string name="home_dictate">听写</string>
     <string name="home_finish">完成听写</string>
@@ -57,7 +58,7 @@
     <string name="dictation_spoken_punctuation">说出标点</string>
     <string name="dictation_spoken_punctuation_detail">说“逗号”或“问号”</string>
     <string name="dictation_voice_edit">语音编辑</string>
-    <string name="dictation_voice_edit_detail">只说“delete the last word”、“undo that”或“select all”</string>
+    <string name="dictation_voice_edit_detail">用英语或法语听写时，只说“delete the last word”、“undo that”或“select all”</string>
     <string name="dictation_noise_reduction">降噪</string>
     <string name="dictation_noise_reduction_detail">减弱风声和嘈杂的背景噪声</string>
     <string name="auto_stop_off">关闭</string>
@@ -69,8 +70,9 @@
     <string name="settings_clean_detail">移除嗯、重复和撤回的词</string>
     <string name="settings_clean_unavailable">适用于英语、法语、西班牙语、德语和挪威语</string>
     <string name="dictation_vocabulary_hint">每行一个名字或术语</string>
+    <string name="dictation_vocabulary_left_out">有些条目未保留：每条 2 到 64 个字符，最多 100 条。</string>
     <string name="settings_keyboard_layout">布局</string>
-    <string name="settings_layout_follows">跟随听写, %1$s</string>
+    <string name="settings_layout_follows">跟随听写（%1$s）</string>
     <string name="settings_layout_automatic_detail">跟随你的听写语言</string>
     <string name="settings_keyboard_height">高度</string>
     <string name="keyboard_height_extra_short">特矮</string>
@@ -116,16 +118,16 @@
     <string name="settings_privacy_dictionary">你按原样保留的生词会加入 Android 自己的词典，可在那里删除。</string>
     <string name="settings_privacy_names">你在“我的词语”页面写下的姓名和术语，听写时 Hox 按你的拼写书写。你可以在那里修改。</string>
     <string name="settings_privacy_replacements">你在“我的词语”页面添加的替换，Hox 把听到的词写成这些内容。你可以在那里修改。</string>
-    <string name="settings_privacy_signature">你在“听写”页面选择的签名行，每段听写后添加。你可以在那里关闭或修改。</string>
+    <string name="settings_privacy_signature">你在“听写”中选择的签名行，每段听写后添加。你可以在那里关闭或修改。</string>
     <string name="pinned_emoji">已固定的表情</string>
     <string name="settings_privacy_pinned_emoji">你在表情面板上方一行中固定的表情。长按其中一个即可取消固定。</string>
     <string name="settings_privacy_updates">为查找更新，Hox 会从 oddbitlab.com 读取一个小文件及其签名，如果失败则从 github.com 读取。每天最多在你打开应用时检查一次，且绝不在计费网络上检查。请求携带应用版本。服务器会看到你的网络地址，与任何网站一样。你也可以点击“关于与帮助”页面中的“检查”。</string>
     <string name="settings_privacy_speech_requests">“允许其他应用用 Hox 听写”开启后，当其他应用请求语音输入时，Hox 会在这台手机上听写，并把文字交给该应用，由它按自己的政策处理。Hox 不保存录音或副本。</string>
-    <string name="settings_privacy_feedback">“报告问题”会向你显示一份报告。只有当你选择分享位置时，它才会离开这台手机，且绝不包含你听写、输入、复制或更正的内容。</string>
+    <string name="settings_privacy_feedback">“报告问题”会向你显示一份报告。只有当你自己选择把它分享到哪里时，它才会离开这台手机，且绝不包含你听写、输入、复制或更正的内容。</string>
     <string name="settings_privacy_policy">隐私政策</string>
     <string name="settings_licences">许可证</string>
     <string name="learn_fixes">从我的修改中学习</string>
-    <string name="learn_fixes_detail">记住您纠正的词，只留在这台手机上</string>
+    <string name="learn_fixes_detail">记住你纠正的词，只留在这台手机上</string>
     <plurals name="learn_fixes_count">
         <item quantity="other">已改正 %1$d 次</item>
     </plurals>
@@ -134,7 +136,7 @@
     <string name="learn_fixes_delete_action">删除</string>
     <string name="learn_fixes_cancel">取消</string>
     <string name="signature">签名</string>
-    <string name="signature_detail">在每次听写末尾添加一行，例如“Sent from Hox”</string>
+    <string name="signature_detail">在每次听写末尾添加一行，例如“发自Hox”</string>
     <string name="signature_default">发自Hox</string>
     <string name="signature_one_line">请使用一行</string>
     <string name="signature_too_long">请使用不超过 200 个字符</string>
@@ -145,8 +147,7 @@
     <string name="number_row_detail">在字母上方显示 1–0</string>
     <string name="smart_quotes">智能引号</string>
     <string name="smart_quotes_detail">用 ’ ‘ “ ” 代替 \' 和 \"</string>
-    <string name="late_correction">修正前面的词</string>
-    <string name="late_correction_detail">英语和法语：根据下一个词修正前一个词</string>
+    <string name="late_correction_detail">在你输入后面的词时修正前面的词，支持英语和法语</string>
     <string name="theme">主题</string>
     <string name="theme_system">跟随手机</string>
     <string name="theme_dark">深色</string>
@@ -172,6 +173,7 @@
     <string name="delete_words">长按删除整个单词</string>
     <string name="delete_words_detail">长按删除键时整词删除，按得越久删得越快</string>
     <string name="clipboard_history">剪贴板历史记录</string>
+    <string name="clipboard_history_off_confirm">要关闭并删除所有已保存的内容吗？已固定的也会删除。</string>
     <string name="clipboard_history_detail">在这台手机上保留最近复制的文字和图片。截图需开启“提供新的截图”</string>
     <string name="offer_copied">提供刚复制的内容</string>
     <string name="offer_screenshot">提供新的截图</string>
@@ -324,7 +326,7 @@
     <string name="custom_model_old_processor">此手机的处理器过旧，无法运行此模型，请改用 Whisper small。</string>
     <string name="model_problem_old_processor_title">处理器过旧</string>
     <!-- Settings › Problems & diagnostics。报告本身保持英文。 -->
-    <string name="problems_detail">只保留版本、开关、长度、类型、原因和错误类；绝不保留您输入、口述或复制的内容。需要帮助时，由您自己分享报告。</string>
+    <string name="problems_detail">只保留设置、版本和错误类型，绝不保留你输入、说出或复制的内容。需要帮助时再分享报告。</string>
     <string name="problems_share">分享报告</string>
     <string name="problems_copy">复制报告</string>
     <string name="problems_clear">清除</string>
@@ -348,7 +350,7 @@
     <string name="clipboard_in_passwords">在密码框中显示剪贴板</string>
     <string name="clipboard_in_passwords_detail">允许在密码框中粘贴已保存的内容。密码和敏感剪贴内容仍永远不会被保存。</string>
     <string name="clipboard_retention">内容保留时长</string>
-    <string name="clipboard_retention_detail">Hox 保留最新的 20 条文字和 10 张图片。固定的内容会一直保留，直到您取消固定或删除。</string>
+    <string name="clipboard_retention_detail">Hox 保留最新的 20 条文字和 10 张图片。固定的内容会一直保留，直到你取消固定或删除。</string>
     <string name="clipboard_keep_10_minutes">10 分钟</string>
     <string name="clipboard_keep_1_hour">1 小时</string>
     <string name="clipboard_keep_6_hours">6 小时</string>
@@ -391,12 +393,11 @@
     <string name="password_manager_none">无</string>
     <string name="password_manager_service_detail">在 Chrome 中打开“设置”、“自动填充服务”，然后选择“使用其他服务自动填充”。</string>
     <string name="publisher_update_available">Hox %1$s 可用</string>
-    <string name="publisher_update_size_build">构建 %1$s，%2$s</string>
     <string name="publisher_update_download">下载更新</string>
-    <string name="publisher_update_downloading">正在下载 %1$s / %2$s</string>
     <string name="publisher_update_install">安装更新</string>
     <string name="publisher_update_website">从网站获取</string>
     <string name="publisher_update_download_failed">无法下载更新。</string>
+    <string name="publisher_update_no_space">存储空间不足，无法下载更新。</string>
     <string name="publisher_update_try_again">重试</string>
     <string name="publisher_update_checking">正在检查…</string>
     <string name="publisher_update_current">已是最新</string>
@@ -407,7 +408,6 @@
     <string name="model_update_available">Mox %1$s 可用</string>
     <string name="model_update_size">需要下载 %1$s</string>
     <string name="model_update_download">下载模型</string>
-    <string name="model_update_downloading">正在下载 %1$s / %2$s</string>
     <string name="model_update_validating">正在检查新模型…</string>
     <string name="model_update_ready">Mox 已就绪</string>
     <string name="model_update_failed">模型更新失败。</string>
@@ -424,7 +424,7 @@
     <string name="about_help">关于与帮助</string>
     <string name="about_help_note">更新、设置、报告问题</string>
     <string name="names_and_terms">姓名和术语</string>
-    <string name="names_and_terms_note">听写时按您的拼写</string>
+    <string name="names_and_terms_note">听写时按你的拼写</string>
     <string name="replacements_row">替换</string>
     <string name="replacements_row_note">说一件事，写另一件事</string>
     <string name="learned_fixes_row">从我的修正中学习</string>
@@ -438,13 +438,13 @@
     <string name="update_check">检查</string>
     <string name="whats_new_row">新功能</string>
     <string name="report_problem">报告问题</string>
-    <string name="report_problem_note">分享前您会先看到报告</string>
+    <string name="report_problem_note">分享前你会先看到报告</string>
     <string name="what_hox_keeps">Hox 保存的内容</string>
     <string name="privacy_row_note">隐私</string>
     <string name="style_polished_detail">大写和句号</string>
     <string name="style_casual_detail">句首小写；较短的消息结尾无句号</string>
     <string name="style_notes_detail">多句听写内容转为要点列表</string>
-    <string name="style_verbatim_detail">模型的原文，并应用您的替换和拼写</string>
+    <string name="style_verbatim_detail">模型的原文，并应用你的替换和拼写</string>
     <string name="emoji_extras">Emoji 扩展</string>
     <string name="emoji_extras_detail">建议、搜索、收藏</string>
     <string name="small_voice_bar">小语音条</string>

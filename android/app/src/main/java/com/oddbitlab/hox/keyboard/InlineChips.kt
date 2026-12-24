@@ -73,6 +73,10 @@ internal class InlineChips(context: Context) : ViewGroup(context) {
     }
 
     val isEmpty get() = chips.isEmpty() && pinned.isEmpty()
+    /** Only the service's pinned chips (its icon) are left, as once something is typed that no login matches. */
+    val onlyPinned get() = chips.isEmpty() && pinned.isNotEmpty()
+    /** The width the pinned chips need by themselves. */
+    fun pinnedWidth(): Int { pinned.forEach(::measureChip); return pinned.sumOf { it.measuredWidth + gap } }
 
     /** Shows these chips from the first page. The same chips again change nothing, so their surfaces don't blink. */
     fun show(chips: List<View>, pinned: List<View>) {

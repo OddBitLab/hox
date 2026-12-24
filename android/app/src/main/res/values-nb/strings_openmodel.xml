@@ -51,6 +51,7 @@
     <string name="link_open_drive">Åpne i Drive</string>
     <string name="link_problem_title">Nedlastingen ble ikke fullført</string>
     <string name="link_problem_detail">Sjekk tilkoblingen og prøv igjen.</string>
+    <string name="link_not_model_detail">Denne lenken gir ingen modellfil. Lim inn den direkte lenken til modellfilen.</string>
     <string name="link_too_large_title">Filen er for stor</string>
     <string name="link_too_large_detail">Hox laster ned talemodeller på opptil 4 GB.</string>
     <string name="custom_model_import_detail">Drive-filer kan velges her i Androids filvelger.</string>
@@ -74,6 +75,8 @@
     <string name="speech_model_more">Flere valg for %1$s</string>
     <string name="speech_model_rename">Gi nytt navn</string>
     <string name="speech_model_delete">Slett</string>
+    <string name="speech_model_delete_named">Slett %1$s</string>
+    <string name="speech_models_add_old_processor">Prosessoren i denne telefonen er for gammel til å legge til modeller.</string>
     <string name="speech_model_save">Lagre</string>
     <string name="speech_model_rename_title">Gi modellen nytt navn</string>
     <string name="speech_model_delete_title">Slette modellen?</string>

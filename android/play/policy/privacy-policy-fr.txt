@@ -19,7 +19,7 @@ Les noms, termes et remplacements écrits sur la page Mes mots, la signature et 
 
 Dictionnaire personnel. Un mot inconnu gardé tel quel rejoint la liste d'Android, lisible par d'autres claviers, que désinstaller Hox ne supprime pas. Vous les supprimez dans les réglages d'Android ; la ligne Dictionnaire personnel de Mes mots les ouvre.
 
-Les modèles vocaux téléchargés (Whisper small, modèle anglais plus rapide, Mox, ou un modèle importé) restent jusqu'à leur suppression sur la page Dictée › Modèle vocal.
+Les modèles vocaux téléchargés (Whisper small, modèle anglais plus rapide, Mox, ou un modèle importé) restent jusqu'à leur suppression sur la page Dictée › Modèle vocal. Type, le petit modèle de saisie, ce sont deux fichiers gardés dans le stockage privé de Hox jusqu'à leur suppression avec Supprimer sur la page Clavier › Plus d'options.
 
 L'offre de capture (Proposer une nouvelle capture, page Presse-papiers) lit votre dernière capture pour la proposer au-dessus des touches. Hox ne garde que son numéro et un repère de temps, jamais l'image, et ne la propose jamais dans un champ de mot de passe.
 
@@ -34,7 +34,7 @@ Vérification des mises à jour. À l'ouverture de Hox, au plus une fois par jou
 
 Mise à jour de l'appli, seulement sur votre geste Télécharger : le fichier vient de l'adresse de la mise à jour signée, sur oddbitlab.com, github.com ou huggingface.co, parfois livré par objects.githubusercontent.com ou release-assets.githubusercontent.com.
 
-Téléchargements de modèles, sur votre geste Télécharger ou pendant l'installation : huggingface.co sert le modèle Whisper small (190 Mo), le modèle anglais plus rapide (135 Mo) et Mox (253 Mo), parfois via ses hôtes de livraison cdn.hf.co et cas-bridge.xethub.hf.co. Les mises à jour de modèles offertes par le fichier signé passent par les mêmes hôtes. Ces requêtes portent un nom Hox fixe (pour Mox, aussi la version), jamais le modèle de votre téléphone.
+Téléchargements de modèles, sur votre geste Télécharger ou pendant l'installation : huggingface.co sert le modèle Whisper small (190 Mo), le modèle anglais plus rapide (135 Mo), Mox (253 Mo) et Type (50 Mo, seulement à votre demande), parfois via ses hôtes de livraison cdn.hf.co et cas-bridge.xethub.hf.co. Les mises à jour de modèles offertes par le fichier signé passent par les mêmes hôtes. Ces requêtes portent un nom Hox fixe (pour Mox, aussi la version), jamais le modèle de votre téléphone.
 
 Un lien de modèle que vous collez peut pointer vers toute adresse https ; un lien Google Drive est téléchargé depuis drive.usercontent.google.com, toujours sur votre geste. Si l'installateur refuse une mise à jour, Le télécharger depuis le site ouvre https://oddbitlab.com/hox/ dans votre navigateur.
 

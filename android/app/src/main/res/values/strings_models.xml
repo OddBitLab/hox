@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Mox and Type, each a download and a switch. -->
+    <string name="keyboard_hint_mox_off">Mox is off. Turn it on in Hox, Dictation, Speech model.</string>
+    <string name="home_mox_off">Mox is off</string>
+    <string name="home_turn_on_mox">Turn on Mox</string>
+    <string name="mox_switch">Use Mox</string>
+    <string name="mox_switch_detail">When off, Mox is not used. Nothing is deleted.</string>
+    <string name="setup_mox_line">Turns what you say into text.</string>
+    <string name="models_download_size">Download (%1$s)</string>
+    <string name="type_queued">Waiting for the other download</string>
+    <string name="type_ready">Type is ready on this phone.</string>
+    <string name="setup_try_type_detail">Tap the box and type a few words.</string>
+    <string name="setup_try_type_hint">Type something</string>
+</resources>

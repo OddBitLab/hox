@@ -10,6 +10,7 @@ import android.util.LruCache
 import android.widget.ImageView
 import java.io.File
 import java.io.InputStream
+import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -44,6 +45,12 @@ internal object ClipboardImages {
     private val cache = object : LruCache<String, Bitmap>(8192) {
         override fun sizeOf(key: String, value: Bitmap) = maxOf(1, value.byteCount / 1024)
     }
+    // Thumbnails a view may still hold after [trimMemory]: a redraw takes them back without a blank frame.
+    // Weak, so this keeps nothing alive. Main thread only.
+    private val shown = HashMap<String, WeakReference<Bitmap>>()
+
+    /** Memory is short: the cached thumbnails go. */
+    fun trimMemory() = cache.evictAll()
 
     fun dir(context: Context) = File(context.applicationContext.noBackupFilesDir, DIRECTORY)
     fun validName(file: String) = name.matches(file)
@@ -179,7 +186,8 @@ internal object ClipboardImages {
         val key = "${source.key}:${width}x$height"
         val token = key + "#" + System.identityHashCode(view)
         view.tag = token
-        cache.get(key)?.let {
+        (cache.get(key) ?: shown[key]?.get()?.also { cache.put(key, it) })?.let {
+            shown[key] = WeakReference(it)
             if (view.tag == token) view.setImageBitmap(it)
             return
         }
@@ -188,7 +196,13 @@ internal object ClipboardImages {
         val topOnly = (view as? RoundedThumbnailView)?.cropTop == true
         thumbs.execute {
             val bitmap = cache.get(key) ?: decode(app, source, width, height, topOnly)?.also { cache.put(key, it) }
-            main.post { if (view.tag == token && bitmap != null) view.setImageBitmap(bitmap) }
+            main.post {
+                if (view.tag == token && bitmap != null) {
+                    shown.values.removeAll { it.get() == null }
+                    shown[key] = WeakReference(bitmap)
+                    view.setImageBitmap(bitmap)
+                }
+            }
         }
     }
 

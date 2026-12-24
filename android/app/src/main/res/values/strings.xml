@@ -39,6 +39,8 @@
     <string name="speech_model_more">More options for %1$s</string>
     <string name="speech_model_rename">Rename</string>
     <string name="speech_model_delete">Delete</string>
+    <string name="speech_model_delete_named">Delete %1$s</string>
+    <string name="speech_models_add_old_processor">This phone’s processor is too old to add models.</string>
     <string name="speech_model_save">Save</string>
     <string name="speech_model_rename_title">Rename model</string>
     <string name="speech_model_delete_title">Delete model?</string>
@@ -47,10 +49,11 @@
 
     <!-- Home -->
     <string name="home_ready">Ready</string>
-    <string name="home_no_model">Download a speech model to dictate</string>
+    <string name="home_get_model">Get a speech model</string>
+    <string name="home_show_progress">Show progress</string>
     <string name="home_model_downloading">Downloading the speech model, %1$d%%</string>
     <string name="home_model_waiting_wifi">Waiting for Wi-Fi to download the speech model</string>
-    <string name="home_model_failed">The speech model download failed. Tap to try again.</string>
+    <string name="home_model_failed">The speech model download failed. Tap to see why.</string>
     <string name="home_ready_downloading">Ready, speech model at %1$d%%</string>
     <plurals name="home_finish_setup">
         <item quantity="one">Finish setup: %d step</item>
@@ -82,7 +85,7 @@
     <string name="dictation_spoken_punctuation_detail">Say “comma” or “question mark”</string>
     <!-- The Dictation page's Edit by voice switch: editing by voice, whole dictations only (VoiceCommands). -->
     <string name="dictation_voice_edit">Edit by voice</string>
-    <string name="dictation_voice_edit_detail">Say only “delete the last word”, “undo that” or “select all”</string>
+    <string name="dictation_voice_edit_detail">In English or French dictation, say only “delete the last word”, “undo that” or “select all”</string>
     <string name="dictation_noise_reduction">Noise reduction</string>
     <string name="dictation_noise_reduction_detail">Softens wind and loud background noise</string>
     <string name="auto_stop_off">Off</string>
@@ -94,6 +97,7 @@
     <string name="settings_clean_detail">Removes ums, repeats and words you take back</string>
     <string name="settings_clean_unavailable">Available for English, French, Spanish, German and Norwegian</string>
     <string name="dictation_vocabulary_hint">One name or term per line</string>
+    <string name="dictation_vocabulary_left_out">Some entries are not kept: 2 to 64 characters each, 100 at most.</string>
     <string name="settings_keyboard_layout">Layout</string>
     <string name="settings_layout_follows">Follows dictation (%1$s)</string>
     <string name="settings_layout_automatic_detail">Follows your dictation language</string>
@@ -141,7 +145,7 @@
     <string name="settings_privacy_dictionary">An unknown word you keep as you typed it joins Android’s own list. You can delete it there.</string>
     <string name="settings_privacy_names">The names and terms you write on the My words page, so Hox spells them your way when you dictate. You edit them there.</string>
     <string name="settings_privacy_replacements">The word replacements you add on the My words page. Hox writes these instead of the words it hears. You edit them there.</string>
-    <string name="settings_privacy_signature">The signature line you choose on the Dictation page, added after each dictation. You turn it off or edit it there.</string>
+    <string name="settings_privacy_signature">The signature line you choose under Dictation, added after each dictation. You turn it off or edit it there.</string>
     <string name="pinned_emoji">Pinned emoji</string>
     <string name="settings_privacy_pinned_emoji">The emoji you pin in the row above the emoji panel’s grid. Hold one there to unpin it.</string>
     <string name="settings_privacy_speech_requests">“Let other apps dictate with Hox” dictates on this phone when another app asks for voice input, and gives the text to that app, which handles it under its own policy. Hox keeps no recording or copy.</string>
@@ -182,8 +186,8 @@
     <string name="number_row_detail">Shows the digits 1 to 0 above the letters</string>
     <string name="smart_quotes">Smart quotes</string>
     <string name="smart_quotes_detail">Types ’ ‘ “ ” for \' and \"</string>
-    <string name="late_correction">Fix earlier words</string>
-    <string name="late_correction_detail">English and French: the next word can fix the one before</string>
+    <string name="late_correction" translatable="false">Type</string>
+    <string name="late_correction_detail">Fixes earlier words while you type the next ones, in English and French</string>
     <!-- Labs › Keyboard › Hold space: one choice for what a still hold of the space bar does. -->
     <string name="theme">Theme</string>
     <string name="theme_system">Same as phone</string>
@@ -210,6 +214,7 @@
     <string name="delete_words">Delete words when held</string>
     <string name="delete_words_detail">Holding Delete removes whole words, faster the longer you hold</string>
     <string name="clipboard_history">Clipboard history</string>
+    <string name="clipboard_history_off_confirm">Turn off and delete all saved items? Pinned items go too.</string>
     <string name="clipboard_history_detail">Keeps recent copied text and images on this phone. Screenshots need “Offer a new screenshot”</string>
     <string name="offer_copied">Offer what I just copied</string>
     <string name="offer_screenshot">Offer a new screenshot</string>
@@ -306,6 +311,7 @@
     <string name="link_open_drive">Open in Drive</string>
     <string name="link_problem_title">The download did not finish</string>
     <string name="link_problem_detail">Check the connection and try again.</string>
+    <string name="link_not_model_detail">This link does not give a model file. Paste the direct link of the model file.</string>
     <string name="link_too_large_title">The file is too large</string>
     <string name="link_too_large_detail">Hox downloads speech models up to 4 GB.</string>
     <string name="custom_model_import_detail">Drive files can be chosen here in Android’s file picker.</string>
@@ -515,12 +521,11 @@
     <string name="password_manager_none">None</string>
     <string name="password_manager_service_detail">In Chrome, open Settings, Autofill services, then Autofill using another service.</string>
     <string name="publisher_update_available">Hox %1$s is available</string>
-    <string name="publisher_update_size_build">Build %1$s, %2$s</string>
     <string name="publisher_update_download">Download update</string>
-    <string name="publisher_update_downloading">Downloading %1$s of %2$s</string>
     <string name="publisher_update_install">Install update</string>
     <string name="publisher_update_website">Get it from the website</string>
     <string name="publisher_update_download_failed">The update could not be downloaded.</string>
+    <string name="publisher_update_no_space">Not enough storage for the update.</string>
     <string name="publisher_update_try_again">Try again</string>
     <string name="publisher_update_checking">Checking…</string>
     <string name="publisher_update_current">Up to date</string>
@@ -531,7 +536,6 @@
     <string name="model_update_available">Mox %1$s is available</string>
     <string name="model_update_size">%1$s to download</string>
     <string name="model_update_download">Download model</string>
-    <string name="model_update_downloading">Downloading %1$s of %2$s</string>
     <string name="model_update_validating">Checking the new model…</string>
     <string name="model_update_ready">Mox is ready</string>
     <string name="model_update_failed">The model update failed.</string>

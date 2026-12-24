@@ -1,3 +1,28 @@
+# 0.3.25
+[New]
+- Voici Type : un petit modèle qui corrige les mots d'avant pendant que vous tapez les suivants, en français et en anglais. C'est un téléchargement facultatif de 50 Mo, qui marche ensuite hors ligne. Vous pouvez le désactiver ou le supprimer dans Clavier, Plus d'options.
+- Mox et Type au choix : l'installation demande lesquels vous voulez, et chacun se désactive ensuite.
+- Configuration en cinq étapes : elle montre le vrai clavier, et une nouvelle page Configuration dans À propos et aide permet de changer chaque choix plus tard.
+- Recherche d'emoji étendue : les mots allemands, espagnols, italiens, norvégiens et turcs trouvent aussi des emoji.
+- Maintenez la barre d'espace et montez ou descendez pour changer de ligne dans un texte long.
+- Après un échec de transcription, un appui réessaie avec le même enregistrement. Un enregistrement de plus de 10 secondes que vous avez jeté peut être repris pendant quelques secondes.
+[Better]
+- Les mots collés, comme lechat, sont séparés plus souvent.
+- Les mots tapés sans accent ou sans apostrophe montrent la bonne orthographe au-dessus des touches.
+- Les fautes courantes, comme aujourduin ou honettement, sont corrigées.
+- L'argot des messages, en français et en anglais, reste comme vous l'avez tapé.
+- Dans un champ de nom, les corrections sont proposées au-dessus des touches, jamais appliquées à votre place.
+- Les mises à jour montrent les nouveautés en quelques lignes, avec un seul bouton.
+- Les icônes du gestionnaire de mots de passe s'affichent en entier, et des mots apparaissent à côté dans les champs de nom.
+- Le clavier s'ouvre plus vite après une installation ou une mise à jour.
+[Fixed]
+- Un appui dans le texte pendant que le menu Hox est ouvert ramène les touches : les appuis suivants écrivent au lieu de changer des réglages.
+- Un numéro de téléphone copié s'affiche en entier sur son bouton, et un double appui dessus n'ouvre plus la page du micro.
+- Téléphone verrouillé, le clavier ne montre rien de copié et n'apprend rien.
+- Une mise à jour déjà téléchargée s'installe au lieu d'échouer à chaque essai, et un manque de place est indiqué.
+- Une dictée interrompue par une autre appli le dit, et quitter Hox pendant une dictée garde le texte.
+- La dictée n'ajoute ni majuscule ni point dans les champs d'adresse et d'e-mail, et garde les mots doublés voulus.
+
 # 0.3.24
 [New]
 - Corriger les mots d'avant : en français et en anglais, le mot que vous tapez peut corriger celui d'avant. Vous pouvez désactiver cette option dans Clavier, Plus d'options.

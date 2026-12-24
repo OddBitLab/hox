@@ -40,16 +40,12 @@ class SetupTryStepTest {
                     step = SetupStep.Try,
                     snapshot = SetupSnapshot(disclaimerAccepted = true, microphone = true,
                         keyboardEnabled = keyboardEnabled, keyboardChosen = keyboardChosen),
-                    selectedLayout = null,
-                    arabicLayout = false,
-                    photosDenied = false,
                     transfer = transfer,
                     partialMoxBytes = 0L,
                     canDictate = canDictate,
                     onBack = {},
                     accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = enableKeyboard, chooseKeyboard = chooseKeyboard, chooseLayout = {},
-                    requestPhotos = {},
+                    enableKeyboard = enableKeyboard, chooseKeyboard = chooseKeyboard,
                     downloadMox = downloadMox, mobileData = mobileData, cancelMox = cancelMox, done = {}, skip = {},
                 )
             }
@@ -96,7 +92,8 @@ class SetupTryStepTest {
             transfer = ModelImportJob.State.Copying(1L, ModelImportJob.Source.Link, "Mox",
                 106_573_465L, Mox.SIZE_BYTES),
             cancelMox = { cancelled = true })
-        compose.onNodeWithText("Dictation needs a speech model first.").assertIsDisplayed()
+        compose.onNodeWithText("The speech model is still downloading. You can dictate when it is ready.").assertIsDisplayed()
+        compose.onAllNodesWithText("Dictation needs a speech model first.").assertCountEquals(0)
         compose.onNodeWithText("Pause download").assertIsDisplayed()
         compose.onNodeWithTag("setup-primary").performClick()
         assertTrue("the primary action pauses the download", cancelled)

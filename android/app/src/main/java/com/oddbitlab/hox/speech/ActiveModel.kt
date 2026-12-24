@@ -1,5 +1,8 @@
 package com.oddbitlab.hox.speech
 
+import android.content.Context
+import com.oddbitlab.hox.R
+
 /** Which speech model a dictation effectively runs on, as the Speech models page shows it. */
 internal enum class SpeechModelKind { Custom, Parakeet, WhisperSmall, WhisperTiny }
 
@@ -29,6 +32,21 @@ internal fun activeSpeechModel(selectedCustomId: String?, fastEnglish: Boolean, 
 internal fun canDictateNow(customReady: Boolean, fastEnglish: Boolean, englishReady: Boolean,
                            smallReady: Boolean, tinyBundled: Boolean): Boolean =
     customReady || (fastEnglish && englishReady) || smallReady || tinyBundled
+
+/** [canDictateNow] for this phone, read now. Everything that records asks it before opening the microphone. */
+internal fun canDictateNow(context: Context): Boolean = canDictateNow(CustomModels.selected(context) != null,
+    SpeechPreferences(context).fastEnglish, ModelStore.english.installed(context) != null,
+    ModelStore.small.installed(context) != null, tinyBundled(context))
+
+/** What says why nothing can dictate: Mox switched off names where to turn it on, never a download. */
+internal fun noModelNote(context: Context): Int =
+    if (SpeechPreferences(context).mox) R.string.keyboard_hint_no_model else R.string.keyboard_hint_mox_off
+
+/** Whether this build carries the Whisper tiny asset (the slim build does not). */
+internal fun tinyBundled(context: Context) =
+    tinyBundledOverride ?: runCatching { context.assets.open("whisper-tiny.bin").close(); true }.getOrDefault(false)
+/** For tests only: whether Whisper tiny counts as bundled. */
+internal var tinyBundledOverride: Boolean? = null
 
 /** The existing settings a Speech models choice is mapped onto: the custom selection and Labs › Faster English
  * dictation's switch. A custom model keeps the switch as it is (decoding prefers the custom model either way, so

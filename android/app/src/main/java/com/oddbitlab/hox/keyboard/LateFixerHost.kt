@@ -10,6 +10,7 @@ import com.oddbitlab.hox.BuildConfig
 import com.oddbitlab.hox.problems.HexProblems
 import com.oddbitlab.hox.problems.ProblemArea
 import com.oddbitlab.hox.problems.ProblemLevel
+import com.oddbitlab.hox.speech.TypeModel
 import com.oddbitlab.hox.typing.FixerModel
 import com.oddbitlab.hox.typing.LateFixer
 import java.io.FileInputStream
@@ -25,27 +26,31 @@ internal fun lateFixerExecutor(idleMs: Long = 30_000): Executor =
         .apply { allowCoreThreadTimeOut(true) }
 
 /** The process's one late-correction model, so it and its error count outlive the keyboard service; null in a build
- * without the model. */
+ * that can't run it. The graphs are [TypeModel]'s downloaded files, the three tables are in the APK. */
 internal object LateFixerHost {
     private var fixer: LateFixer? = null
 
     fun get(context: Context): LateFixer? {
         if (!BuildConfig.FIXER) return null
-        fixer?.let { return it }
+        return fixer ?: create(context).also { fixer = it }
+    }
+
+    internal fun create(context: Context, thread: Executor = lateFixerExecutor()): LateFixer {
         val app = context.applicationContext
         val assets = app.assets
         val main = Handler(Looper.getMainLooper())
-        val thread = lateFixerExecutor()
+        TypeModel.refresh(app)
         return LateFixer(
             load = {
-                FixerModel.load({ name ->
-                    assets.openFd("${FixerModel.FOLDER}/$name").use { fd ->
-                        FileInputStream(fd.fileDescriptor).use {
-                            it.channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
-                        }
-                    }
-                }, { assets.open("${FixerModel.FOLDER}/$it").bufferedReader() })
+                // Hashed once, here off the main thread, before the first load: a bad file goes and nothing loads.
+                TypeModel.verified(app)?.let { (encoder, head) ->
+                    FixerModel.load({ name ->
+                        val file = if (name.startsWith("encoder")) encoder else head
+                        FileInputStream(file).use { it.channel.map(FileChannel.MapMode.READ_ONLY, 0, file.length()) }
+                    }, { assets.open("${FixerModel.FOLDER}/$it").bufferedReader() })
+                }
             },
+            available = { TypeModel.here },
             background = thread,
             main = { main.post(it) },
             later = { delay, task -> main.postDelayed(task, delay) },
@@ -53,6 +58,6 @@ internal object LateFixerHost {
             problem = { message, error -> HexProblems.record(app, ProblemArea.Suggestions, ProblemLevel.Error, message, error) },
             log = if (BuildConfig.DEBUG) { line -> Log.d("HexFixer", line) } else null,
             memory = { "pss_kb=${Debug.getPss()}" },
-        ).also { fixer = it }
+        )
     }
 }

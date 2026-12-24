@@ -56,10 +56,11 @@ internal class LocalSpeech(private val app: Context) : Recognizer {
     override fun prepare(options: SpeechOptions): Boolean {
         // This is already the transcription thread; installing only queues the typing packs elsewhere.
         SpeechWordFrequencies.install(app)
-        return SpeechModel.prepare(app, if (CustomModels.selected(app) != null) Engine.English else engineFor(options))
+        return SpeechModel.prepare(app, if (CustomModels.selected(app, options.mox) != null) Engine.English else engineFor(options),
+            options.mox)
     }
     override fun decode(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard {
-        val usesCustom = CustomModels.selected(app) != null
+        val usesCustom = CustomModels.selected(app, options.mox) != null
         val decoded = SpeechModel.decode(app, pcm, count, options, job)
         val note = when {
             decoded.lowMemory && noteDue("lowMemoryNoteDay") -> LOW_MEMORY_NOTE
@@ -71,8 +72,8 @@ internal class LocalSpeech(private val app: Context) : Recognizer {
     /** Imported models only: they write the same text in pieces (measured on joined recordings). The standard model's encoder
      * costs the same for a short piece as for a long one, so pieces would cost battery there. */
     override fun pieceModel(options: SpeechOptions) =
-        if (options.translate || !parakeetSupported()) null else CustomModels.selected(app)?.id
-    override fun pieceModelReady(options: SpeechOptions) = pieceModel(options) != null && SpeechModel.customReady(app)
+        if (options.translate || !parakeetSupported()) null else CustomModels.selected(app, options.mox)?.id
+    override fun pieceModelReady(options: SpeechOptions) = pieceModel(options) != null && SpeechModel.customReady(app, options.mox)
     override fun decodePiece(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long) =
         SpeechModel.decodePiece(app, pcm, count, options, job)
     override fun abort(job: Long) = SpeechModel.abort(job)
@@ -189,15 +190,15 @@ internal object SpeechModel {
     private var opened = 0L
 
     /** Whether the selected imported model is the session already open, so a speculative piece never pays a load. */
-    @Synchronized fun customReady(app: Context): Boolean {
-        val imported = CustomModels.selected(app) ?: return false
+    @Synchronized fun customReady(app: Context, moxOn: Boolean? = null): Boolean {
+        val imported = CustomModels.selected(app, moxOn) ?: return false
         return custom != 0L && customLoaded == imported.file(app).absolutePath
     }
 
-    @Synchronized fun prepare(app: Context, engine: Engine): Boolean {
+    @Synchronized fun prepare(app: Context, engine: Engine, moxOn: Boolean? = null): Boolean {
         val before = opened
         prepareModels(engine,
-            openFaster = { if (CustomModels.selected(app) != null) openCustom(app) else openEnglish(app) },
+            openFaster = { if (CustomModels.selected(app, moxOn) != null) openCustom(app, moxOn) else openEnglish(app) },
             loadStandard = { load(app); ensurePool(app) })
         keep(app)
         return opened != before
@@ -237,10 +238,10 @@ internal object SpeechModel {
         try {
             val before = opened
             decodeAt = 0L; decodeCpu = -1L; whisperRan = false; customTimings = null
-            val usesCustom = CustomModels.selected(app) != null
+            val usesCustom = CustomModels.selected(app, options.mox) != null
             val decoded = transcribe(if (usesCustom) Engine.English else engineFor(options), pcm, count, { job in abandoned },
                 english = { audio, n ->
-                    if (usesCustom) openCustom(app) ?: decodeCustom(app, audio, n, options, job)
+                    if (usesCustom) openCustom(app, options.mox) ?: decodeCustom(app, audio, n, options, job)
                     else openEnglish(app) ?: decodeEnglish(app, audio, n, options.recognitionHints, job)
                 },
                 standard = { audio, n -> decodeStandard(app, audio, n, options.languages.joinToString(",") { it.code }, options.translate,
@@ -266,10 +267,10 @@ internal object SpeechModel {
      * the whole recording to [decode], which does that once. */
     @Synchronized fun decodePiece(app: Context, pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard? {
         try {
-            if (CustomModels.selected(app) == null || job in abandoned) return null
+            if (CustomModels.selected(app, options.mox) == null || job in abandoned) return null
             val before = opened
             decodeAt = 0L; decodeCpu = -1L; whisperRan = false; customTimings = null
-            if (openCustom(app) != null) return null
+            if (openCustom(app, options.mox) != null) return null
             val result = decodeCustom(app, pcm, count, options, job)
             val ended = System.nanoTime()
             val processor = cpuMs().let { if (it < 0 || decodeCpu < 0) -1L else it - decodeCpu }
@@ -505,6 +506,12 @@ internal object SpeechModel {
         }
     }
 
+    /** Frees the model now, or once the dictations in progress have ended: Mox switched off counts from the next. */
+    fun releaseWhenIdle() {
+        synchronized(dictationStartLock) { if (dictating.get() > 0) releaseAfterDictation = true else releaseSoon() }
+    }
+    @Volatile private var releaseAfterDictation = false
+
     @Synchronized private fun release() {
         pending?.cancel(false); pending = null
         if (BuildConfig.DEBUG && (handle != 0L || english != 0L || custom != 0L)) Log.d("HoxModel", "speech model released")
@@ -586,8 +593,8 @@ internal object SpeechModel {
     }
 
     /** Opens the chosen custom cohere_v2 model, freeing every other model; null when it is ready, else why it can't run. */
-    private fun openCustom(app: Context): EnglishResult.Unavailable? {
-        val imported = CustomModels.selected(app) ?: return EnglishResult.Unavailable(Unready.NoFile)
+    private fun openCustom(app: Context, moxOn: Boolean?): EnglishResult.Unavailable? {
+        val imported = CustomModels.selected(app, moxOn) ?: return EnglishResult.Unavailable(Unready.NoFile)
         if (!parakeetSupported()) return oldProcessor(app, "custom_processor_unsupported")
         val file = imported.file(app)
         if (!file.isFile || file.length() != imported.size) {
@@ -708,7 +715,10 @@ internal object SpeechModel {
         val left = dictating.updateAndGet { if (it > 0) it - 1 else 0 }
         if (left != 0) return
         keepGeneration.incrementAndGet()
-        timer.execute { runCatching { keep(app) } }
+        if (releaseAfterDictation) {
+            releaseAfterDictation = false
+            releaseSoon()
+        } else timer.execute { runCatching { keep(app) } }
     }
 
     /** The dictations in progress, for tests. */

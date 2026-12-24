@@ -12,7 +12,7 @@ class SetupReentryTest {
 
     private fun finishedExceptMicrophoneSkipped() = SetupSnapshot(
         disclaimerAccepted = true,
-        manualDone = setOf(SetupStep.KeyboardLayout, SetupStep.PhotosClipboard, SetupStep.Try),
+        manualDone = setOf(SetupStep.Try),
         skipped = setOf(SetupStep.Microphone, SetupStep.Mox),
         microphone = false,
         keyboardEnabled = true,
@@ -46,14 +46,14 @@ class SetupReentryTest {
     }
 
     @Test fun aSkippedManualStepStaysSkippedOnReentry() {
-        // Skipping the layout, photos or Try step was a real choice: a re-entry does not land there.
+        // Skipping the Try step was a real choice: a re-entry does not land there.
         val state = SetupSnapshot(
             disclaimerAccepted = true,
             microphone = true,
             keyboardEnabled = true,
             keyboardChosen = true,
             moxInstalled = true,
-            skipped = setOf(SetupStep.KeyboardLayout, SetupStep.PhotosClipboard, SetupStep.Try),
+            skipped = setOf(SetupStep.Try),
         )
         assertNull(state.firstUnfinished)
         assertNull(state.firstUnfinishedOnReentry)

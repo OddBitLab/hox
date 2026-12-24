@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Mox and Type, each a download and a switch. -->
+    <string name="keyboard_hint_mox_off">Mox er av. Slå det på i Hox, Diktering, Talemodell.</string>
+    <string name="home_mox_off">Mox er av</string>
+    <string name="home_turn_on_mox">Slå på Mox</string>
+    <string name="mox_switch">Bruk Mox</string>
+    <string name="mox_switch_detail">Når det er av, brukes ikke Mox. Ingenting slettes.</string>
+    <string name="setup_mox_line">Gjør det du sier om til tekst.</string>
+    <string name="models_download_size">Last ned (%1$s)</string>
+    <string name="type_queued">Venter på den andre nedlastingen</string>
+    <string name="type_ready">Type er klart på denne telefonen.</string>
+    <string name="setup_try_type_detail">Trykk på boksen og skriv noen ord.</string>
+    <string name="setup_try_type_hint">Skriv noe</string>
+</resources>

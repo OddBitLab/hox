@@ -29,6 +29,14 @@ class InputRestartPortTest {
         }
     }
 
+    @Test fun theKeysOutliveARestartOfTheirOwnBoxOnly() {
+        assertTrue(InputRestart.keys(sameInput(), fieldId = 7))
+        assertFalse(InputRestart.keys(sameInput(previousFieldId = 8), fieldId = 7))
+        assertFalse(InputRestart.keys(sameInput(secure = true), fieldId = 7))
+        assertFalse(InputRestart.keys(sameInput(restarting = false), fieldId = 7))
+        for (id in listOf(-1, 0)) assertFalse(InputRestart.keys(sameInput(fieldId = id, previousFieldId = id), fieldId = id))
+    }
+
     @Test fun theSameInputCheckRejectsEveryIdentityDifference() {
         assertFalse(sameInput(restarting = false))
         assertFalse(sameInput(inField = false))

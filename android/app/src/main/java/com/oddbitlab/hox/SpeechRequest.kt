@@ -26,6 +26,8 @@ import com.oddbitlab.hox.speech.MicCapture
 import com.oddbitlab.hox.speech.OfflineScreen
 import com.oddbitlab.hox.speech.SpeechPhase
 import com.oddbitlab.hox.speech.SpeechPreferences
+import com.oddbitlab.hox.speech.canDictateNow
+import com.oddbitlab.hox.speech.noModelNote
 import com.oddbitlab.hox.speech.keepAwake
 
 /** Labs › Keyboard › Answer apps' speech requests: Hox answers Android's standard speech request
@@ -125,7 +127,8 @@ class SpeechRequestActivity : Activity(), OfflineScreen {
             granted -> {
                 if (setupPrefs.getBoolean("asked", false)) setupPrefs.edit().remove("asked").apply()
                 micNeedsSettings = false
-                capture.start(speech.options(null))
+                if (canDictateNow(this)) capture.start(speech.options(null))
+                else bar.status(SpeechPhase.Idle, getString(noModelNote(this)))
             }
             micNeedsSettings -> {
                 openingSettings = true

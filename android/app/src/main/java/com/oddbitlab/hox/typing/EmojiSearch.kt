@@ -3,8 +3,7 @@ package com.oddbitlab.hox.typing
 /** Labs › Keyboard › Emoji search: the emoji panel's search over each emoji's name and keywords, as the
  * iPhone panel's (EmojiLibrary.search), from the generated assets ("emoji<TAB>name words|keywords", in the
  * iPhone catalog's order). Nothing typed into it is kept. The English asset's words are pre-folded; the
- * French one keeps its accents and œ, which [parse] folds for matching while [name] keeps them for
- * TalkBack. */
+ * others keep their accents, which [parse] folds for matching while [name] keeps them for TalkBack. */
 internal class EmojiSearch private constructor(private val emoji: List<String>, private val names: List<List<String>>,
                                                private val searchNames: List<List<String>>,
                                                private val keywords: List<List<String>>) {
@@ -56,6 +55,10 @@ internal class EmojiSearch private constructor(private val emoji: List<String>, 
     companion object {
         const val ASSET = "emoji/search-en.txt"
         const val ASSET_FR = "emoji/search-fr.txt"
+        /** The languages with an index beside English's, by layout code. */
+        val LANGUAGES = setOf("de", "es", "fr", "it", "nb", "tr")
+
+        fun asset(language: String) = "emoji/search-$language.txt"
 
         /** The emoji people send most, roughly (iPhone Hox's EmojiSuggester.defaults): before you have used any they
          * lead an empty search, and among equal matches they rank as half your most used. */

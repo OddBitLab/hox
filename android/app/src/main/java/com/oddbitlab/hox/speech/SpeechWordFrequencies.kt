@@ -18,8 +18,9 @@ internal object SpeechWordFrequencies {
     private val frequencies = ConcurrentHashMap<String, WordFrequency>()
     private val queued = ConcurrentHashMap.newKeySet<String>()
     private val failed = ConcurrentHashMap.newKeySet<String>()
+    // Normal priority: it holds a typing model's lock while opening it, and the keyboard may be waiting for it.
     private val worker = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "Hox speech frequencies").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+        Thread(runnable, "Hox speech frequencies").apply { isDaemon = true }
     }
 
     private class Source(val assets: AssetManager, val extractRoot: File)

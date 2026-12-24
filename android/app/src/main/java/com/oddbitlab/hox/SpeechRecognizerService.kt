@@ -19,6 +19,7 @@ import com.oddbitlab.hox.speech.MicCapture
 import com.oddbitlab.hox.speech.SpeechEnd
 import com.oddbitlab.hox.speech.SpeechPhase
 import com.oddbitlab.hox.speech.SpeechPreferences
+import com.oddbitlab.hox.speech.canDictateNow
 
 /** Labs › Dictation › Speech recognizer for apps: Hox answers apps that use Android's `SpeechRecognizer` with
  * [HexRecognitionService]. The lab is that service's enabled state, off in the manifest: while it is off Android never
@@ -90,6 +91,8 @@ class HexRecognitionService : RecognitionService() {
                 callback.send { it.error(SpeechRecognizer.ERROR_RECOGNIZER_BUSY) }
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
                 callback.send { it.error(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) }
+            // No speech model on the phone yet: the error a failed dictation gives, without opening the microphone.
+            !canDictateNow(this) -> callback.send { it.error(SpeechRecognizer.ERROR_CLIENT) }
             else -> {
                 listener = callback
                 ready = false

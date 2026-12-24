@@ -33,6 +33,8 @@
     <string name="keyboard_cancel_dictation">取消听写</string>
     <string name="keyboard_finish_dictation">完成听写</string>
     <string name="keyboard_undo_dictation">撤销听写</string>
+    <string name="keyboard_retry">无法转录，点按即可重试</string>
+    <string name="keyboard_discarded">听写已丢弃，点按即可撤销</string>
     <string name="keyboard_kept">插入听写</string>
     <string name="keyboard_kept_discard">丢弃听写</string>
     <string name="keyboard_doubtful">不确定是否听清，点按即可插入</string>
@@ -102,7 +104,7 @@
     <string name="keyboard_text_not_accepted">此应用不接受在此处插入文本</string>
     <string name="keyboard_screenshot_offer">粘贴最近的屏幕截图</string>
     <plurals name="keyboard_clipboard_clear_confirm">
-        <item quantity="other">要清除 %1$d 条复制的文字吗？已固定的会保留。</item>
+        <item quantity="other">要清除 %1$d 项复制内容吗？已固定的会保留。</item>
     </plurals>
     <string name="keyboard_clipboard_pin">固定</string>
     <string name="keyboard_clipboard_pin_limit">最多固定20条。请先取消固定一条。</string>

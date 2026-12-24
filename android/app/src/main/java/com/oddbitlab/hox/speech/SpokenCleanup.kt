@@ -82,6 +82,15 @@ internal object SpokenCleanup {
     private fun bare(s: String) = s.trimStart { it in open }.trimEnd { it in close }.lowercase(Locale.ROOT)
     private fun end(s: String) = s.trimEnd { it in "\"”»)" }.lastOrNull() in listOf('.', '!', '?', '…')
     private fun pause(s: String) = s.lastOrNull() in listOf(',', ';', ':')
+    /** Whether a verb taking the particle at [i] is within the four words before it, with no mark between. */
+    private fun followsItsVerb(words: List<String>, i: Int): Boolean {
+        val verbs = particleVerbs[bare(words[i])] ?: return false
+        for (j in i - 1 downTo maxOf(0, i - 4)) {
+            if (words[j].lastOrNull()?.let { it in close } == true) return false
+            if (bare(words[j]) in verbs) return true
+        }
+        return false
+    }
     // An answer may repeat its own cue ("Oh, no, no"), so cues also lead the one after them.
     private val answerLeads = setOf("oh", "ah", "euh", "actually", "no", "non")
     private val englishAnswers = setOf(listOf("no"), listOf("oh", "no"), listOf("actually", "no"), listOf("no", "actually"))
@@ -125,8 +134,32 @@ internal object SpokenCleanup {
         return key in englishTenNumberWords || englishTenNumberWords.any { key.startsWith("$it-") }
     }
     // Words a speaker repeats by stumbling ("I I think", "We, we need"); "that that" and "had had" are English.
-    private val repeatable = ("i we you he she they it my your our their his her the a an to of in on at by for with from and but let's i'm it's we're you're " +
+    // "her her" is not among them: "I gave her her keys" says both.
+    private val repeatable = ("i we you he she they it my your our their his the a an to of in on at by for with from and but let's i'm it's we're you're " +
         "they're there's i'll we'll you'll i'd we'd i've we've he's she's he'll she'll he'd she'd they'll they'd they've").split(' ').toSet()
+    // Verbs that take the particle, so the second one opens what follows: "turn the light on on Monday".
+    private val particleVerbs = mapOf(
+        "in" to "log logs logged logging sign signs signed signing check checks checked checking come comes came coming " +
+            "fill fills filled filling drop drops dropped dropping plug plugs plugged plugging move moves moved moving " +
+            "hand hands handed handing turn turns turned turning stay stays stayed staying get gets got getting " +
+            "tune tunes tuned zoom zooms zoomed call calls called calling bring brings brought bringing let lets " +
+            "send sends sent sending put puts putting pop pops popped break breaks broke join joins joined " +
+            "sleep sleeps slept go goes went going",
+        "on" to "turn turns turned turning switch switches switched switching log logs logged logging sign signs signed " +
+            "put puts putting hold holds held carry carries carried come comes came coming keep keeps kept keeping " +
+            "move moves moved moving try tries tried trying hang hangs hung count counts counted depend depends " +
+            "leave leaves left leaving work works worked working get gets got getting go goes went going",
+        "for" to "look looks looked looking wait waits waited waiting ask asks asked asking pay pays paid paying " +
+            "care cares cared apply applies applied applying stand stands stood vote votes voted go goes went going " +
+            "call calls called calling search searches searched searching hope hopes hoped hoping " +
+            "prepare prepares prepared preparing thank thanks thanked",
+        "to" to "talk talks talked talking speak speaks spoke speaking listen listens listened listening refer refers " +
+            "referred log logs logged sign signs signed come comes came coming",
+        "with" to "deal deals dealt dealing come comes came coming agree agrees agreed put puts putting work works " +
+            "worked working help helps helped helping stay stays stayed staying live lives lived living",
+        "at" to "look looks looked looking stare stares stared staring laugh laughs laughed laughing work works worked " +
+            "working arrive arrives arrived point points pointed pointing smile smiles smiled shout shouts shouted",
+    ).mapValues { it.value.split(' ').toSet() }
     // Words that leave a repeated phrase unfinished even across a comma: "at the, at the corner",
     // "I was, I was going". "I know, I know" and "come on, come on" are said on purpose.
     private val unfinishedPhraseEnds = ("the a an my your our their his her this to of by for with from at and but or if when because " +
@@ -1313,7 +1346,7 @@ internal object SpokenCleanup {
                         (0 until n-1).none { words[i+it].lastOrNull()?.let { c -> c in close } == true || words[i+n+it].lastOrNull()?.let { c -> c in close } == true } &&
                         (0 until n).none { words[i+it].firstOrNull()?.let { c -> c in open } == true || words[i+n+it].firstOrNull()?.let { c -> c in open } == true } &&
                         words[i+n-1].let { it.lastOrNull()?.let { c -> c in close } != true || it.endsWith(',') } &&
-                        (n > 1 || bare(words[i]) in repeatable) &&
+                        (n > 1 || bare(words[i]) in repeatable && !followsItsVerb(words, i)) &&
                         (0 until n).none { saysNumber(words[i+it]) } &&
                         !(n > 1 && words[i+n-1].endsWith(',') && (bare(words[i+n-1]) !in unfinishedPhraseEnds || bare(words[i]) == "thank" ||
                             words[i+2*n-1].lastOrNull()?.let { c -> c in close } == true))

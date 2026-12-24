@@ -101,6 +101,7 @@ internal object ModelUpdateJob {
                     result.part.delete()
                     mutableState.value = State.Failed
                     finishWorker()
+                    ModelStorage.transferEnded(app)
                     return
                 }
                 mutableState.value = State.Validating
@@ -109,7 +110,7 @@ internal object ModelUpdateJob {
                     result.part.delete()
                     mutableState.value = State.Failed
                 } else if (trial != null && trialOutcome(trial.text, trial.wallMs)) {
-                    val previous = CustomModels.selected(app)?.id
+                    val previous = CustomModels.chosen(app)?.id
                     when (val installed = CustomModels.install(app, result.part, result.info, Mox.DISPLAY_NAME,
                         result.size, result.sha256, select = true)) {
                         is ImportResult.Imported -> {
@@ -130,6 +131,7 @@ internal object ModelUpdateJob {
             LinkDownloadResult.Cancelled -> mutableState.value = State.Cancelled
         }
         finishWorker()
+        ModelStorage.transferEnded(app)
     }
 
     /** The validation contract, kept pure enough to test without native code. */
@@ -149,11 +151,13 @@ internal object ModelUpdateJob {
             is ImportResult.Imported -> mutableState.value = State.Idle
             else -> mutableState.value = State.Failed
         }
+        ModelStorage.transferEnded(context)
     }
 
-    @Synchronized fun discardFailedFile() {
+    @Synchronized fun discardFailedFile(context: Context) {
         (mutableState.value as? State.ValidationFailed)?.part?.delete()
         mutableState.value = State.Idle
+        ModelStorage.transferEnded(context)
     }
 
     @Synchronized fun cancel() {

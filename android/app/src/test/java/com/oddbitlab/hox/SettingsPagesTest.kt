@@ -14,6 +14,7 @@ import com.oddbitlab.hox.speech.ModelStore
 import com.oddbitlab.hox.speech.SpeechPreferences
 import com.oddbitlab.hox.speech.SpeechPhase
 import com.oddbitlab.hox.typing.TypingPreferences
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -84,10 +85,20 @@ class SettingsPagesTest {
         noneRemoved()
     }
 
+    private val dictationGroup = arrayOf("Sounds", "Signature", "Hox key on the left", "Small voice bar",
+        "Quick Settings tile", "Let other apps dictate with Hox")
+
     @Test fun dictationRows() {
         open("Dictation")
         rows("Speech model", "Language", "Style", "Clean up what I say", "Say the punctuation",
             "Noise reduction", "Learn from my fixes")
+        rows(*dictationGroup)
+        // The page title plus the heading of the group at its end.
+        rowsWithCounts("Dictation" to 2)
+        // At the end of the page, in this order.
+        val tops = (listOf("Learn from my fixes") + dictationGroup)
+            .map { compose.onNodeWithText(it).fetchSemanticsNode().positionInRoot.y }
+        assertEquals(tops.sorted(), tops)
         noneRemoved()
     }
 
@@ -108,7 +119,7 @@ class SettingsPagesTest {
 
     @Test fun aboutHelpRows() {
         open("AboutHelp")
-        rows("Updates", "Check", "What’s new", "Run setup again", "Report a problem",
+        rows("Updates", "Check", "What’s new", "Setup", "Report a problem",
             "What Hox keeps", "Licences")
         noneRemoved()
     }
@@ -116,9 +127,9 @@ class SettingsPagesTest {
     @Test fun moreOptionsRows() {
         open("MoreOptions")
         rows("Typing", "Hold the space bar", "Hold time", "Delete words when held", "Smart quotes",
-            "Fix earlier words", "Suggest swear words", "Emoji extras", "Physical keyboard",
-            "Dictation", "Sounds", "Signature", "Hox key on the left", "Small voice bar",
-            "Quick Settings tile", "Let other apps dictate with Hox")
+            "Type", "Suggest swear words", "Emoji extras", "Physical keyboard")
+        // This group is on the Dictation page.
+        (dictationGroup + "Dictation").forEach { compose.onNodeWithText(it).assertDoesNotExist() }
         // The toggle plus the service chooser row that only shows while it is on.
         rows("Password manager", "Choose the manager")
         noneRemoved()
@@ -223,7 +234,14 @@ class SettingsPagesTest {
         open("Holds")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
-        rows("Small voice bar", "Hold the space bar")
+        rows("Hold time", "Hold the space bar")
+
+        for (page in listOf("Sounds", "Signature", "VoiceBar")) {
+            open(page)
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.waitForIdle()
+            rows("Speech model", "Small voice bar")
+        }
 
         open("Language")
         compose.onNodeWithContentDescription("Back").performClick()

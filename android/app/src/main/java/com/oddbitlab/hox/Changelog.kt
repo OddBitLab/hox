@@ -1,6 +1,7 @@
 package com.oddbitlab.hox
 
 import android.content.Context
+import com.oddbitlab.hox.update.LocalizedChanges
 import java.util.Locale
 
 internal enum class ChangeSection(val wire: String) {
@@ -10,8 +11,10 @@ internal enum class ChangeSection(val wire: String) {
     }
 }
 
-internal data class ChangelogEntry(val version: String, val sections: Map<ChangeSection, List<String>>) {
-    val empty get() = sections.values.all { it.isEmpty() }
+/** [other] holds the sections of a coming version that this one has no name for, under the names they came with. */
+internal data class ChangelogEntry(val version: String, val sections: Map<ChangeSection, List<String>>,
+                                   val other: Map<String, List<String>> = emptyMap()) {
+    val empty get() = sections.values.all { it.isEmpty() } && other.values.all { it.isEmpty() }
 
     /** Whether this entry is the running version's: a suffix after the first "-" (test, preview) is ignored,
      * so "0.3.23-test" finds the "0.3.23" entry. */
@@ -44,6 +47,15 @@ internal fun parseChangelog(text: String): List<ChangelogEntry> {
     }
     finish()
     return entries.filter { it.version.isNotEmpty() }
+}
+
+/** The changes an update brings, as an entry like the bundled ones. */
+internal fun comingEntry(version: String, changes: LocalizedChanges,
+                         french: Boolean = Locale.getDefault().language == Locale.FRENCH.language): ChangelogEntry {
+    val all = if (french) changes.fr else changes.en
+    return ChangelogEntry(version,
+        ChangeSection.entries.mapNotNull { section -> all[section.wire]?.let { section to it } }.toMap(),
+        all.filterKeys { ChangeSection.named(it) == null })
 }
 
 internal object Changelog {

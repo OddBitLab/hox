@@ -8,6 +8,7 @@
     <string name="clipboard_in_passwords">Afficher le presse-papiers dans les champs de mot de passe</string>
     <string name="clipboard_in_passwords_detail">Permet de coller vos éléments enregistrés dans un champ de mot de passe. Les mots de passe et éléments sensibles ne sont jamais enregistrés.</string>
     <string name="clipboard_history">Historique du presse-papiers</string>
+    <string name="clipboard_history_off_confirm">Désactiver et supprimer tous les éléments gardés ? Les épinglés aussi.</string>
     <string name="clipboard_history_detail">Garde les textes et images récemment copiés sur ce téléphone. Les captures demandent « Proposer une nouvelle capture »</string>
     <string name="clipboard_retention">Garder les éléments copiés</string>
     <string name="clipboard_retention_detail">Hox garde les 20 textes et 10 images les plus récents. Les éléments épinglés restent jusqu’à ce que vous les désépingliez ou les supprimiez.</string>
@@ -33,7 +34,7 @@
     <string name="full_keyboard">Clavier complet</string>
     <string name="voice_only">Clavier vocal</string>
     <string name="back">Retour</string>
-    <string name="setup_settings">Réglages</string>
+    <string name="setup_settings">Paramètres</string>
     <string name="model_title">Modèle vocal</string>
     <string name="model_none_yet">Pas encore de modèle</string>
     <string name="model_ready">Fonctionne sur ce téléphone, même hors ligne</string>
@@ -53,10 +54,11 @@
     <string name="speech_model_whisper_tiny">Whisper tiny (intégré)</string>
     <string name="speech_model_tiny_note">Utilisé quand Whisper small n’est pas téléchargé</string>
     <string name="home_ready">Prêt</string>
-    <string name="home_no_model">Téléchargez un modèle vocal pour dicter</string>
+    <string name="home_get_model">Obtenir un modèle vocal</string>
+    <string name="home_show_progress">Voir la progression</string>
     <string name="home_model_downloading">Téléchargement du modèle vocal, %1$d&#160;%%</string>
     <string name="home_model_waiting_wifi">En attente du Wi-Fi pour télécharger le modèle vocal</string>
-    <string name="home_model_failed">Le téléchargement du modèle vocal a échoué. Touchez pour réessayer.</string>
+    <string name="home_model_failed">Le téléchargement du modèle vocal a échoué. Touchez pour voir pourquoi.</string>
     <string name="home_ready_downloading">Prêt, modèle vocal à %1$d&#160;%%</string>
     <plurals name="home_finish_setup">
         <item quantity="one">Terminer la configuration&#160;: %d étape</item>
@@ -85,7 +87,7 @@
     <string name="dictation_spoken_punctuation">Dicter la ponctuation</string>
     <string name="dictation_spoken_punctuation_detail">Dites « virgule » ou « point d’interrogation »</string>
     <string name="dictation_voice_edit">Modifier par la voix</string>
-    <string name="dictation_voice_edit_detail">Dites seulement « efface le dernier mot », « annule ça » ou « tout sélectionner »</string>
+    <string name="dictation_voice_edit_detail">En dictée en français ou en anglais, dites seulement « efface le dernier mot », « annule ça » ou « tout sélectionner »</string>
     <string name="dictation_noise_reduction">Réduction du bruit</string>
     <string name="dictation_noise_reduction_detail">Atténue le vent et les bruits de fond forts</string>
     <string name="auto_stop_off">Désactivé</string>
@@ -96,6 +98,7 @@
     <string name="settings_clean">Nettoyer ce que je dis</string>
     <string name="settings_clean_detail">Supprime les euh, les répétitions et les mots repris</string>
     <string name="dictation_vocabulary_hint">Un nom ou terme par ligne</string>
+    <string name="dictation_vocabulary_left_out">Certaines entrées ne sont pas gardées&#160;: 2 à 64 caractères chacune, 100 au maximum.</string>
     <string name="settings_keyboard_layout">Disposition</string>
     <string name="settings_layout_follows">Suit la dictée (%1$s)</string>
     <string name="settings_layout_automatic_detail">Suit votre langue de dictée</string>
@@ -143,7 +146,7 @@
     <string name="settings_privacy_dictionary">Un mot inconnu que vous gardez tel quel rejoint la liste d’Android. Vous pouvez l’y supprimer.</string>
     <string name="settings_privacy_names">Les noms et termes écrits dans Mes mots, pour que Hox les orthographie à votre façon quand vous dictez. Vous les modifiez dans Mes mots.</string>
     <string name="settings_privacy_replacements">Vos remplacements dans Mes mots. Hox écrit ceux-ci à la place des mots entendus. Vous les modifiez dans Mes mots.</string>
-    <string name="settings_privacy_signature">La ligne de signature choisie dans Dictée, ajoutée après chaque dictée. Vous la désactivez ou la modifiez dans Dictée.</string>
+    <string name="settings_privacy_signature">La ligne de signature choisie dans Dictée, ajoutée après chaque dictée. Vous la désactivez ou la modifiez au même endroit.</string>
     <string name="pinned_emoji">Emoji épinglés</string>
     <string name="settings_privacy_pinned_emoji">Les emoji que vous épinglez dans la ligne au-dessus du panneau d’emoji. Maintenez-en un pour le désépingler.</string>
     <string name="settings_privacy_speech_requests">« Laisser les autres applis dicter avec Hox » dicte sur ce téléphone quand une autre app demande une saisie vocale et donne le texte à cette app, qui le traite selon ses propres règles. Hox ne garde ni enregistrement ni copie.</string>
@@ -173,8 +176,7 @@
     <string name="number_row_detail">Affiche les chiffres 1 à 0 au-dessus des lettres</string>
     <string name="smart_quotes">Guillemets typographiques</string>
     <string name="smart_quotes_detail">Écrit ’ ‘ “ ” pour \' et \"</string>
-    <string name="late_correction">Corriger les mots d\'avant</string>
-    <string name="late_correction_detail">Anglais et français : le mot suivant peut corriger le précédent</string>
+    <string name="late_correction_detail">Corrige les mots d’avant pendant que vous tapez les suivants, en anglais et en français</string>
     <string name="hold_delay">Durée d’appui</string>
     <string name="hold_delay_detail">Durée d’appui avant l’affichage des accents et symboles, et avant l’action de la barre d’espace</string>
     <string name="hold_delay_very_short">Très court</string>
@@ -417,12 +419,11 @@
     <string name="hardware_keyboard">Clavier physique</string>
     <string name="hardware_keyboard_detail">Lorsqu’un clavier Bluetooth ou USB est connecté, conserve une barre avec le micro et les suggestions au lieu de masquer le clavier, et corrige ce que vous y tapez. Ctrl+Espace dicte</string>
     <string name="publisher_update_available">Hox %1$s est disponible</string>
-    <string name="publisher_update_size_build">Compilation %1$s, %2$s</string>
     <string name="publisher_update_download">Télécharger la mise à jour</string>
-    <string name="publisher_update_downloading">Téléchargement&#160;: %1$s sur %2$s</string>
     <string name="publisher_update_install">Installer la mise à jour</string>
     <string name="publisher_update_website">Le télécharger depuis le site</string>
     <string name="publisher_update_download_failed">La mise à jour n’a pas pu être téléchargée.</string>
+    <string name="publisher_update_no_space">Pas assez d’espace pour la mise à jour.</string>
     <string name="publisher_update_try_again">Réessayer</string>
     <string name="publisher_update_checking">Vérification…</string>
     <string name="publisher_update_current">À jour</string>
@@ -433,7 +434,6 @@
     <string name="model_update_available">Mox %1$s est disponible</string>
     <string name="model_update_size">%1$s à télécharger</string>
     <string name="model_update_download">Télécharger le modèle</string>
-    <string name="model_update_downloading">Téléchargement&#160;: %1$s sur %2$s</string>
     <string name="model_update_validating">Vérification du nouveau modèle…</string>
     <string name="model_update_ready">Mox est prêt</string>
     <string name="model_update_failed">La mise à jour du modèle a échoué.</string>

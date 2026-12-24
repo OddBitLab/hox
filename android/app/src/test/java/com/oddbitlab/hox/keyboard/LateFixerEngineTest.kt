@@ -168,6 +168,7 @@ class LateFixerEngineTest {
         loadFails: Boolean = false,
         loaded: Boolean = true,
         inputType: Int = TEXT,
+        available: () -> Boolean = { true },
     ) {
         val editor = FakeEditor()
         var now = 1_000L
@@ -188,6 +189,7 @@ class LateFixerEngineTest {
             clock = { now },
             problem = { message, _ -> problems += message },
             log = { logs += it },
+            available = available,
         )
         val engine = KeyboardEngine(
             target = editor,
@@ -206,8 +208,8 @@ class LateFixerEngineTest {
             if (loaded) run()
         }
 
-        fun open(type: Int) {
-            engine.startInput(EditorInfo().apply { inputType = type; initialSelStart = 0; initialSelEnd = 0 })
+        fun open(type: Int, options: Int = 0) {
+            engine.startInput(EditorInfo().apply { inputType = type; imeOptions = options; initialSelStart = 0; initialSelEnd = 0 })
             engine.configureTyping()
         }
 
@@ -422,6 +424,35 @@ class LateFixerEngineTest {
         h.run()
         assertEquals("I came form work ", h.text)
         assertEquals(0, h.loads)
+    }
+
+    /** Type is a download: without its files the keyboard is as with the switch off, and one already running takes it
+     * up when they arrive and lets go when they go, both through [KeyboardEngine.lateCorrectionChanged]. */
+    @Test fun aRunningKeyboardPicksTypeUpAfterItsDownloadAndDropsItWhenDeleted() {
+        var here = false
+        val h = Harness(available = { here })
+        h.typeSentence()
+        h.run()
+        assertEquals("I came form work ", h.text)
+        assertEquals("not here: no load, no error", 0, h.loads)
+        assertEquals(emptyList<String>(), h.problems)
+
+        here = true
+        h.engine.lateCorrectionChanged()
+        h.run()
+        assertEquals("loaded in the field already open", 1, h.loads)
+        h.typeSentence()
+        h.run()
+        assertEquals("I came form work I came from work ", h.text)
+
+        here = false
+        h.engine.lateCorrectionChanged()
+        h.run()
+        assertTrue("released", h.judge.closed)
+        h.typeSentence()
+        h.run()
+        assertEquals("not loaded again", 1, h.loads)
+        assertEquals(emptyList<String>(), h.problems)
     }
 
     @Test fun aModelThatFailsToLoadLeavesTheWordPairsAsTheyAre() {
@@ -665,5 +696,257 @@ class LateFixerEngineTest {
             assertTrue(h.judge.asked.isEmpty())
             assertFalse(h.text, h.text.contains("from"))
         }
+    }
+
+    private fun splitting(h: Harness, word: String, to: String) {
+        h.judge.answer = { ask -> if (ask.word.equals(word, ignoreCase = true)) to else ask.candidates[0].word }
+    }
+
+    private fun Harness.words(vararg words: String) { for (w in words) { tap(w); space(); run() } }
+
+    @Test fun aGluedWordBecomesSeveralAndOneDeletePutsItBack() {
+        val h = Harness()
+        splitting(h, "szzyou", "see you")
+        h.words("szzyou", "tomorrow")
+        assertTrue(h.judge.asked.last().candidates.any { it.word == "see you" })
+        assertEquals("the capital of the sentence stays", "See you tomorrow ", h.text)
+        assertEquals("the cursor stays behind the space", h.text.length, h.editor.cursorStart)
+        assertTrue(h.engine.canUndoAutocorrection)
+        h.engine.delete()
+        assertEquals("Szzyou tomorrow", h.text)
+        assertEquals(h.text.length, h.editor.cursorStart)
+    }
+
+    @Test fun afterASplitTheNextWordIsReadBesideItsLastPart() {
+        val h = Harness()
+        splitting(h, "seeyoulqter", "see you later")
+        h.words("I", "will", "seeyoulqter", "form", "work")
+        assertEquals("I will see you later form work ", h.text)
+        val ask = h.judge.asked.last { it.word == "form" }
+        assertEquals("I will see you later ", ask.left)
+        val m = model("en")
+        assertEquals(1.5 * (m.languageCost(m.index("later"), m.index("form")) + m.languageCost(m.index("form"), m.index("work"))),
+            ask.candidates[0].lm, 1.5 * 2 * 2.0)
+        h.engine.letter("a", h.grid.centres.getValue('a').x, h.grid.centres.getValue('a').y, h.grid)
+        assertEquals("I will see you later form work a", h.text)
+    }
+
+    @Test fun aSplitRefusedTwiceIsBlocked() {
+        val prefs = TypingPreferences(MemoryPrefs()).apply { localCurrency = false }
+        repeat(2) {
+            val h = Harness(prefs)
+            splitting(h, "szzyou", "see you")
+            h.words("I", "will", "szzyou", "tomorrow")
+            assertEquals("I will see you tomorrow ", h.text)
+            h.engine.delete()
+        }
+        assertTrue(prefs.blocked("en", "szzyou tomorrow", "see you tomorrow"))
+        val third = Harness(prefs)
+        splitting(third, "szzyou", "see you")
+        third.words("I", "will", "szzyou", "tomorrow")
+        assertEquals("I will szzyou tomorrow ", third.text)
+    }
+
+    @Test fun aSplitTakesTheApostropheYouType() {
+        for (smart in listOf(false, true)) {
+            val h = Harness(TypingPreferences(MemoryPrefs()).apply { localCurrency = false; smartQuotes = smart })
+            h.language = "fr"
+            h.engine.configureTyping()
+            h.run()
+            splitting(h, "silteplqit", "s'il te plaît")
+            h.words("viens", "silteplqit", "demain")
+            assertEquals(if (smart) "Viens s\u2019il te plaît demain " else "Viens s'il te plaît demain ", h.text)
+            h.engine.delete()
+            assertEquals("Viens silteplqit demain", h.text)
+        }
+    }
+
+    @Test fun aSlipAfterAHeldAccentIsPutRightAndOneDeletePutsItBack() {
+        val h = Harness()
+        h.language = "fr"
+        h.engine.configureTyping()
+        h.run()
+        splitting(h, "pèrr", "père")
+        h.words("mon")
+        h.tap("p")
+        val e = h.grid.centres.getValue('e')
+        h.engine.letter("è", e.x, e.y, h.grid, explicit = true)
+        h.tap("rr"); h.space(); h.run()
+        h.words("est")
+        assertEquals("Mon père est ", h.text)
+        h.engine.delete()
+        assertEquals("Mon pèrr est", h.text)
+    }
+
+    @Test fun aContractionTakesItsCapitalAndTheApostropheYouType() {
+        for (smart in listOf(false, true)) {
+            val h = Harness(TypingPreferences(MemoryPrefs()).apply { localCurrency = false; smartQuotes = smart })
+            splitting(h, "your", "you're")
+            h.words("your", "right")
+            assertEquals(if (smart) "You’re right " else "You're right ", h.text)
+            assertEquals(h.text.length, h.editor.cursorStart)
+            h.engine.delete()
+            assertEquals("Your right", h.text)
+            splitting(h, "id", "i'd")
+            h.words("", "id", "like")
+            assertTrue(h.text, h.text.endsWith(if (smart) "I’d like " else "I'd like "))
+        }
+    }
+
+    @Test fun theSplitIndexIsBuiltOnTheBackgroundThreadOnly() {
+        val h = Harness(loaded = false)
+        assertTrue("typing waits for neither model nor index", h.judge.asked.isEmpty())
+        h.tap("szzyou"); h.space(); h.tap("tomorrow"); h.space()
+        assertEquals("Szzyou tomorrow ", h.text)
+    }
+
+    private fun Harness.mark(value: String) { engine.type(value); now += 80 }
+
+    @Test fun aMarkAsksAboutItsOwnWordAndOneDeletePutsItBack() {
+        for (value in listOf(".", ",", "!", "?")) {
+            val h = Harness()
+            h.words("I", "came")
+            h.tap("form"); h.mark(value)
+            assertEquals("nothing waits for the model", "I came form$value", h.text)
+            h.run()
+            assertEquals("I came from$value", h.text)
+            assertEquals("the cursor stays behind the mark", h.text.length, h.editor.cursorStart)
+            assertEquals("", h.judge.asked.last().next)
+            assertTrue(h.engine.canUndoAutocorrection)
+            h.engine.delete()
+            assertEquals("I came form", h.text.removeSuffix(value))
+            assertEquals(h.text.length, h.editor.cursorStart)
+        }
+    }
+
+    @Test fun theLastWordAloneInTheFieldTakesItsCapitalAndApostrophe() {
+        val h = Harness(TypingPreferences(MemoryPrefs()).apply { localCurrency = false; smartQuotes = true })
+        splitting(h, "its", "it's")
+        h.tap("its"); h.mark("!"); h.run()
+        assertEquals("It’s!", h.text)
+    }
+
+    @Test fun oneMarkChangesOneWordAtMost() {
+        val h = Harness()
+        h.words("I", "came", "form")
+        h.tap("form"); h.mark("."); h.run()
+        assertEquals("I came from form.", h.text)
+        // the word before stays: then the last one is asked about too
+        val k = Harness()
+        k.words("we", "came")
+        k.tap("form"); k.mark("."); k.run()
+        assertEquals(listOf("came", "form"), k.judge.asked.takeLast(2).map { it.word })
+        assertEquals("We came from.", k.text)
+    }
+
+    @Test fun theNextKeyOrTheWaitsEndLeavesTheLastWord() {
+        val h = Harness()
+        h.words("I", "came")
+        h.tap("form"); h.mark(","); h.space(); h.run()
+        assertEquals("I came form, ", h.text)
+        val slow = Harness()
+        slow.words("I", "came")
+        slow.tap("form"); slow.mark(".")
+        slow.now += LateFixer.WAIT_MS
+        slow.fireTimers()
+        slow.run()
+        assertEquals("I came form.", slow.text)
+        val moved = Harness()
+        moved.words("I", "came")
+        moved.tap("form"); moved.mark(".")
+        moved.editor.setSelection(2, 2)
+        moved.engine.updateSelection(moved.text.length, moved.text.length, 2, 2)
+        moved.run()
+        assertEquals("I came form.", moved.text)
+    }
+
+    @Test fun aSpaceAfterTheChangeAndTheNextWordGoInAsAlways() {
+        val h = Harness()
+        h.words("I", "came")
+        h.tap("form"); h.mark("."); h.run(); h.space(); h.run()
+        assertEquals("I came from. ", h.text)
+        h.words("work")
+        assertTrue(h.text, h.text.startsWith("I came from. ") && h.text.endsWith("ork "))
+    }
+
+    @Test fun aPeriodThatTurnsOutToBeInsideAnAddressPutsTheWordBack() {
+        for (next in listOf("c", "1", "@", "/")) {
+            val h = Harness()
+            h.words("see")
+            h.tap("form"); h.mark("."); h.run()
+            assertEquals("See from.", h.text)
+            if (next == "c") h.tap(next) else h.mark(next)
+            assertEquals("See form.$next", h.text.lowercase().replaceFirstChar { it.uppercase() })
+        }
+    }
+
+    @Test fun aLastWordRefusedTwiceIsBlocked() {
+        val prefs = TypingPreferences(MemoryPrefs()).apply { localCurrency = false }
+        fun once(): Harness {
+            val h = Harness(prefs)
+            h.words("I", "came")
+            h.tap("form"); h.mark("!"); h.run()
+            return h
+        }
+        repeat(2) { once().engine.delete() }
+        assertEquals("I came form!", once().text)
+    }
+
+    @Test fun aLineBreakAsksAboutItsWordAsAFullStopDoes() {
+        val h = Harness()
+        h.open(TEXT, EditorInfo.IME_FLAG_NO_ENTER_ACTION)
+        h.words("I", "came")
+        h.tap("form"); h.engine.enter()
+        assertEquals("nothing waits for the model", "I came form\n", h.text)
+        h.run()
+        assertEquals("I came from\n", h.text)
+        assertEquals(h.text.length, h.editor.cursorStart)
+        h.engine.delete()
+        assertEquals("I came form", h.text)
+        // The next key ends the wait.
+        val quick = Harness()
+        quick.open(TEXT, EditorInfo.IME_FLAG_NO_ENTER_ACTION)
+        quick.words("I", "came")
+        quick.tap("form"); quick.engine.enter(); quick.tap("x"); quick.run()
+        assertEquals("I came form\nx", quick.text.lowercase().replaceFirst('i', 'I'))
+    }
+
+    @Test fun anEnterThatSendsNeverAsksAndNothingChangesAfterIt() {
+        val h = Harness()
+        h.open(TEXT, EditorInfo.IME_ACTION_SEND)
+        h.words("I", "came")
+        val asked = h.judge.asked.size
+        h.tap("form"); h.engine.enter()
+        assertFalse(h.fixer.waiting)
+        h.run()
+        assertEquals("I came form", h.text)
+        assertEquals(asked, h.judge.asked.size)
+        // A question still open when Enter comes is settled before the message goes, never after.
+        val open = Harness()
+        open.open(TEXT, EditorInfo.IME_ACTION_SEND)
+        open.typeSentence()
+        open.engine.enter()
+        val sent = open.text
+        assertFalse(open.fixer.waiting)
+        open.run(); open.now += LateFixer.WAIT_MS; open.fireTimers()
+        assertEquals(sent, open.text)
+    }
+
+    @Test fun marksInAddressAndPasswordFieldsAskNothing() {
+        for (type in listOf(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)) {
+            val h = Harness(inputType = type)
+            h.tap("form"); h.mark("."); h.run()
+            assertTrue(h.judge.asked.isEmpty())
+            assertTrue(h.text, h.text.equals("form.", ignoreCase = true))
+        }
+    }
+
+    @Test fun withoutTheModelAMarkLeavesItsWord() {
+        val h = Harness(loadFails = true)
+        h.words("I", "came")
+        h.tap("form"); h.mark("."); h.run()
+        assertEquals("I came form.", h.text)
     }
 }

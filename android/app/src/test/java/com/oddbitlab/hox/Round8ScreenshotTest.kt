@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
-import com.oddbitlab.hox.keyboard.ScreenshotRules
 import com.oddbitlab.hox.speech.ActiveSpeechModel
 import com.oddbitlab.hox.speech.ModelImportJob
 import com.oddbitlab.hox.speech.SpeechModelKind
@@ -53,16 +52,12 @@ class Round8ScreenshotTest {
                 SetupFlowScreen(
                     step = step,
                     snapshot = fixtureSnapshot(step),
-                    selectedLayout = null,
-                    arabicLayout = false,
-                    photosDenied = false,
                     transfer = if (step == SetupStep.Mox) ModelImportJob.State.Copying(1L, ModelImportJob.Source.Link, "Mox", 118_000_000L, 253_146_688L) else ModelImportJob.State.Idle,
                     partialMoxBytes = if (step == SetupStep.Mox) 80_000_000L else 0L,
                     initialTryText = if (step == SetupStep.Try) "Hello Hox" else "",
                     onBack = if (step.ordinal > 0) ({}) else null,
                     accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {},
+                    enableKeyboard = {}, chooseKeyboard = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -85,7 +80,6 @@ class Round8ScreenshotTest {
         microphone = step.ordinal > SetupStep.Microphone.ordinal,
         keyboardEnabled = step.ordinal > SetupStep.Keyboard.ordinal,
         keyboardChosen = step.ordinal > SetupStep.Keyboard.ordinal,
-        photosAccess = if (step.ordinal > SetupStep.PhotosClipboard.ordinal) ScreenshotRules.Access.Full else ScreenshotRules.Access.None,
         moxInstalled = step == SetupStep.Try)
 
     @Composable private fun ScreenFrame(content: @Composable () -> Unit) {

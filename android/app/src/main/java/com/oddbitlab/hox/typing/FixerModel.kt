@@ -11,9 +11,19 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 
 /** One question to the late-correction model: may [word], between [left] and [next], be another of [candidates] (the
- * typed word first)? [cut] says [left] is the end of a longer text, so its first word may be a piece of one. */
+ * typed word first)? [cut] says [left] is the end of a longer text, so its first word may be a piece of one. [careful]
+ * asks for a clearer lead: [word] is of a kind the model is less sure about, such as one no list knows. [glued] is there
+ * when [word] may be two or three: [LateSplits.complete] adds those readings. */
 internal class LateAsk(val language: String, val left: String, val word: String, val next: String,
-                       val candidates: List<LateCandidate>, val cut: Boolean)
+                       val candidates: List<LateCandidate>, val cut: Boolean, val careful: Boolean = false,
+                       val glued: LateGlued? = null) {
+    /** With [more] to choose among; a word there twice keeps the reading its letters are nearer to. */
+    fun with(more: List<LateCandidate>): LateAsk {
+        val all = LinkedHashMap<String, LateCandidate>()
+        for (c in candidates + more) if (all[c.word].let { it == null || c.spatial < it.spatial }) all[c.word] = c
+        return LateAsk(language, left, word, next, all.values.toList(), cut, careful)
+    }
+}
 
 /** What answers a [LateAsk]. One thread owns it. */
 internal interface LateJudge : AutoCloseable {
@@ -93,7 +103,7 @@ internal class FixerModel(
         val words = candidates.map { it.word }
         if (words.size < 2) return words[0]
         val scores = scores(ask, candidates) ?: return words[0]
-        return rules.decide(ask.language, words, scores)
+        return rules.decide(ask.language, words, scores, ask.careful)
     }
 
     /** The head's score of each of [candidates], or null when the text cannot fit the model. */

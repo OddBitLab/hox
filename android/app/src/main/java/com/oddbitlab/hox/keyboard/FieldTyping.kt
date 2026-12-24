@@ -14,10 +14,15 @@ import android.view.inputmethod.EditorInfo
  * picked suggestion added. Swipes and picks space as in any word field. A [keyEvents]
  * field keeps its own text on the other side (Android's TYPE_NULL, a terminal's), so nothing typed can be read back
  * or edited as text and only key presses reach it.
+ * A person's name ([name]) is read and offered fixes as any word is, but never corrected: a surname no list has is
+ * often one key from a common word.
  * Android's IME_FLAG_NO_PERSONALIZED_LEARNING only asks that nothing typed there be learned (a browser's
- * incognito tab), so such a field types as usual and keeps no such memory. */
+ * incognito tab), so such a field types as usual and keeps no such memory.
+ * For dictation only: an [address] field (web or e-mail, [email]) takes no added capital, final stop or space
+ * inside the address, and a [search] field no added final stop. */
 internal data class FieldTyping(val secure: Boolean, val words: Boolean, val corrects: Boolean, val learns: Boolean,
-                                 val keyEvents: Boolean, val exact: Boolean = false) {
+                                 val keyEvents: Boolean, val exact: Boolean = false, val name: Boolean = false,
+                                 val address: Boolean = false, val email: Boolean = false, val search: Boolean = false) {
     companion object {
         fun of(inputType: Int, imeOptions: Int): FieldTyping {
             val kind = inputType and InputType.TYPE_MASK_CLASS
@@ -28,16 +33,19 @@ internal data class FieldTyping(val secure: Boolean, val words: Boolean, val cor
                 InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
                 else -> false
             }
-            val words = kind == InputType.TYPE_CLASS_TEXT && !secure &&
-                variation !in setOf(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
+            val email = kind == InputType.TYPE_CLASS_TEXT &&
+                variation in setOf(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
+            val words = kind == InputType.TYPE_CLASS_TEXT && !secure && !email
             // A URL or web search field (Chrome's address bar) reads words, as Gboard's swipes and strip do there.
             val exact = words && variation == InputType.TYPE_TEXT_VARIATION_URI
             // A field asking for no suggestions, completions or filtering still reads words; only an automatic
             // correction is off there.
-            val corrects = words && !exact && variation != InputType.TYPE_TEXT_VARIATION_FILTER &&
+            val name = words && variation == InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+            val corrects = words && !exact && !name && variation != InputType.TYPE_TEXT_VARIATION_FILTER &&
                 inputType and (InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE) == 0
             return FieldTyping(secure, words, corrects, imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0,
-                keyEvents = kind == InputType.TYPE_NULL, exact = exact)
+                keyEvents = kind == InputType.TYPE_NULL, exact = exact, name = name, address = exact || email, email = email,
+                search = imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH)
         }
     }
 }

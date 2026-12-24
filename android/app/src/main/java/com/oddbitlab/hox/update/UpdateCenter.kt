@@ -19,6 +19,7 @@ import com.oddbitlab.hox.problems.ProblemArea
 import com.oddbitlab.hox.problems.ProblemLevel
 import com.oddbitlab.hox.speech.CustomModels
 import com.oddbitlab.hox.speech.Mox
+import com.oddbitlab.hox.speech.SpeechPreferences
 import com.oddbitlab.hox.speech.parakeetSupported
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -33,6 +34,8 @@ internal object UpdateCenter {
     private const val AUTOMATIC = "automatic"
     private const val BETA = "beta"
     private const val LAST_CHECK = "lastCheck"
+    private const val CURRENT_VERSION_CODE = "currentVersionCode"
+    private const val STRIP_DISMISSED = "stripDismissedVersionCode"
     private const val MOX_VERSION = "moxVersion"
     private const val MOX_PREVIOUS = "moxPrevious"
     private const val APP_UPDATE_JSON = "appUpdateJson"
@@ -49,6 +52,7 @@ internal object UpdateCenter {
         data class Downloading(val done: Long, val total: Long) : AppTransfer
         data class Ready(val fileName: String) : AppTransfer
         data object Failed : AppTransfer
+        data object NoSpace : AppTransfer
     }
 
     data class Snapshot(
@@ -92,7 +96,10 @@ internal object UpdateCenter {
     fun setBeta(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(BETA, on).apply()
         writeState { it.copy(beta = on) }
-        if (!on) writeState { it.copy(appUpdate = null, modelOffer = null) }
+        if (!on) {
+            latestModelOffer = null
+            writeState { it.copy(appUpdate = null, modelOffer = null) }
+        }
     }
 
     fun moxPrevious(context: Context) = prefs(context).getString(MOX_PREVIOUS, null)
@@ -118,10 +125,13 @@ internal object UpdateCenter {
         }
         if (!automatic(app)) return
         val last = prefs(app).getLong(LAST_CHECK, 0L)
-        if (System.currentTimeMillis() - last < DAY_MS) return
+        if (!checkDue(System.currentTimeMillis(), last)) return
         if (freeNetworkForAutomaticUpdates(app) != true) return
         check(app, manual = false)
     }
+
+    /** A last check dated after [now] was stamped by a clock since corrected: it must not hold checks back until then. */
+    internal fun checkDue(now: Long, last: Long) = now - last !in 0 until DAY_MS
 
     /** Opens serialize on one daemon thread: the restore and resume decisions hash the downloaded APK. */
     private val openExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -146,14 +156,25 @@ internal object UpdateCenter {
             } catch (_: Exception) {
                 null
             }
-            if (manifest == null) {
-                writeState { it.copy(checking = false, checkFailed = manual) }
-            } else {
-                applyManifest(app, manifest)
-                writeState { it.copy(checking = false, checkFailed = false) }
-            }
+            finishCheck(app, manifest, manual)
         }, "Hox update check").start()
     }
+
+    internal fun finishCheck(app: Context, manifest: UpdateManifest?, manual: Boolean) {
+        if (manifest != null) applyManifest(app, manifest)
+        // Remembered for this build only, and before the state write that makes the page read it again.
+        val current = manifest != null && state.appUpdate == null && state.modelOffer == null
+        prefs(app).edit().putLong(CURRENT_VERSION_CODE, if (current) BuildConfig.VERSION_CODE.toLong() else 0L).apply()
+        writeState { it.copy(checking = false, checkFailed = manifest == null && manual) }
+    }
+
+    /** Whether the last check worked and found nothing newer than this build. */
+    fun upToDate(context: Context) =
+        prefs(context).getLong(CURRENT_VERSION_CODE, 0L) == BuildConfig.VERSION_CODE.toLong()
+
+    /** The keyboard's update line, closed for good for one version; Home still shows the update. */
+    fun stripDismissed(context: Context, versionCode: Long) = prefs(context).getLong(STRIP_DISMISSED, 0L) == versionCode
+    fun dismissStrip(context: Context, versionCode: Long) = prefs(context).edit().putLong(STRIP_DISMISSED, versionCode).apply()
 
     private fun applyManifest(app: Context, manifest: UpdateManifest) {
         val beta = beta(app)
@@ -169,7 +190,8 @@ internal object UpdateCenter {
             modelOfferFor(model, installedMoxVersion(app), ramMb(app), BuildConfig.VERSION_NAME,
                 parakeetSupported(), CustomModels.list(app).map { it.sha256 }.toSet())
         }
-        writeState { it.copy(appUpdate = appUpdate, modelOffer = offer) }
+        latestModelOffer = offer
+        writeState { it.copy(appUpdate = appUpdate, modelOffer = offer.takeIf { moxWanted(app) }) }
         saveAppUpdate(app, appUpdate)
         if (appUpdate == null) clearPendingInstall(app)
     }
@@ -198,7 +220,20 @@ internal object UpdateCenter {
     fun recordMoxInstalled(context: Context, version: String, previousId: String?) {
         prefs(context).edit().putString(MOX_VERSION, version).apply()
         if (!previousId.isNullOrEmpty()) prefs(context).edit().putString(MOX_PREVIOUS, previousId).apply()
+        latestModelOffer = null
         writeState { it.copy(modelOffer = null) }
+    }
+
+    /** The offer the last check found, kept while Mox is off or away so switching it on shows it again. */
+    @Volatile private var latestModelOffer: ModelOffer? = null
+
+    /** A Mox update is for somebody who has a Mox and uses it. */
+    private fun moxWanted(context: Context) = SpeechPreferences(context).mox && Mox.any(context)
+
+    /** Mox was switched, added or deleted: its update shows or goes accordingly. */
+    fun moxChanged(context: Context) {
+        val offer = latestModelOffer ?: return
+        writeState { it.copy(modelOffer = offer.takeIf { moxWanted(context) }) }
     }
 
     fun rollbackMox(context: Context) {
@@ -349,8 +384,10 @@ internal object UpdateCenter {
         cleanOldApks(app, target)
         writeState { it.copy(transfer = AppTransfer.Downloading(0, update.size)) }
         Thread({
+            var noSpace = false
             val ok = try {
                 UpdateNetwork.downloadFile(update.url, target, update.size, update.sha256,
+                    noSpace = { noSpace = true },
                     progress = { done, total ->
                         writeState {
                             if (it.transfer is AppTransfer.Downloading) it.copy(transfer = AppTransfer.Downloading(done, total)) else it
@@ -362,7 +399,8 @@ internal object UpdateCenter {
                 false
             }
             val fileName = target.name
-            writeState { if (ok) it.copy(transfer = AppTransfer.Ready(fileName)) else it.copy(transfer = AppTransfer.Failed) }
+            val failed = if (noSpace) AppTransfer.NoSpace else AppTransfer.Failed
+            writeState { it.copy(transfer = if (ok) AppTransfer.Ready(fileName) else failed) }
         }, "Hox app update download").start()
     }
 

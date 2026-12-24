@@ -93,6 +93,10 @@ internal object ModelLinks {
         return hex.isNotEmpty() && hex.all { it in '0'..'9' || it in 'a'..'f' }
     }
 
+    /** Whether [address] is on the host a Drive link downloads from. */
+    fun isDriveDownload(address: String): Boolean =
+        runCatching { URI(address).host.equals(URI(DRIVE_DIRECT.format("")).host, ignoreCase = true) }.getOrDefault(false)
+
     fun isGoogleSignIn(uri: URI): Boolean =
         uri.host?.lowercase(Locale.ROOT)?.removeSuffix(".") == "accounts.google.com"
 

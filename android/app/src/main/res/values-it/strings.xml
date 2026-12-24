@@ -7,6 +7,7 @@
     <string name="clipboard_in_passwords">Mostra appunti nei campi password</string>
     <string name="clipboard_in_passwords_detail">Consente di incollare elementi salvati nei campi password. Le password e le copie sensibili non vengono comunque mai salvate.</string>
     <string name="clipboard_history">Cronologia degli appunti</string>
+    <string name="clipboard_history_off_confirm">Disattivare ed eliminare tutti gli elementi salvati? Anche i fissati.</string>
     <string name="clipboard_history_detail">Conserva testi e immagini copiati di recente su questo telefono. Gli screenshot richiedono “Proponi il mio ultimo screenshot”</string>
     <string name="clipboard_retention">Quanto a lungo restano</string>
     <string name="clipboard_retention_detail">Hox conserva i 20 testi e le 10 immagini più recenti. Quelli fissati restano finché non li togli o li elimini.</string>
@@ -51,10 +52,11 @@
     <string name="speech_model_whisper_tiny">Whisper tiny (integrato)</string>
     <string name="speech_model_tiny_note">Usato quando Whisper small non è scaricato</string>
     <string name="home_ready">Pronto</string>
-    <string name="home_no_model">Scarica un modello vocale per dettare</string>
+    <string name="home_get_model">Ottieni un modello vocale</string>
+    <string name="home_show_progress">Mostra avanzamento</string>
     <string name="home_model_downloading">Download del modello vocale, %1$d%%</string>
     <string name="home_model_waiting_wifi">In attesa del Wi-Fi per scaricare il modello vocale</string>
-    <string name="home_model_failed">Download del modello vocale non riuscito. Tocca per riprovare.</string>
+    <string name="home_model_failed">Download del modello vocale non riuscito. Tocca per vedere perché.</string>
     <string name="home_ready_downloading">Pronto, modello vocale al %1$d%%</string>
     <plurals name="home_finish_setup">
         <item quantity="one">Completa la configurazione: %d passaggio</item>
@@ -83,7 +85,7 @@
     <string name="dictation_spoken_punctuation">Detta la punteggiatura</string>
     <string name="dictation_spoken_punctuation_detail">Di’ “virgola” o “punto interrogativo”</string>
     <string name="dictation_voice_edit">Modifica con la voce</string>
-    <string name="dictation_voice_edit_detail">Di’ solo “cancella l’ultima parola”, “annulla” o “seleziona tutto”</string>
+    <string name="dictation_voice_edit_detail">Quando detti in inglese o francese. Di’ solo “delete the last word”, “undo that” o “select all”</string>
     <string name="dictation_noise_reduction">Riduzione del rumore</string>
     <string name="dictation_noise_reduction_detail">Attenua il vento e i rumori di fondo forti</string>
     <string name="auto_stop_off">Disattivato</string>
@@ -94,6 +96,7 @@
     <string name="settings_clean">Ripulisci ciò che dico</string>
     <string name="settings_clean_detail">Toglie gli “ehm”, le ripetizioni e le parole che ritiri</string>
     <string name="dictation_vocabulary_hint">Un nome o termine per riga</string>
+    <string name="dictation_vocabulary_left_out">Alcune voci non vengono salvate: da 2 a 64 caratteri ciascuna, 100 al massimo.</string>
     <string name="settings_keyboard_layout">Layout</string>
     <string name="settings_layout_follows">Segue la dettatura (%1$s)</string>
     <string name="settings_layout_automatic_detail">Segue la tua lingua di dettatura</string>
@@ -140,7 +143,7 @@
     <string name="settings_privacy_dictionary">Una parola sconosciuta che lasci come l’hai digitata entra nell’elenco di Android. Lì puoi eliminarla.</string>
     <string name="settings_privacy_names">I nomi e i termini che scrivi nella pagina Le mie parole, così Hox li scrive come vuoi tu quando detti. Li modifichi lì.</string>
     <string name="settings_privacy_replacements">Le sostituzioni di parole che aggiungi nella pagina Le mie parole. Hox le scrive al posto delle parole che sente. Le modifichi lì.</string>
-    <string name="settings_privacy_signature">La riga di firma che scegli nella pagina Dettatura, aggiunta dopo ogni dettatura. La disattivi o modifichi lì.</string>
+    <string name="settings_privacy_signature">La riga di firma che scegli in Dettatura, aggiunta dopo ogni dettatura. La disattivi o modifichi lì.</string>
     <string name="pinned_emoji">Emoji fissate</string>
     <string name="settings_privacy_pinned_emoji">Le emoji che fissi nella riga sopra la griglia delle emoji. Tienine premuta una lì per toglierla.</string>
     <string name="settings_privacy_speech_requests">“Consenti ad altre app di dettare con Hox” detta su questo telefono quando un’altra app chiede l’inserimento vocale e consegna il testo a quell’app, che lo tratta secondo le proprie regole. Hox non conserva registrazioni né copie.</string>
@@ -170,8 +173,7 @@
     <string name="number_row_detail">Mostra le cifre da 1 a 0 sopra le lettere</string>
     <string name="smart_quotes">Virgolette tipografiche</string>
     <string name="smart_quotes_detail">Scrive ’ ‘ “ ” al posto di \' e \"</string>
-    <string name="late_correction">Correggi le parole precedenti</string>
-    <string name="late_correction_detail">Inglese e francese: la parola successiva può correggere quella prima</string>
+    <string name="late_correction_detail">Corregge le parole precedenti mentre scrivi quelle dopo, in inglese e francese</string>
     <string name="hold_delay">Durata della pressione</string>
     <string name="hold_delay_detail">Quanto tenere premuto un tasto per vedere accenti e simboli, e la barra spaziatrice perché agisca</string>
     <string name="hold_delay_very_short">Molto breve</string>
@@ -411,12 +413,11 @@
     <string name="hardware_keyboard">Tastiera fisica</string>
     <string name="hardware_keyboard_detail">Con una tastiera Bluetooth o USB collegata, lascia una barra con microfono e suggerimenti invece di nascondere la tastiera e corregge ciò che ci digiti. Ctrl+Spazio detta</string>
     <string name="publisher_update_available">Hox %1$s è disponibile</string>
-    <string name="publisher_update_size_build">Build %1$s, %2$s</string>
     <string name="publisher_update_download">Scarica aggiornamento</string>
-    <string name="publisher_update_downloading">Download di %1$s su %2$s</string>
     <string name="publisher_update_install">Installa aggiornamento</string>
     <string name="publisher_update_website">Scarica dal sito</string>
     <string name="publisher_update_download_failed">Impossibile scaricare l’aggiornamento.</string>
+    <string name="publisher_update_no_space">Spazio insufficiente per l’aggiornamento.</string>
     <string name="publisher_update_try_again">Riprova</string>
     <string name="publisher_update_checking">Controllo in corso…</string>
     <string name="publisher_update_current">Aggiornato</string>
@@ -427,7 +428,6 @@
     <string name="model_update_available">Mox %1$s è disponibile</string>
     <string name="model_update_size">%1$s da scaricare</string>
     <string name="model_update_download">Scarica modello</string>
-    <string name="model_update_downloading">Download di %1$s su %2$s</string>
     <string name="model_update_validating">Verifica del nuovo modello…</string>
     <string name="model_update_ready">Mox è pronto</string>
     <string name="model_update_failed">Aggiornamento del modello non riuscito.</string>

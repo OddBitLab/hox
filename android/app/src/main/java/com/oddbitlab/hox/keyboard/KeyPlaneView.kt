@@ -179,7 +179,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         if (!spaceKey.isPressed || !spaceGesture.still || searching) return@Runnable
         when (ime.feedback.holdSpace.hold) {
             HoldSpace.Hold.LanguageList -> { spaceKey.isPressed = false; spaceKey.performLongClick() }
-            HoldSpace.Hold.Trackpad -> { spaceGesture.hold(); tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.hapticsOwn) }
+            HoldSpace.Hold.Trackpad -> { spaceGesture.hold(ime.engine.cursorLines); tap(context, ime.feedback.haptics, Tap.Press, ime.feedback.vibrationPercent, ime.feedback.hapticsOwn) }
             // As the Hox key held: the key leaves the rollover, so other keys type around it, and it types no space.
             HoldSpace.Hold.Dictation -> if (ime.beginSpeech()) { talkingSpace = true; roll.up(spaceKey); clearCallout() }
         }
@@ -204,6 +204,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
     // Labs › Keyboard › Delete words when held: the gap before the next word, or 0 while the held key repeats letters
     // (the lab off, or a field whose words can't be read, from the first repeat to the lift).
     private var wordGap = 0L
+    // Shift was held as Enter went down: a line break, whichever finger lifts first.
+    private var breakLine = false
     private val repeatDelete = object : Runnable {
         override fun run() {
             if (!deleting) return
@@ -314,11 +316,15 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
                     if (v.isPressed && idx >= 0 && !talkingSpace) {
                         val characters = spaceGesture.move(e.getX(idx), e.getY(idx), e.eventTime)
                         if (!spaceGesture.still) removeCallbacks(holdSpace)
+                        // A line step starts from where the finger put the cursor: its 0 characters count from the new line.
+                        val line = spaceGesture.takeLine()
                         // After a hold the trackpad starts at the first whole character, not on a drift under one.
-                        if (characters != null && !searching && (characters != 0 || cursorSlide != null)) {
+                        if (characters != null && line == 0 && !searching && (characters != 0 || cursorSlide != null)) {
                             val moved = (cursorSlide ?: ime.engine.cursorSlide().also { cursorSlide = it }).moveTo(characters)
                             if (moved) slideTick()
                         }
+                        if (line != 0 && !searching &&
+                            (cursorSlide ?: ime.engine.cursorSlide().also { cursorSlide = it }).moveLine(line)) slideTick()
                     }
                 }
                 MotionEvent.ACTION_POINTER_UP -> {
@@ -359,10 +365,11 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             ordered = { swiftKeyLetters(current) }, flicks = { swiftKeyLetters(current) },
             type = { option -> if (option != null) ime.engine.type(option) else period.performClick() })
         bottomSlides[period] = { ime.engine.type(periodText(current)) }
-        enterKey = caps.cap("", context.getString(R.string.keyboard_return), modifier, 17f, ime.engine::enter)
+        enterKey = caps.cap("", context.getString(R.string.keyboard_return), modifier, 17f) { ime.engine.enter(breakLine || ime.engine.shiftHeld) }
         enterKey.sound = AudioManager.FX_KEYPRESS_RETURN
         enterKey.textEntry = false
-        typesOnLift(enterKey, preview = { null }, holds = { emptyList() }, type = { enterKey.performClick() })
+        typesOnLift(enterKey, preview = { null }, holds = { emptyList() }, down = { breakLine = ime.engine.shiftHeld },
+            type = { enterKey.performClick() }, done = { breakLine = false })
         enterIcon.setImageResource(R.drawable.ic_enter)
         enterIcon.imageTintList = ColorStateList.valueOf(ink)
         enterKey.face.addView(enterIcon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
@@ -968,7 +975,6 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         picker?.visibility = GONE; emojiBottom.visibility = GONE; searchBar?.visibility = GONE; favourites?.visibility = GONE
         view.visibility = VISIBLE; rows.visibility = VISIBLE; bottom.visibility = if (current?.pad == null) VISIBLE else GONE
         refreshSearch()
-        ime.emojiSearchIndex.load { post { refreshSearch() } }
     }
 
     /** The search's ✕, Return or the emoji key: back to the panel, the keys typing into the app's field again. */
@@ -985,18 +991,20 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
     }
 
     /** The results for the query as typed: your recent emoji first while it is empty, else the index's best matches,
-     * your recent ones lifted among equals. A French typing language searches French first, falling back to
-     * English when nothing French matches; TalkBack names follow the app's language, as its other French
-     * texts do. */
+     * your recent ones lifted among equals. A layout with its own index searches that first, falling back to
+     * English when nothing there matches; TalkBack names follow the app's language, as its other texts do. */
     private fun refreshSearch() {
         val view = search ?: return
         val text = ime.engine.emojiQuery?.text ?: return
         val indexes = ime.emojiSearchIndex
+        val typing = ime.layoutLanguage.layoutCode
+        val app = Locale.getDefault().language.let { if (it == "no") "nb" else it }
+        indexes.load(setOf(typing, app)) { post { refreshSearch() } }
         val recent = recents.recent()
-        val emoji = emojiResults(indexes.index, indexes.french, text, recent, SEARCH_RESULTS,
-            ime.typingLanguage == Spoken.French.layoutCode)
-        val frenchApp = Locale.getDefault().language == Locale.FRENCH.language
-        view.show(text, emoji) { emojiName(indexes.index, indexes.french, it, frenchApp) }
+        val local = indexes.local(typing)
+        val emoji = emojiResults(indexes.index, local, text, recent, SEARCH_RESULTS, localTyping = local != null)
+        val names = indexes.local(app)
+        view.show(text, emoji) { emojiName(indexes.index, names, it, localApp = names != null) }
     }
     private var pickerFit: EmojiFit? = null
     /** The picker back at Recently used: its tab for them (the icon's clickable item), tapped. */
@@ -1195,8 +1203,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             if (active) trail.add(x.toFloat(), (y + rows.top).toFloat())
         }
         val x = dx + e.getX(index); val y = dy + e.getY(index)
-        if ((e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_POINTER_UP) ||
-            st.xs[st.count - 1] != x || st.ys[st.count - 1] != y) {
+        val lifting = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_POINTER_UP
+        if (!lifting || st.xs[st.count - 1] != x || st.ys[st.count - 1] != y) {
             st.add(x, y, e.eventTime / 1000.0)
             if (active) trail.add(x.toFloat(), (y + rows.top).toFloat())
         }
@@ -1211,7 +1219,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             trail.begin(List(st.count) { floatArrayOf(st.xs[it].toFloat(), (st.ys[it] + rows.top).toFloat()) })
             preview.next()
         }
-        swipe?.let { s -> preview.schedule(st, s.reader, s.other, grid, s.previous) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
+        // No preview of a lifting finger: the word is read right after, and the preview would be thrown away.
+        if (!lifting) swipe?.let { s -> preview.schedule(st, s.reader, s.other, grid, s.previous) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
         return true
     }
 
@@ -1368,6 +1377,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         return KeyRect(spaceKey.left + spaceKey.paddingLeft.toDouble(), top, spaceKey.right - spaceKey.paddingRight.toDouble(),
             top + spaceKey.height - spaceKey.paddingTop - spaceKey.paddingBottom)
     }
+    /** The letter keys' places, while the letters are the page. */
+    val letterGrid: KeyGrid? get() = if (current?.symbols == false) geometry() else null
     private fun geometry(): KeyGrid? {
         grid?.let { return it }
         // The pitch from the layout's own first two keys and the row under them: on AZERTY, q, w and a sit on
@@ -1421,6 +1432,12 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         spaceKey.requestLayout() // A longer language name is fitted to the bar again.
     }
     fun flushRollover() = roll.flush()
+
+    /** The app rewrote its box: a slide's words are no longer where they were, so it ends and deletes nothing. */
+    fun dropDeleteSlide() {
+        if (deleteSlide == null) return
+        deleteSlide = null; deleting = false; deleteKey?.isPressed = false
+    }
 
     private fun clearPressed(group: ViewGroup) {
         for (child in group.children) {

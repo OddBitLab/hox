@@ -5,6 +5,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import com.oddbitlab.hox.R
 import com.oddbitlab.hox.problems.HexProblems
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -86,6 +87,47 @@ class ModelLinkDownloadTest {
         val untyped = FakeHttp()
         untyped.queued += FakeResponse(200, bytes, contentType = "application/octet-stream")
         assertEquals(LinkDownloadResult.Problem(LinkProblem.PrivateFile), ModelLinkDownload(untyped).download(context, link))
+    }
+
+    @Test fun aRefusedAddressIsAServerProblemNotAConnectionProblem() {
+        for (code in listOf(401, 403, 404)) {
+            val http = FakeHttp()
+            http.queued += FakeResponse(code)
+            assertEquals("$code", LinkDownloadResult.Problem(LinkProblem.Server), ModelLinkDownload(http).download(context, link))
+        }
+    }
+
+    @Test fun aBusyServerIsTriedAgainLikeADroppedConnection() {
+        for (code in listOf(408, 429, 500, 503)) {
+            val http = FakeHttp()
+            http.queued += FakeResponse(code)
+            assertEquals("$code", LinkDownloadResult.Problem(LinkProblem.Connection), ModelLinkDownload(http).download(context, link))
+        }
+    }
+
+    private fun failedJob(link: ModelLink, response: FakeResponse): ModelJobProblem? {
+        ModelImportJob.startLink(context, link, FakeHttp().also { it.queued += response })
+        if (ModelImportJob.state.value is ModelImportJob.State.WaitingForWifi) ModelImportJob.useMobileData(context)
+        val deadline = System.currentTimeMillis() + 5_000
+        while (ModelImportJob.state.value is ModelImportJob.State.Copying && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        return (ModelImportJob.state.value as? ModelImportJob.State.Failed)?.problem
+    }
+
+    private fun page() = FakeResponse(200, "<html></html>".toByteArray(), contentType = "text/html")
+
+    @Test fun aWebPageOrOtherFileFromElsewhereIsNotCalledADriveFile() {
+        assertEquals(ModelJobProblem.Server, failedJob(link, page()))
+        assertEquals(ModelJobProblem.Server, failedJob(link, FakeResponse(200, "PK not a model".toByteArray())))
+        assertEquals(R.string.link_not_model_detail, linkProblemDetailRes(ModelJobProblem.Server))
+        assertEquals(R.string.link_problem_detail, linkProblemDetailRes(ModelJobProblem.Connection))
+    }
+
+    @Test fun aDriveLinkAndAGoogleSignInKeepTheDriveText() {
+        val drive = "https://drive.usercontent.google.com/download?id=abc"
+        assertEquals(ModelJobProblem.PrivateFile, failedJob(ModelLink(drive, drive, drive = true), page()))
+        assertEquals(ModelJobProblem.PrivateFile, failedJob(ModelLink(drive, drive, drive = false), page()))
+        assertEquals(ModelJobProblem.PrivateFile,
+            failedJob(link, FakeResponse(302, location = "https://accounts.google.com/ServiceLogin", contentType = null)))
     }
 
     @Test fun resumesAPartWithARangeRequest() {

@@ -85,6 +85,7 @@ internal class VoiceBarView(context: Context, private val tap: () -> Unit, priva
         addView(cancelKey, LayoutParams(dp(40), pill))
         addView(well, LayoutParams(0, pill, 1f).apply { marginStart = dp(8); marginEnd = dp(8) })
         addView(doneKey, LayoutParams(dp(40), pill))
+        TouchAreas.widen(this, cancelKey, doneKey)
         status(SpeechPhase.Idle, context.getString(if (collapsed) R.string.voice_bar_hint else R.string.voice_only_hint))
     }
 

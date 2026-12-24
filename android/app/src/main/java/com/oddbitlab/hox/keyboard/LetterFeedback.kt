@@ -115,7 +115,7 @@ internal class LetterFeedback(private val host: ViewGroup, private val paints: K
         }
     }
     companion object {
-        private val accents = mapOf('e' to "éèêëēėę", 'a' to "àáâäæãåā", 'i' to "ìíîïīį",
+        private val accents = mapOf('e' to "éèêëēėę", 'a' to "àáâäæãåāą", 'i' to "ìíîïīį",
             'o' to "ôöòóœøōõ", 'u' to "ûüùúū", 'y' to "ÿ", 'n' to "ñń", 'c' to "çćč",
             's' to "ßśš", 'z' to "žźż", 'l' to "ł", 'ñ' to "n")
         /** Apple's Arabic callouts (iOS 26.5 simulator, iPhone Hox's Arabic), without the base letter: ا has أ إ آ,

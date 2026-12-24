@@ -8,6 +8,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import com.oddbitlab.hox.update.UpdateCenter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +54,23 @@ internal object ModelImportJob {
      * coming to the front checks the network again. */
     private var started = 0
     private var stops = 0
+    /** The "Use mobile data" tap holds for one download: its job id (which a retry takes over), its address, and when
+     * the connection last dropped (0: not since it last started). */
+    private var mobileDataId = -1L
+    private var mobileDataUrl: String? = null
+    private var interruptedAt = 0L
+    private const val MOBILE_DATA_AFTER_DROP_MS = 10 * 60_000L
+
+    /** Whether job [id] may still use mobile data. Long after a drop the tap is no longer trusted: waiting costs less
+     * than a charge the person did not expect. */
+    private fun onMobileData(id: Long) = id == mobileDataId &&
+        (interruptedAt == 0L || SystemClock.elapsedRealtime() - interruptedAt < MOBILE_DATA_AFTER_DROP_MS)
+
+    private fun forgetMobileData() {
+        mobileDataId = -1
+        mobileDataUrl = null
+        interruptedAt = 0
+    }
     private var network: ConnectivityManager.NetworkCallback? = null
     private var networkManager: ConnectivityManager? = null
 
@@ -66,14 +84,17 @@ internal object ModelImportJob {
             return id
         }
         val app = context.applicationContext
+        forgetMobileData()
         currentId = id
         cancelId = -1
+        waitingApp = app
         progress.value = State.Copying(id, Source.File, details.name, 0, details.size)
         worker = Thread({
             val result = CustomModels.import(app, uri,
                 progress = { copied, total -> copying(id, Source.File, details.name, copied, total) },
                 cancelled = { cancelId == id })
             finish(id, Source.File, result)
+            ModelStorage.transferEnded(app)
         }, "Hox model file import")
         worker?.start()
         return id
@@ -90,10 +111,17 @@ internal object ModelImportJob {
             return id
         }
         val app = context.applicationContext
+        waitingApp = app
+        // A retry of the download that just dropped is still that download; anything else asks again.
+        val failed = progress.value as? State.Failed
+        if (failed != null && onMobileData(failed.id) && mobileDataUrl == link.url) {
+            mobileDataId = id
+            interruptedAt = 0
+        } else forgetMobileData()
         currentId = id
         cancelId = -1
         val total = rememberedSize(app, link)
-        if (waitsForWifi(mobileDataChosen = false, unmetered = unmeteredNetwork(app))) {
+        if (waitsForWifi(mobileDataChosen = onMobileData(id), unmetered = unmeteredNetwork(app))) {
             waitingLink = link
             waitingHttp = http
             waitingPinned = pinned
@@ -118,17 +146,21 @@ internal object ModelImportJob {
         waitingHttp = null
         waitingPinned = null
         unwatchNetwork()
+        mobileDataId = waiting.id
+        mobileDataUrl = link.url
+        interruptedAt = 0
         progress.value = State.Copying(waiting.id, Source.Link, name, 0, waiting.totalBytes)
         startLinkWorker(context.applicationContext, waiting.id, link, http, pinned, name, stops)
     }
 
     private var waitingPinned: PinnedModel? = null
+    private var waitingApp: Context? = null
 
     /** A Hox screen came to the front: a wait on an unmetered network starts by itself now, as ModelStore's does. */
     @Synchronized internal fun screenStarted(app: Context) {
         started++
-        if (progress.value !is State.WaitingForWifi) return
-        if (unmeteredNetwork(app) == true) startWaiting(app) else watchNetwork(app)
+        val waiting = progress.value as? State.WaitingForWifi ?: return
+        if (unmeteredNetwork(app) == true || onMobileData(waiting.id)) startWaiting(app) else watchNetwork(app)
     }
 
     /** With no screen in front the Wi-Fi callback could start nothing, so it is given back. */
@@ -194,6 +226,7 @@ internal object ModelImportJob {
         waitingHttp = null
         waitingPinned = null
         unwatchNetwork()
+        interruptedAt = 0
         progress.value = State.Copying(waiting.id, Source.Link, waiting.name, 0, waiting.totalBytes)
         startLinkWorker(app, waiting.id, link, http, pinned, waiting.name, stops)
     }
@@ -203,7 +236,7 @@ internal object ModelImportJob {
         worker = Thread({
             val downloader = ModelLinkDownload(http)
             var remembered = rememberedSize(app, link)
-            val result = downloader.download(app, link,
+            val ended = downloader.download(app, link,
                 progress = { copied, total ->
                     if (total != null && total != remembered) {
                         rememberSize(app, link, total)
@@ -212,6 +245,8 @@ internal object ModelImportJob {
                     copying(id, Source.Link, name, copied, total)
                 },
                 cancelled = { cancelId == id })
+            // A cancel during the last read still cancels: nothing is installed after the page said so.
+            val result = if (cancelId == id) LinkDownloadResult.Cancelled else ended
             when (result) {
                 is LinkDownloadResult.Downloaded -> {
                     forgetSize(app, link)
@@ -233,42 +268,52 @@ internal object ModelImportJob {
                 is LinkDownloadResult.Problem -> {
                     if (result.why == LinkProblem.WrongArchitecture || result.why == LinkProblem.TooLarge ||
                         result.why == LinkProblem.PrivateFile) forgetSize(app, link)
-                    if (result.why == LinkProblem.Connection && waitAgainInsteadOfFailing(app, since)) {
+                    if (result.why == LinkProblem.Connection) interrupted(id)
+                    if (result.why == LinkProblem.Connection && waitAgainInsteadOfFailing(app, id, since)) {
                         // Android closed a backgrounded app's connections, or the network charges for data now:
                         // wait for Wi-Fi (or a Hox screen) again rather than show a failure, as ModelStore does.
                         backToWaiting(app, id, link, http, pinned, name)
+                    } else if (result.why == LinkProblem.PrivateFile && !downloader.aboutGoogle) {
+                        finish(id, Source.Link, null, LinkDownloadResult.Problem(LinkProblem.Server), name)
                     } else finish(id, Source.Link, null, result, name)
                 }
                 LinkDownloadResult.Cancelled -> finishCancelled(id, Source.Link)
             }
+            if (!isActive) ModelStorage.transferEnded(app)
         }, "Hox model link download")
         worker?.start()
     }
 
     /** ModelStore's rule for a connection failure: no screen in front, a screen stopped during the transfer, or a
-     * network that charges for data now — wait again instead of showing a failure. */
-    @Synchronized private fun waitAgainInsteadOfFailing(app: Context, since: Int): Boolean =
-        started == 0 || stops != since || waitsForWifi(mobileDataChosen = false, unmetered = unmeteredNetwork(app))
+     * network that charges for data now and was not chosen — wait again instead of showing a failure. */
+    @Synchronized private fun waitAgainInsteadOfFailing(app: Context, id: Long, since: Int): Boolean =
+        started == 0 || stops != since || waitsForWifi(mobileDataChosen = onMobileData(id), unmetered = unmeteredNetwork(app))
+
+    @Synchronized private fun interrupted(id: Long) {
+        if (id == mobileDataId) interruptedAt = SystemClock.elapsedRealtime()
+    }
 
     /** Puts the same id back to waiting for Wi-Fi, keeping the link, and starts it at once when a screen is in front
      * on an unmetered network. */
     @Synchronized private fun backToWaiting(app: Context, id: Long, link: ModelLink, http: LinkHttp,
                                             pinned: PinnedModel?, name: String?) {
         if (currentId != id) return
+        if (cancelId == id) return finishCancelled(id, Source.Link)
         waitingLink = link
         waitingHttp = http
         waitingPinned = pinned
         progress.value = State.WaitingForWifi(id, Source.Link, name, rememberedSize(app, link))
         if (started == 0) return
         watchNetwork(app)
-        if (unmeteredNetwork(app) == true) startWaiting(app)
+        if (unmeteredNetwork(app) == true || onMobileData(id)) startWaiting(app)
     }
 
     @Synchronized private fun copying(id: Long, source: Source, name: String?, copied: Long, total: Long?) {
-        if (currentId == id) progress.value = State.Copying(id, source, name, copied, total)
+        if (currentId == id && cancelId != id) progress.value = State.Copying(id, source, name, copied, total)
     }
 
-    /** Cancel never races the install lock: the worker checks before every further write and finishes its own state. */
+    /** Cancel shows at once, even while a stalled read holds the worker. The job stays active until the worker ends, so
+     * no second download writes the same part file; the worker checks before every further write. */
     @Synchronized fun cancel(): Boolean {
         val state = progress.value
         val id = when (state) {
@@ -276,6 +321,7 @@ internal object ModelImportJob {
             is State.WaitingForWifi -> state.id
             else -> return false
         }
+        forgetMobileData()
         if (state is State.WaitingForWifi) {
             waitingLink = null
             waitingHttp = null
@@ -284,7 +330,11 @@ internal object ModelImportJob {
             unwatchNetwork()
             progress.value = State.Cancelled(id, state.source)
             waitingPinned = null
-        } else cancelId = id
+            waitingApp?.let(ModelStorage::transferEnded)
+        } else if (state is State.Copying) {
+            cancelId = id
+            progress.value = State.Cancelled(id, state.source)
+        }
         return true
     }
 
@@ -322,7 +372,11 @@ internal object ModelImportJob {
     private fun finishState(id: Long, state: State) {
         synchronized(this) {
             if (currentId != id) return
-            progress.value = state
+            if (state !is State.Failed || state.problem != ModelJobProblem.Connection) forgetMobileData()
+            // Adding Mox by file or link is choosing it.
+            if (state is State.Done && Mox.isFamily(state.model)) waitingApp?.let { Mox.setOn(it, true) }
+            // A read that fails after Cancel is that cancel ending, not an error to show.
+            progress.value = if (state is State.Failed && cancelId == id) State.Cancelled(id, state.source) else state
             currentId = -1
             worker = null
             waitingLink = null
@@ -335,6 +389,7 @@ internal object ModelImportJob {
     private fun finishCancelled(id: Long, source: Source) {
         synchronized(this) {
             if (currentId != id) return
+            forgetMobileData()
             progress.value = State.Cancelled(id, source)
             currentId = -1
             worker = null
@@ -365,6 +420,7 @@ internal object ModelImportJob {
         waitingHttp = null
         waitingPinned = null
         unwatchNetwork()
+        forgetMobileData()
         started = 0
         stops = 0
         if (worker == null) {

@@ -8,6 +8,10 @@ internal object InputRestart {
         restarting && inField && !typeChanged && packageName != null && packageName == previousPackage &&
             fieldId == previousFieldId && !secure
 
+    /** The same box restarted, whatever its selection says now (an app that rewrote its text): the page, caps lock and the
+     * keys under the fingers go on. A web input has no id of its own, so it always starts afresh. */
+    fun keys(sameInput: Boolean, fieldId: Int) = sameInput && fieldId > 0
+
     fun typing(sameInput: Boolean, selectionAgrees: Boolean, fieldId: Int, initialSelStart: Int, initialSelEnd: Int): Boolean =
         sameInput && selectionAgrees && fieldId > 0 && initialSelStart >= 0 && initialSelEnd >= 0
 

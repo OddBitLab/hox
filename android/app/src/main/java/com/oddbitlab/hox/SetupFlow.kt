@@ -1,17 +1,16 @@
 package com.oddbitlab.hox
 
 import android.content.Context
-import com.oddbitlab.hox.keyboard.KeyboardLetters
-import com.oddbitlab.hox.keyboard.ScreenshotRules
 import com.oddbitlab.hox.speech.DictationLanguage
 import com.oddbitlab.hox.speech.Spoken
-import java.util.Locale
 
 internal enum class SetupStep {
-    Welcome, Microphone, Keyboard, KeyboardLayout, PhotosClipboard, Mox, Try;
+    // Stored by name (SetupProgressStore), so a name stays as it is. Mox is the Models step. KeyboardLayout and
+    // PhotosClipboard were steps once: a stored one is read as nothing.
+    Welcome, Microphone, Keyboard, Mox, Try;
 
     val number get() = ordinal + 1
-    companion object { const val COUNT = 7 }
+    companion object { const val COUNT = 5 }
 }
 
 internal data class SetupSnapshot(
@@ -22,15 +21,18 @@ internal data class SetupSnapshot(
     val microphoneNeedsSettings: Boolean = false,
     val keyboardEnabled: Boolean = false,
     val keyboardChosen: Boolean = false,
-    val photosAccess: ScreenshotRules.Access = ScreenshotRules.Access.None,
     val moxInstalled: Boolean = false,
+    /** Mox switched off: not having it is a choice. */
+    val moxOff: Boolean = false,
+    /** Type is switched on in a build that runs it, and its files are not here. */
+    val typeMissing: Boolean = false,
 ) {
     fun complete(step: SetupStep) = when (step) {
         SetupStep.Welcome -> disclaimerAccepted
         SetupStep.Microphone -> microphone
         SetupStep.Keyboard -> keyboardEnabled && keyboardChosen
-        SetupStep.Mox -> moxInstalled
-        SetupStep.KeyboardLayout, SetupStep.PhotosClipboard, SetupStep.Try -> step in manualDone
+        SetupStep.Mox -> (moxOff || moxInstalled) && !typeMissing
+        SetupStep.Try -> step in manualDone
     }
 
     fun finished(step: SetupStep) = complete(step) || step in skipped
@@ -39,8 +41,7 @@ internal data class SetupSnapshot(
     /** The first step a re-entry into setup lands on: the first not complete, where a skipped state-based step
      * still counts as unfinished while its real state is missing. Home's "Finish setup" row counts the
      * microphone and the chosen keyboard, so a re-entry must land on the step that is actually missing instead
-     * of looping on Welcome; a skipped manual step (layout, photos, Try) stays skipped — skipping it was a
-     * real choice. */
+     * of looping on Welcome; a skipped Try stays skipped: skipping it was a real choice. */
     val firstUnfinishedOnReentry get() = SetupStep.entries.firstOrNull { step ->
         !complete(step) && (step !in skipped || step in stateReportedSteps)
     }
@@ -73,7 +74,8 @@ internal class SetupProgressStore(context: Context) {
         keyboardEnabled: Boolean,
         keyboardChosen: Boolean,
         moxInstalled: Boolean,
-        photosAccess: ScreenshotRules.Access = ScreenshotRules.Access.None,
+        moxOff: Boolean = false,
+        typeMissing: Boolean = false,
     ) = SetupSnapshot(
         disclaimerAccepted = disclaimerAccepted,
         manualDone = manualDone,
@@ -82,8 +84,9 @@ internal class SetupProgressStore(context: Context) {
         microphoneNeedsSettings = microphoneNeedsSettings,
         keyboardEnabled = keyboardEnabled,
         keyboardChosen = keyboardChosen,
-        photosAccess = photosAccess,
         moxInstalled = moxInstalled,
+        moxOff = moxOff,
+        typeMissing = typeMissing,
     )
 
     fun acceptNotice(versionCode: Long) {
@@ -111,14 +114,13 @@ internal class SetupProgressStore(context: Context) {
 /** Step N fills exactly N segments in the setup progress bar (never off by one). */
 internal fun filledProgressSegments(step: SetupStep): Int = step.number
 
-/** The title of a setup step, announced to TalkBack when the step changes. */
-internal fun setupStepTitle(step: SetupStep): Int = when (step) {
+/** The title of a setup step, shown on it and announced to TalkBack when the step changes. [typeInApp]: the models step
+ * has Type beside Mox. */
+internal fun setupStepTitle(step: SetupStep, typeInApp: Boolean = false): Int = when (step) {
     SetupStep.Welcome -> R.string.setup_welcome_heading
     SetupStep.Microphone -> R.string.setup_mic_title
     SetupStep.Keyboard -> R.string.setup_keyboard_title
-    SetupStep.KeyboardLayout -> R.string.setup_layout_title
-    SetupStep.PhotosClipboard -> R.string.setup_photos_title
-    SetupStep.Mox -> R.string.setup_mox_title
+    SetupStep.Mox -> if (typeInApp) R.string.setup_models_title else R.string.model_title
     SetupStep.Try -> R.string.setup_voice_title
 }
 
@@ -175,31 +177,6 @@ internal fun launchPage(savedPage: Int, priorUse: Boolean, nothingLeftToFinish: 
 /** The Try step's success state appears only after real non-whitespace text has arrived in the test box. */
 internal fun hasRealTryText(text: String): Boolean = text.any { !it.isWhitespace() }
 
-/** What keyboard layout the keyboard would use today before the user picks one in setup. */
+/** The layout the keyboard draws: the pinned one, else the dictation language's own, else English's. */
 internal fun defaultKeyboardLayout(pinned: Spoken?, spoken: DictationLanguage): Spoken =
-    pinned ?: spoken.layout ?: Spoken.English
-
-/** What keyboard layout card starts selected in setup: null means Automatic, matching Settings. */
-internal fun setupSelectedLayout(pinned: Spoken?, arabicLayout: Boolean = false): Spoken? =
-    pinned?.takeIf { !it.labs || (it == Spoken.Arabic && arabicLayout) }
-
-/** Human-readable layout family name shown on layout cards in setup and Settings. */
-internal fun layoutShortName(spoken: Spoken): String = when (spoken.layoutCode) {
-    "fr" -> "AZERTY"
-    "de", "hu" -> "QWERTZ"
-    "ru" -> "ЙЦУКЕН"
-    "ar" -> "العربية"
-    "tr" -> "Türkçe Q"
-    else -> "QWERTY"
-}
-
-/** Primary explicit layouts shown after Automatic on the Keyboard layout step (QWERTY, AZERTY, QWERTZ, plus any pinned layout). */
-internal fun primarySetupLayouts(selected: Spoken? = null): List<Spoken> = buildList {
-    val core = listOf(Spoken.English, Spoken.French, Spoken.German)
-    if (selected != null && selected !in core) add(selected)
-    core.forEach { add(it) }
-}
-
-/** Uppercase top letter row from [KeyboardLetters] for miniature card previews. */
-internal fun setupLayoutTopRow(spoken: Spoken): String =
-    KeyboardLetters.rows(spoken.layoutCode).first().uppercase(Locale.ROOT)
+    pinned?.takeIf { !it.labs } ?: spoken.layout ?: Spoken.English

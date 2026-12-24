@@ -51,6 +51,7 @@
     <string name="link_open_drive">Drive’da aç</string>
     <string name="link_problem_title">İndirme tamamlanmadı</string>
     <string name="link_problem_detail">Bağlantıyı kontrol edip yeniden deneyin.</string>
+    <string name="link_not_model_detail">Bu bağlantı bir model dosyası vermiyor. Model dosyasının doğrudan bağlantısını yapıştırın.</string>
     <string name="link_too_large_title">Dosya çok büyük</string>
     <string name="link_too_large_detail">Hox en çok 4 GB konuşma modeli indirir.</string>
     <string name="custom_model_import_detail">Drive dosyaları Android’in dosya seçicisinde buradan seçilebilir.</string>
@@ -73,6 +74,8 @@
     <string name="speech_model_more">%1$s için diğer seçenekler</string>
     <string name="speech_model_rename">Yeniden adlandır</string>
     <string name="speech_model_delete">Sil</string>
+    <string name="speech_model_delete_named">%1$s modelini sil</string>
+    <string name="speech_models_add_old_processor">Bu telefonun işlemcisi model eklemek için çok eski.</string>
     <string name="speech_model_save">Kaydet</string>
     <string name="speech_model_rename_title">Modeli yeniden adlandır</string>
     <string name="speech_model_delete_title">Model silinsin mi?</string>

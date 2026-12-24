@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
-import com.oddbitlab.hox.keyboard.ScreenshotRules
 import com.oddbitlab.hox.problems.HexProblems
 import com.oddbitlab.hox.problems.ProblemArea
 import com.oddbitlab.hox.problems.ProblemLevel
@@ -71,9 +70,6 @@ class Round8bScreenshotTest {
                 SetupFlowScreen(
                     step = step,
                     snapshot = setupFixture(step),
-                    selectedLayout = defaultLayout,
-                    arabicLayout = false,
-                    photosDenied = false,
                     transfer = if (step == SetupStep.Mox) {
                         ModelImportJob.State.Copying(1L, ModelImportJob.Source.Link, "Mox", 118_000_000L, 253_146_688L)
                     } else ModelImportJob.State.Idle,
@@ -83,8 +79,7 @@ class Round8bScreenshotTest {
                     } else "",
                     onBack = if (step.ordinal > 0) ({}) else null,
                     accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {},
+                    enableKeyboard = {}, chooseKeyboard = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -154,7 +149,6 @@ class Round8bScreenshotTest {
         microphone = step.ordinal > SetupStep.Microphone.ordinal,
         keyboardEnabled = step.ordinal >= SetupStep.Keyboard.ordinal,
         keyboardChosen = step.ordinal > SetupStep.Keyboard.ordinal,
-        photosAccess = if (step.ordinal > SetupStep.PhotosClipboard.ordinal) ScreenshotRules.Access.Full else ScreenshotRules.Access.None,
         moxInstalled = step == SetupStep.Try,
     )
 

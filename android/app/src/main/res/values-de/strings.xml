@@ -7,6 +7,7 @@
     <string name="clipboard_in_passwords">Zwischenablage in Passwortfeldern anzeigen</string>
     <string name="clipboard_in_passwords_detail">Erlaubt das Einfügen gespeicherter Einträge in Passwortfeldern. Passwörter und sensible Kopien werden weiterhin nie gespeichert.</string>
     <string name="clipboard_history">Verlauf der Zwischenablage</string>
+    <string name="clipboard_history_off_confirm">Ausschalten und alle gespeicherten Elemente löschen? Angeheftete auch.</string>
     <string name="clipboard_history_detail">Behält zuletzt kopierte Texte und Bilder auf diesem Telefon. Screenshots brauchen „Meinen letzten Screenshot vorschlagen“</string>
     <string name="clipboard_retention">Kopierte Elemente behalten</string>
     <string name="clipboard_retention_detail">Hox behält die neuesten 20 Texte und 10 Bilder. Angeheftete bleiben, bis Sie sie lösen oder löschen.</string>
@@ -51,10 +52,11 @@
     <string name="speech_model_whisper_tiny">Whisper tiny (integriert)</string>
     <string name="speech_model_tiny_note">Wird verwendet, wenn Whisper small nicht heruntergeladen ist</string>
     <string name="home_ready">Bereit</string>
-    <string name="home_no_model">Zum Diktieren ein Sprachmodell herunterladen</string>
+    <string name="home_get_model">Sprachmodell holen</string>
+    <string name="home_show_progress">Fortschritt anzeigen</string>
     <string name="home_model_downloading">Sprachmodell wird geladen, %1$d %%</string>
     <string name="home_model_waiting_wifi">Warten auf WLAN, um das Sprachmodell zu laden</string>
-    <string name="home_model_failed">Download des Sprachmodells fehlgeschlagen. Zum Wiederholen tippen.</string>
+    <string name="home_model_failed">Download des Sprachmodells fehlgeschlagen. Tippen, um den Grund zu sehen.</string>
     <string name="home_ready_downloading">Bereit, Sprachmodell bei %1$d %%</string>
     <plurals name="home_finish_setup">
         <item quantity="one">Einrichtung abschließen: %d Schritt</item>
@@ -82,7 +84,7 @@
     <string name="dictation_spoken_punctuation">Satzzeichen ansagen</string>
     <string name="dictation_spoken_punctuation_detail">Sagen Sie „Komma“ oder „Fragezeichen“</string>
     <string name="dictation_voice_edit">Per Sprache bearbeiten</string>
-    <string name="dictation_voice_edit_detail">Sagen Sie nur „lösche das letzte Wort“, „rückgängig“ oder „alles auswählen“</string>
+    <string name="dictation_voice_edit_detail">Beim Diktieren auf Englisch oder Französisch. Sagen Sie nur „delete the last word“, „undo that“ oder „select all“</string>
     <string name="dictation_noise_reduction">Geräuschreduzierung</string>
     <string name="dictation_noise_reduction_detail">Reduziert Wind- und laute Hintergrundgeräusche</string>
     <string name="auto_stop_off">Aus</string>
@@ -93,6 +95,7 @@
     <string name="settings_clean">Gesagtes bereinigen</string>
     <string name="settings_clean_detail">Entfernt Ähs, Wiederholungen und zurückgenommene Wörter</string>
     <string name="dictation_vocabulary_hint">Ein Name oder Begriff pro Zeile</string>
+    <string name="dictation_vocabulary_left_out">Einige Einträge werden nicht behalten: je 2 bis 64 Zeichen, höchstens 100.</string>
     <string name="settings_keyboard_layout">Layout</string>
     <string name="settings_layout_follows">Folgt dem Diktat (%1$s)</string>
     <string name="settings_layout_automatic_detail">Folgt Ihrer Diktatsprache</string>
@@ -139,7 +142,7 @@
     <string name="settings_privacy_dictionary">Ein unbekanntes Wort, das Sie so behalten, wie Sie es getippt haben, kommt in die Liste von Android. Dort können Sie es löschen.</string>
     <string name="settings_privacy_names">Die Namen und Begriffe, die Sie auf der Seite „Meine Wörter“ eintragen, damit Hox sie beim Diktieren wie Sie schreibt. Dort bearbeiten Sie sie.</string>
     <string name="settings_privacy_replacements">Die Wortersetzungen, die Sie auf der Seite „Meine Wörter“ hinzufügen. Hox schreibt sie anstelle der gehörten Wörter. Dort bearbeiten Sie sie.</string>
-    <string name="settings_privacy_signature">Die Signaturzeile, die Sie auf der Seite „Diktat“ wählen und die nach jedem Diktat angefügt wird. Dort schalten Sie sie aus oder bearbeiten sie.</string>
+    <string name="settings_privacy_signature">Die Signaturzeile, die Sie unter Diktat wählen und die nach jedem Diktat angefügt wird. Dort schalten Sie sie aus oder bearbeiten sie.</string>
     <string name="pinned_emoji">Angeheftete Emoji</string>
     <string name="settings_privacy_pinned_emoji">Die Emoji, die Sie in der Reihe über dem Emoji-Raster anheften. Halten Sie dort eines gedrückt, um es zu lösen.</string>
     <string name="settings_privacy_speech_requests">„Andere Apps mit Hox diktieren lassen“ diktiert auf diesem Telefon, wenn eine andere App eine Spracheingabe anfordert, und gibt den Text an diese App weiter, die ihn nach ihren eigenen Regeln behandelt. Hox behält weder Aufnahme noch Kopie.</string>
@@ -168,8 +171,7 @@
     <string name="number_row_detail">Zeigt die Ziffern 1 bis 0 über den Buchstaben</string>
     <string name="smart_quotes">Typografische Anführungszeichen</string>
     <string name="smart_quotes_detail">Schreibt ’ ‘ “ ” statt \' und \"</string>
-    <string name="late_correction">Frühere Wörter korrigieren</string>
-    <string name="late_correction_detail">Englisch und Französisch: Das nächste Wort kann das vorherige korrigieren</string>
+    <string name="late_correction_detail">Korrigiert frühere Wörter, während Sie die nächsten tippen, auf Englisch und Französisch</string>
     <string name="hold_delay">Haltedauer</string>
     <string name="hold_delay_detail">Wie lange Sie eine Taste halten, bis Akzente und Symbole erscheinen, und die Leertaste, bis das Halten wirkt</string>
     <string name="hold_delay_very_short">Sehr kurz</string>
@@ -396,12 +398,11 @@
     <string name="hardware_keyboard">Physische Tastatur</string>
     <string name="hardware_keyboard_detail">Mit verbundener Bluetooth- oder USB-Tastatur bleibt statt ausgeblendeter Tastatur eine Leiste mit Mikrofon und Vorschlägen, und Getipptes wird korrigiert. Strg+Leertaste diktiert</string>
     <string name="publisher_update_available">Hox %1$s ist verfügbar</string>
-    <string name="publisher_update_size_build">Build %1$s, %2$s</string>
     <string name="publisher_update_download">Update herunterladen</string>
-    <string name="publisher_update_downloading">%1$s von %2$s wird geladen</string>
     <string name="publisher_update_install">Update installieren</string>
     <string name="publisher_update_website">Von der Website holen</string>
     <string name="publisher_update_download_failed">Das Update konnte nicht heruntergeladen werden.</string>
+    <string name="publisher_update_no_space">Nicht genug Speicherplatz für das Update.</string>
     <string name="publisher_update_try_again">Erneut versuchen</string>
     <string name="publisher_update_checking">Wird geprüft…</string>
     <string name="publisher_update_current">Auf dem neuesten Stand</string>
@@ -412,7 +413,6 @@
     <string name="model_update_available">Mox %1$s ist verfügbar</string>
     <string name="model_update_size">%1$s Download</string>
     <string name="model_update_download">Modell herunterladen</string>
-    <string name="model_update_downloading">%1$s von %2$s wird geladen</string>
     <string name="model_update_validating">Neues Modell wird geprüft…</string>
     <string name="model_update_ready">Mox ist bereit</string>
     <string name="model_update_failed">Das Modell-Update ist fehlgeschlagen.</string>

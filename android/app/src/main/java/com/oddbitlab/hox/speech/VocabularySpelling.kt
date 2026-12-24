@@ -41,6 +41,20 @@ internal object VocabularySpelling {
         return result
     }
 
+    /** Whether [sanitize] drops an entry the person wrote. A repeated one is no loss, and a last line this short
+     * may still be being typed. */
+    fun leavesOut(rawTerms: List<String>): Boolean {
+        val keys = HashSet<String>()
+        rawTerms.forEachIndexed { index, raw ->
+            val term = raw.trim()
+            if (term.isEmpty()) return@forEachIndexed
+            if (length(term) > maxTermLength) return true
+            val key = normalize(term)
+            if (length(key) >= 2) keys += key else if (index != rawTerms.lastIndex) return true
+        }
+        return keys.size > maxTermCount
+    }
+
     fun apply(terms: List<String>, text: String, language: String? = null, frequency: WordFrequency? = null): String {
         val glued = HashMap<String, Spelling>()
         val phrases = HashMap<List<String>, Spelling>()

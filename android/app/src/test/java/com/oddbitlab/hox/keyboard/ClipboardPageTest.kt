@@ -207,7 +207,46 @@ class ClipboardPageTest {
             val theme = if (night) "dark" else "light"
             assertTrue("$theme track/panel contrast", contrastRatio(toggle.offTrackColor, panel) >= 1.2)
             assertTrue("$theme thumb/panel contrast", contrastRatio(toggle.offThumbColor, panel) >= 1.2)
-            assertTrue("$theme thumb/track contrast", contrastRatio(toggle.offThumbColor, toggle.offTrackColor) >= 1.4)
+            assertTrue("$theme thumb/track contrast", contrastRatio(toggle.offThumbColor, toggle.offTrackColor) >= 4.3)
+        }
+    }
+
+    @Test fun theScreenshotCardIsAsWideAsTheTiles() {
+        val h = harness(sampleItems(), screenshotAccess = ScreenshotRules.Access.Partial)
+        layout(h.body)
+        val card = findText(h.body, context.getString(R.string.keyboard_clipboard_grant))!!.parent as View
+        val row = findTag(h.body, "pin one")!!.parent as View
+        assertEquals(row.left, card.left)
+        assertEquals(row.right, card.right)
+    }
+
+    @Test fun aShortTileKeepsItsAgeAtTheBottom() {
+        val now = System.currentTimeMillis()
+        val h = harness(listOf(CopiedText("OK", now - 90_000), CopiedText("one\ntwo\nthree", now - 100_000)))
+        layout(h.body)
+        val density = context.resources.displayMetrics.density
+        for (tile in allViews(h.body).filter { it.tag is ClipboardTileTag }) {
+            val column = (tile as ViewGroup).getChildAt(0) as ViewGroup
+            val meta = column.getChildAt(column.childCount - 1)
+            assertEquals((9 * density).roundToInt(), tile.height - (column.top + meta.bottom))
+        }
+    }
+
+    @Test fun theEmptyPageLeavesRoomForTheScreenshotCard() {
+        val h = harness(emptyList(), screenshotAccess = ScreenshotRules.Access.Partial)
+        layout(h.body)
+        val scroll = allViews(h.body).first { it is ScrollView } as ScrollView
+        assertTrue("${scroll.getChildAt(0).height} in ${scroll.height}",
+            scroll.getChildAt(0).height + scroll.paddingBottom <= scroll.height)
+    }
+
+    @Test fun emptyAndOffSentencesMayTakeTwoLines() {
+        for (on in listOf(true, false)) {
+            val h = harness(emptyList(), on = on)
+            val detail = context.getString(if (on) R.string.keyboard_clipboard_empty_detail else R.string.keyboard_clipboard_off)
+            val title = context.getString(if (on) R.string.keyboard_clipboard_empty_title else R.string.keyboard_clipboard_off_title)
+            assertEquals(2, (findText(h.body, detail) as TextView).maxLines)
+            assertEquals(2, (findText(h.body, title) as TextView).maxLines)
         }
     }
 

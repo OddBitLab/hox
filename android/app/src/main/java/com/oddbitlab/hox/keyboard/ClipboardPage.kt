@@ -133,14 +133,17 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
     }
 
     private fun populate(parent: LinearLayout, items: List<CopiedText>, on: Boolean, available: Int) {
-        if (on && screenshotMissing()) screenshotHint(parent)
+        val hinted = on && screenshotMissing()
+        if (hinted) screenshotHint(parent)
+        // The empty page centres in what the card leaves, not below it and out of sight.
+        val free = if (hinted) available - dp(2f) - dp(48f) - dp(8f) else available
         when {
-            !on -> emptyState(parent, available, off = true)
-            items.isEmpty() -> emptyState(parent, available, off = false)
+            !on -> emptyState(parent, free, off = true)
+            items.isEmpty() -> emptyState(parent, free, off = false)
             else -> {
                 val shown = ClipboardPresentation.filter(items, filter)
                 if (shown.isEmpty()) {
-                    noMatches(parent, available)
+                    noMatches(parent, free)
                     return
                 }
                 cards(parent, shown.filter { it.pinned } + shown.filter { !it.pinned })
@@ -170,7 +173,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
             grantScreenshots()
         }, LinearLayout.LayoutParams(-2, dp(40f)))
         parent.addView(card, LinearLayout.LayoutParams(-1, dp(48f)).apply {
-            leftMargin = dp(12f); rightMargin = dp(12f); topMargin = dp(2f); bottomMargin = dp(8f)
+            leftMargin = dp(10f); rightMargin = dp(10f); topMargin = dp(2f); bottomMargin = dp(8f)
         })
     }
 
@@ -235,8 +238,9 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
             maxLines = 3; ellipsize = TextUtils.TruncateAt.END
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(-1, -2))
+        column.addView(Space(context), LinearLayout.LayoutParams(0, 0, 1f))
         column.addView(meta(item), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(7f) })
-        card.addView(column, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        card.addView(column, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun imageCard(card: FrameLayout, item: CopiedText) {
@@ -245,8 +249,9 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
             setPadding(dp(6f), dp(6f), dp(6f), dp(8f))
         }
         column.addView(thumbnail(item), LinearLayout.LayoutParams(-1, dp(64f)))
+        column.addView(Space(context), LinearLayout.LayoutParams(0, 0, 1f))
         column.addView(meta(item), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6f); marginStart = dp(6f) })
-        card.addView(column, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        card.addView(column, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun thumbnail(item: CopiedText): View {
@@ -345,12 +350,12 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
         box.addView(well, LinearLayout.LayoutParams(dp(44f), dp(44f)))
         box.addView(text(s(if (off) R.string.keyboard_clipboard_off_title else R.string.keyboard_clipboard_empty_title),
             15f, 600, R.color.ink).apply {
-            gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
             setPadding(0, dp(9f), 0, 0)
         }, LinearLayout.LayoutParams(-2, -2))
         if (off) {
             box.addView(text(s(R.string.keyboard_clipboard_off), 12.5f, 450, R.color.quiet).apply {
-                gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, dp(4f), 0, 0)
             }, LinearLayout.LayoutParams(-2, -2))
             box.addView(accentButton(s(R.string.keyboard_clipboard_turn_on)) {
@@ -358,7 +363,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
             }, LinearLayout.LayoutParams(-2, dp(38f)).apply { topMargin = dp(10f) })
         } else {
             box.addView(text(s(R.string.keyboard_clipboard_empty_detail), 12.5f, 450, R.color.quiet).apply {
-                gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                 setPadding(0, dp(4f), 0, 0)
             }, LinearLayout.LayoutParams(-2, -2))
         }

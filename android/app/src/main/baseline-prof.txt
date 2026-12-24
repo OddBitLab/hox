@@ -1,0 +1,12 @@
+# Compiled at install, so that the first showings, keys and swipes after an install or update do not run interpreted:
+# the keyboard with its strip, the typing and swipe code, and what a process runs before its first showing.
+HSPLcom/oddbitlab/hox/keyboard/**->**(**)**
+Lcom/oddbitlab/hox/keyboard/**;
+HSPLcom/oddbitlab/hox/typing/**->**(**)**
+Lcom/oddbitlab/hox/typing/**;
+HSPLcom/oddbitlab/hox/HexApplication**->**(**)**
+Lcom/oddbitlab/hox/HexApplication**;
+HSPLcom/oddbitlab/hox/FirstUseWarmUp**->**(**)**
+Lcom/oddbitlab/hox/FirstUseWarmUp**;
+HSPLcom/oddbitlab/hox/ThemedContext**->**(**)**
+Lcom/oddbitlab/hox/ThemedContext**;

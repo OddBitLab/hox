@@ -2,11 +2,16 @@ package com.oddbitlab.hox.problems
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
 import com.oddbitlab.hox.HexTheme
 import org.junit.After
 import org.junit.Before
@@ -50,7 +55,9 @@ class ProblemsPageTest {
         compose.setContent { HexTheme { ProblemsPage(initialArea = ProblemArea.Clipboard) } }
         compose.waitForIdle()
 
-        compose.onNodeWithTag("problem-filter-clipboard").assertIsDisplayed()
+        compose.onNodeWithTag("problem-filter-clipboard").assertIsDisplayed().assertIsSelected()
+            .assertHeightIsEqualTo(36.dp).assertTouchHeightIsEqualTo(48.dp)
+        compose.onNodeWithTag("problem-filter-all").assertIsNotSelected()
         compose.onNodeWithText("copy_skipped reason=sensitive length=42").assertIsDisplayed()
         compose.onAllNodesWithText("dictation_decode_failed").assertCountEquals(0)
     }

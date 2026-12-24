@@ -19,7 +19,7 @@ Names, terms and replacements you write on the My words page, the signature line
 
 Personal dictionary. An unknown word you keep as you typed it joins Android's own list, which other keyboards can read and uninstalling Hox does not remove. You delete such words in Android's settings; the Personal dictionary row on the My words page opens them.
 
-Downloaded speech models (Whisper small, the faster English model, Mox, or a model you imported) stay until you delete them on the Dictation › Speech model page.
+Downloaded speech models (Whisper small, the faster English model, Mox, or a model you imported) stay until you delete them on the Dictation › Speech model page. Type, the small typing model, is two files kept in Hox's private storage until you delete them with Delete on the Keyboard › More options page.
 
 The screenshot offer (Offer a new screenshot, Clipboard page) reads your newest screenshot only to offer pasting it above the keys. Hox stores only its number and a time marker, never the image, and never offers it in a password field.
 
@@ -34,7 +34,7 @@ Update check. When you open Hox, at most once a day and never on a network that 
 
 App update download, only when you tap Download: the file comes from the address in the signed update, on oddbitlab.com, github.com or huggingface.co, sometimes delivered by objects.githubusercontent.com or release-assets.githubusercontent.com.
 
-Model downloads, only when you tap Download or during setup: huggingface.co serves the Whisper small model (190 MB), the faster English model (135 MB) and Mox (253 MB), sometimes through its delivery hosts cdn.hf.co and cas-bridge.xethub.hf.co. Model updates offered by the signed update file use the same hosts. These requests carry a fixed Hox name (Mox's carries the app version too), never your phone's model.
+Model downloads, only when you tap Download or during setup: huggingface.co serves the Whisper small model (190 MB), the faster English model (135 MB), Mox (253 MB) and Type (50 MB, only when you ask for it), sometimes through its delivery hosts cdn.hf.co and cas-bridge.xethub.hf.co. Model updates offered by the signed update file use the same hosts. These requests carry a fixed Hox name (Mox's carries the app version too), never your phone's model.
 
 A model link you paste yourself can point to any https address; a Google Drive link is downloaded from drive.usercontent.google.com. This always follows your own tap. If the installer refuses an update, Get it from the website opens https://oddbitlab.com/hox/ in your browser, only on your tap.
 

@@ -18,7 +18,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Late correction (Settings › More options › Fix earlier words, TypingPreferences.lateCorrection) driven
+/** Late correction (Settings › More options › Type, TypingPreferences.lateCorrection) driven
  * through KeyboardEngine itself, with the harness of KeyboardAuditFixesTest: a fake editor, the shipped
  * English model and dead-centre taps. The engine sets TypingWord.lateCorrection from the preference when
  * it creates the word, so these tests cover the wiring, not only the typing model (LateCorrectionTest). */

@@ -26,10 +26,11 @@
     <string name="speech_model_tiny_note">Whisper small indirilmediğinde kullanılır</string>
 
     <string name="home_ready">Hazır</string>
-    <string name="home_no_model">Dikte için bir konuşma modeli indirin</string>
+    <string name="home_get_model">Konuşma modeli edinin</string>
+    <string name="home_show_progress">İlerlemeyi göster</string>
     <string name="home_model_downloading">Konuşma modeli indiriliyor, %%%1$d</string>
     <string name="home_model_waiting_wifi">Konuşma modelini indirmek için Wi-Fi bekleniyor</string>
-    <string name="home_model_failed">Konuşma modeli indirilemedi. Tekrar denemek için dokunun.</string>
+    <string name="home_model_failed">Konuşma modeli indirilemedi. Nedenini görmek için dokunun.</string>
     <string name="home_ready_downloading">Hazır, konuşma modeli %%%1$d</string>
     <plurals name="home_finish_setup">
         <item quantity="one">Kurulumu tamamlayın, %d adım</item>
@@ -58,7 +59,7 @@
     <string name="dictation_spoken_punctuation">Noktalama işaretlerini söyle</string>
     <string name="dictation_spoken_punctuation_detail">“Virgül” veya “soru işareti” deyin</string>
     <string name="dictation_voice_edit">Sesle düzenleme</string>
-    <string name="dictation_voice_edit_detail">Yalnızca “delete the last word”, “undo that” veya “select all” deyin</string>
+    <string name="dictation_voice_edit_detail">İngilizce veya Fransızca dikte ederken yalnızca “delete the last word”, “undo that” veya “select all” deyin</string>
     <string name="dictation_noise_reduction">Gürültü azaltma</string>
     <string name="dictation_noise_reduction_detail">Rüzgarı ve yüksek arka plan gürültüsünü yumuşatır</string>
     <string name="auto_stop_off">Kapalı</string>
@@ -70,6 +71,7 @@
     <string name="settings_clean_detail">“Iıı” seslerini, tekrarları ve geri alınan sözleri kaldırır</string>
     <string name="settings_clean_unavailable">İngilizce, Fransızca, İspanyolca, Almanca ve Norveççe için kullanılabilir</string>
     <string name="dictation_vocabulary_hint">Her satıra bir ad veya terim</string>
+    <string name="dictation_vocabulary_left_out">Bazı girişler saklanmıyor: her biri 2 ile 64 karakter arasında, en fazla 100 giriş.</string>
     <string name="settings_keyboard_layout">Düzen</string>
     <string name="settings_layout_follows">Dikteyi izler, %1$s</string>
     <string name="settings_layout_automatic_detail">Dikte dilinizi izler</string>
@@ -117,7 +119,7 @@
     <string name="settings_privacy_dictionary">Yazdığınız gibi bıraktığınız bilinmeyen bir kelime Android’in kendi listesine eklenir. Oradan silebilirsiniz.</string>
     <string name="settings_privacy_names">Kelimelerim sayfasında yazdığınız isimler ve terimler; Hox, dikte ederken bunları sizin yazımınızla yazar. Orada değiştirebilirsiniz.</string>
     <string name="settings_privacy_replacements">Kelimelerim sayfasında eklediğiniz kelime değiştirmeleri. Hox, duyduğu kelimeler yerine bunları yazar. Orada değiştirebilirsiniz.</string>
-    <string name="settings_privacy_signature">Dikte sayfasında seçtiğiniz imza satırı, her diktenin sonuna eklenir. Orada kapatabilir veya değiştirebilirsiniz.</string>
+    <string name="settings_privacy_signature">Dikte altında seçtiğiniz imza satırı, her diktenin sonuna eklenir. Orada kapatabilir veya değiştirebilirsiniz.</string>
     <string name="pinned_emoji">Sabitlenen emojiler</string>
     <string name="settings_privacy_pinned_emoji">Emoji panelinin üstündeki satırda sabitlediğiniz emojiler. Kaldırmak için birini basılı tutun.</string>
     <string name="settings_privacy_speech_requests">“Diğer uygulamaların Hox ile dikte etmesine izin ver”, başka bir uygulama sesli giriş istediğinde bu telefonda dikte eder ve metni o uygulamaya verir; uygulama metni kendi politikasına göre işler. Hox kayıt veya kopya tutmaz.</string>
@@ -136,7 +138,7 @@
     <string name="learn_fixes_delete_action">Sil</string>
     <string name="learn_fixes_cancel">İptal</string>
     <string name="signature">İmza</string>
-    <string name="signature_detail">Her diktenin sonuna “Sent from Hox” gibi bir satır ekler</string>
+    <string name="signature_detail">Her diktenin sonuna “Hox’tan gönderildi” gibi bir satır ekler</string>
     <string name="signature_default">Hox’tan gönderildi</string>
     <string name="signature_one_line">Tek satır kullanın</string>
     <string name="signature_too_long">En fazla 200 karakter kullanın</string>
@@ -147,8 +149,7 @@
     <string name="number_row_detail">Harflerin üstünde 1–0 gösterir</string>
     <string name="smart_quotes">Akıllı tırnaklar</string>
     <string name="smart_quotes_detail">\' ve \" yerine ’ ‘ “ ” yazar</string>
-    <string name="late_correction">Önceki kelimeleri düzelt</string>
-    <string name="late_correction_detail">İngilizce ve Fransızca: sonraki kelime öncekini düzeltebilir</string>
+    <string name="late_correction_detail">Siz sonraki kelimeleri yazarken öncekileri düzeltir, İngilizce ve Fransızcada</string>
     <string name="theme">Tema</string>
     <string name="theme_system">Telefonla aynı</string>
     <string name="theme_dark">Koyu</string>
@@ -174,6 +175,7 @@
     <string name="delete_words">Basılı tutunca kelime sil</string>
     <string name="delete_words_detail">Basılı tutulan Sil tuşu kelimeleri bütün olarak siler; ne kadar uzun tutarsanız o kadar hızlı</string>
     <string name="clipboard_history">Pano geçmişi</string>
+    <string name="clipboard_history_off_confirm">Kapatılıp kayıtlı tüm öğeler silinsin mi? Sabitlenenler de silinir.</string>
     <string name="clipboard_history_detail">Son kopyalanan metinleri ve resimleri bu telefonda tutar. Ekran görüntüleri için “Yeni bir ekran görüntüsü öner” gerekir</string>
     <string name="offer_copied">Az önce kopyaladığımı öner</string>
     <string name="offer_screenshot">Yeni bir ekran görüntüsü öner</string>
@@ -339,7 +341,7 @@
     <string name="custom_model_old_processor">Bu telefonun işlemcisi bu model için fazla eski, Whisper small kullanın.</string>
     <string name="model_problem_old_processor_title">İşlemci fazla eski</string>
     <!-- Settings › Problems & diagnostics. Raporun kendisi İngilizce kalır. -->
-    <string name="problems_detail">Yalnızca sürümler, anahtarlar, uzunluklar, türler, nedenler ve hata sınıfları tutulur; yazdığınız, söylediğiniz veya kopyaladığınız şey asla tutulmaz. Yardım istediğinizde raporu kendiniz paylaşırsınız.</string>
+    <string name="problems_detail">Yalnızca ayarlar, sürümler ve hata türleri tutulur; yazdığınız, söylediğiniz veya kopyaladığınız şey asla tutulmaz. Yardım istediğinizde raporu paylaşın.</string>
     <string name="problems_share">Raporu paylaş</string>
     <string name="problems_copy">Raporu kopyala</string>
     <string name="problems_clear">Temizle</string>
@@ -406,12 +408,11 @@
     <string name="password_manager_none">Yok</string>
     <string name="password_manager_service_detail">Chrome\'da Ayarlar, Otomatik doldurma hizmetleri ve ardından Başka bir hizmetle otomatik doldurma seçeneğini açın.</string>
     <string name="publisher_update_available">Hox %1$s kullanılabilir</string>
-    <string name="publisher_update_size_build">Derleme %1$s, %2$s</string>
     <string name="publisher_update_download">Güncellemeyi indir</string>
-    <string name="publisher_update_downloading">%2$s içinden %1$s indiriliyor</string>
     <string name="publisher_update_install">Güncellemeyi kur</string>
     <string name="publisher_update_website">Web sitesinden al</string>
     <string name="publisher_update_download_failed">Güncelleme indirilemedi.</string>
+    <string name="publisher_update_no_space">Güncelleme için yeterli alan yok.</string>
     <string name="publisher_update_try_again">Yeniden dene</string>
     <string name="publisher_update_checking">Kontrol ediliyor…</string>
     <string name="publisher_update_current">Güncel</string>
@@ -422,7 +423,6 @@
     <string name="model_update_available">Mox %1$s kullanılabilir</string>
     <string name="model_update_size">İndirilecek: %1$s</string>
     <string name="model_update_download">Modeli indir</string>
-    <string name="model_update_downloading">%2$s içinden %1$s indiriliyor</string>
     <string name="model_update_validating">Yeni model kontrol ediliyor…</string>
     <string name="model_update_ready">Mox hazır</string>
     <string name="model_update_failed">Model güncellemesi başarısız oldu.</string>

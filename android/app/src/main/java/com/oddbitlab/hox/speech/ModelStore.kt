@@ -21,7 +21,6 @@ import javax.net.ssl.HttpsURLConnection
 import com.oddbitlab.hox.problems.HexProblems
 import com.oddbitlab.hox.problems.ProblemArea
 import com.oddbitlab.hox.problems.ProblemLevel
-import com.oddbitlab.hox.update.ModelUpdateJob
 
 /** Whether the phone's network costs nothing per byte, as Android judges it: true on most Wi-Fi, false on mobile data or a
  * metered Wi-Fi (a phone's hotspot), null with no network. Android leaves the network's name and other location details
@@ -48,6 +47,10 @@ internal interface OfflineScreen
 internal class ModelStore(private val name: String, private val size: Long, private val hash: String,
                           private val url: String, private val extension: String,
                           internal val wifiFirst: Boolean = false) {
+    /** Whether a screen coming to the front takes a cut-off download up again by itself. Type's files are [TypeModel]'s
+     * to take up: one switched off keeps its partial file and must not. */
+    internal var resumesByItself = true
+
     companion object {
         /** Whisper small, the default speech model. */
         val small = ModelStore("whisper-small", 190085487L, "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
@@ -90,6 +93,7 @@ internal class ModelStore(private val name: String, private val size: Long, priv
     private fun partIn(dir: File) = File(dir, partFileName)
     fun installed(context: Context) = installedIn(context.noBackupFilesDir)
     internal fun installedIn(dir: File) = File(dir, fileName).takeIf { it.isFile && it.length() == size }
+    internal val sizeBytes get() = size
     /** The download's size, said before it starts. */
     val megabytes get() = ((size + 500_000) / 1_000_000).toInt()
 
@@ -116,6 +120,7 @@ internal class ModelStore(private val name: String, private val size: Long, priv
         val app = context.applicationContext
         deleteIn(app.noBackupFilesDir, app)
         forgetMobileData(app)
+        ModelStorage.transferEnded(app)
     }
     @Synchronized internal fun deleteIn(dir: File, context: Context? = null) {
         generation++
@@ -129,6 +134,20 @@ internal class ModelStore(private val name: String, private val size: Long, priv
         file.delete(); partIn(dir).delete()
         progress.value = State.Available
     }
+    /** Stops a transfer or a wait and keeps the partial file, so a later [download] goes on from there. */
+    @Synchronized internal fun stop() {
+        if (running || waiting) generation++
+        // The stopped transfer's own end must not clear the partial file ([endedStopped]).
+        transferring = -1
+        running = false
+        waiting = false
+        unwatchNetwork()
+        if (progress.value != State.Ready) progress.value = State.Available
+    }
+
+    /** A failure the person answered with a new try no longer shows. */
+    @Synchronized internal fun clearFailure() { if (progress.value is State.Retry) progress.value = State.Available }
+
     /** Whether a transfer of the current generation runs. Lock-free: read by the other channels' starters. */
     internal val downloading: Boolean
         get() = running
@@ -167,9 +186,11 @@ internal class ModelStore(private val name: String, private val size: Long, priv
     /** Downloads now on mobile data too (the waiting row's action). */
     @Synchronized fun useMobileData(context: Context) {
         val app = context.applicationContext
-        choices(app).edit().putBoolean("$name.mobileData", true).apply()
+        chooseMobileData(app)
         download(app)
     }
+
+    internal fun chooseMobileData(app: Context) = choices(app).edit().putBoolean("$name.mobileData", true).apply()
 
     private var network: ConnectivityManager.NetworkCallback? = null
     private var networkManager: ConnectivityManager? = null
@@ -211,7 +232,7 @@ internal class ModelStore(private val name: String, private val size: Long, priv
         override fun onActivityStarted(activity: Activity) {
             if (activity is OfflineScreen) return
             synchronized(this@ModelStore) {
-                if (started++ == 0 && !running && (waiting || part(activity).exists()) && installed(activity) == null) download(activity)
+                if (started++ == 0 && resumesByItself && !running && (waiting || part(activity).exists()) && installed(activity) == null) download(activity)
                 if (progress.value == State.WaitingForWifi) watchNetwork(activity.applicationContext)
             }
         }
@@ -239,8 +260,7 @@ internal class ModelStore(private val name: String, private val size: Long, priv
         if (running) return
         // One transfer at a time, whichever channel started it: an import or the update download, or the other
         // built-in model's transfer, refuses this one instead of racing it for free space and part files.
-        if (ModelImportJob.isActive || ModelUpdateJob.isActive ||
-            (if (this === small) english else small).downloading) return
+        if (ModelStorage.transferActive()) return
         if (!startsNow(mobileDataChosen(app), unmeteredNetwork(app))) {
             waiting = true; progress.value = State.WaitingForWifi; watchNetwork(app); return
         }
@@ -282,6 +302,7 @@ internal class ModelStore(private val name: String, private val size: Long, priv
                     if (started > 0) download(app)
                 } else progress.value = result
             }
+            ModelStorage.transferEnded(app)
         }, "Hox $name download").start()
     }
 

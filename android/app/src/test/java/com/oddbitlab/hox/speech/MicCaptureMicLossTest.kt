@@ -117,6 +117,8 @@ class MicCaptureMicLossTest {
         assertEquals(1, checks.get())
         assertEquals("Hox dictation", checkThread.get())
         assertTrue(notes.none { it == MIC_MUTED_NOTE })
+        // The stop is said, not silent.
+        until("note") { notes.contains("Microphone unavailable. Try again.") }
     }
 
     @Test fun fiveSecondsOfZerosWithoutSilencingStaysOneDictation() {

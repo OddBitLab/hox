@@ -50,6 +50,50 @@ class StripNoteLinesTest {
         }
     }
 
+    /** Every idle hint in every language, on the strip of a 360 dp phone. */
+    private fun everyHintIsReadInFull() {
+        val ime = Robolectric.buildService(HexKeyboard::class.java).create().get()
+        try {
+            val view = ime.onCreateInputView() as KeyboardView
+            val text = stripStatusText(view)
+            val density = ime.resources.displayMetrics.density
+            for (id in listOf(R.string.keyboard_hint_hold, R.string.keyboard_hint_no_model, R.string.keyboard_hint_password,
+                R.string.keyboard_hint_microphone, R.string.keyboard_hint_hardware)) {
+                view.status(SpeechPhase.Idle, ime.getString(id))
+                repeat(2) {
+                    view.measure(View.MeasureSpec.makeMeasureSpec((360 * density).toInt(), View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec((400 * density).toInt(), View.MeasureSpec.AT_MOST))
+                    view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+                    shadowOf(Looper.getMainLooper()).idle()
+                }
+                if (text.visibility != View.VISIBLE) continue
+                val shown = text.layout
+                val what = "${ime.getString(id)}: ${shown.lineCount} lines at ${text.textSize / density} dp, ${text.width / density} dp wide"
+                assertEquals(what, 0, (0 until shown.lineCount).sumOf { shown.getEllipsisCount(it) })
+                assertEquals(what, text.text.length, shown.getLineEnd(shown.lineCount - 1))
+                assertTrue(what, shown.lineCount <= 2 && shown.height <= text.height)
+            }
+        } finally {
+            runCatching { ime.onDestroy() }
+        }
+    }
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [34], qualifiers = "en-w360dp-h800dp-xhdpi")
+    fun hintsFitInEnglish() = everyHintIsReadInFull()
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [34], qualifiers = "de-w360dp-h800dp-xhdpi")
+    fun hintsFitInGerman() = everyHintIsReadInFull()
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [34], qualifiers = "es-w360dp-h800dp-xhdpi")
+    fun hintsFitInSpanish() = everyHintIsReadInFull()
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [34], qualifiers = "fr-w360dp-h800dp-xhdpi")
+    fun hintsFitInFrench() = everyHintIsReadInFull()
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [34], qualifiers = "it-w360dp-h800dp-xhdpi")
+    fun hintsFitInItalian() = everyHintIsReadInFull()
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [34], qualifiers = "nb-w360dp-h800dp-xhdpi")
+    fun hintsFitInNorwegian() = everyHintIsReadInFull()
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [34], qualifiers = "tr-w360dp-h800dp-xhdpi")
+    fun hintsFitInTurkish() = everyHintIsReadInFull()
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(sdk = [34], qualifiers = "zh-rCN-w360dp-h800dp-xhdpi")
+    fun hintsFitInChinese() = everyHintIsReadInFull()
+
     @Test
     @Config(sdk = [34], fontScale = 1.3f)
     fun theVoiceBarNoteGetsTwoLinesAtFontScale13() = voiceBarNoteGetsTwoLines()

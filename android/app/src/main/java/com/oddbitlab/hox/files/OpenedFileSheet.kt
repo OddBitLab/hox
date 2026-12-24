@@ -279,7 +279,9 @@ private fun problemTitle(problem: ModelPageProblem) = when (problem) {
 private fun problemDetail(state: ModelPageState.Problem): Pair<Int, Array<Any>> = when (state.why) {
     ModelPageProblem.NotReadable -> R.string.model_problem_not_model_detail to emptyArray()
     ModelPageProblem.WrongArchitecture -> R.string.model_problem_wrong_detail to emptyArray()
-    ModelPageProblem.Space -> R.string.model_problem_space_detail to arrayOf((state.neededBytes ?: 0L) / 1_000_000f)
+    ModelPageProblem.Space -> state.neededBytes
+        ?.let { R.string.model_problem_space_detail to arrayOf<Any>(it / 1_000_000f) }
+        ?: (R.string.setup_mox_failed_space to emptyArray())
     ModelPageProblem.ReadFailed -> R.string.model_problem_read_detail to emptyArray()
     ModelPageProblem.Busy -> R.string.model_problem_busy_detail to emptyArray()
     ModelPageProblem.OldProcessor -> R.string.custom_model_old_processor to emptyArray()

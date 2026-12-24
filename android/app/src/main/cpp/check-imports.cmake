@@ -1,5 +1,5 @@
 # Fails the build if a native library imports a call that starts, replaces or traces a process, or loads a shared
-# object, or exports anything but JNI entry points. RUNTIME (debug and trial fixer builds, ONNX Runtime only) checks just the calls
+# object, or exports anything but JNI entry points. RUNTIME (debug, trial and release fixer builds, ONNX Runtime only) checks just the calls
 # that start or replace a process, and that the library carries no telemetry client.
 execute_process(COMMAND "${NM}" -D --undefined-only "${LIB}" OUTPUT_VARIABLE imports COMMAND_ERROR_IS_FATAL ANY)
 set(banned fork execlp execve system)

@@ -120,7 +120,6 @@ class ResourceTranslationsTest {
     @Test fun countableNumbersArePluralsUnlessTheyAreMeasurementsOrOrdinals() {
         val measurementsOrOrdinals = mapOf(
             "setup_step_count" to "setup step ordinal",
-            "setup_mox_size" to "download size in MB",
             "setup_mox_downloading" to "download percentage",
             "setup_mox_progress_mb" to "downloaded and total size in MB",
             "setup_mox_paused" to "paused download percentage",

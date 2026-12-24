@@ -105,6 +105,15 @@ class VoiceCommandsTest {
             assertNull(sentence, VoiceCommands.match(sentence, "fr"))
     }
 
+    @Test fun scratchThatDeletesTheLastDictationOnlyAlone() {
+        for (phrase in listOf("scratch that", "Scratch that.", "um, scratch that"))
+            assertEquals(phrase, VoiceCommand.DeleteThat, VoiceCommands.match(phrase, "en"))
+        for (sentence in listOf("scratch that itch", "Don't scratch that.", "Scratch that, see you Monday", "scratch"))
+            assertNull(sentence, VoiceCommands.match(sentence, "en"))
+        assertNull(VoiceCommands.match("scratch that", "fr"))
+        assertNull(VoiceCommands.match("scratch that", "en", verbatim = true))
+    }
+
     @Test fun noCommandsOutsideFrenchAndEnglish() {
         assertNull(VoiceCommands.match("delete the last word", "de"))
         assertNull(VoiceCommands.match("delete the last word", "es"))

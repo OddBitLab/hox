@@ -41,15 +41,11 @@ class SetupTalkBackTest {
                 SetupFlowScreen(
                     step = step,
                     snapshot = snapshot,
-                    selectedLayout = null,
-                    arabicLayout = false,
-                    photosDenied = false,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
                     onBack = {},
                     accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {},
+                    enableKeyboard = {}, chooseKeyboard = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -64,15 +60,11 @@ class SetupTalkBackTest {
                 SetupFlowScreen(
                     step = step.value,
                     snapshot = SetupSnapshot(),
-                    selectedLayout = null,
-                    arabicLayout = false,
-                    photosDenied = false,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
                     onBack = null,
                     accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {},
+                    enableKeyboard = {}, chooseKeyboard = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }
@@ -97,15 +89,11 @@ class SetupTalkBackTest {
                 SetupFlowScreen(
                     step = SetupStep.Keyboard,
                     snapshot = snapshot.value,
-                    selectedLayout = null,
-                    arabicLayout = false,
-                    photosDenied = false,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
                     onBack = {},
                     accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = {}, chooseKeyboard = {}, chooseLayout = {},
-                    requestPhotos = {},
+                    enableKeyboard = {}, chooseKeyboard = {},
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = {}, skip = {},
                 )
             }

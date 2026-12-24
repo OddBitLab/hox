@@ -3,6 +3,8 @@ package com.oddbitlab.hox.typing
 import com.oddbitlab.hox.keyboard.KeyboardLetters
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -160,6 +162,33 @@ class NeverRewriteTest {
     @Test fun smsSlangSurvives() {
         assertEquals("c est bsr . ", type("c est bsr . ", "fr"))
         assertEquals("tjs ", type("tjs ", "fr"))
+    }
+
+    // Words that [type] changes after [before], each as "typed>shown".
+    private fun rewritten(words: String, before: String, lang: String) = words.split(' ').mapNotNull { word ->
+        type("$before$word ", lang).removePrefix(before).trim().takeIf { it != word }?.let { "$word>$it" }
+    }
+
+    @Test fun textingSlangSurvives() {
+        val french = "jvais j'vais jsuis j'suis jveux jpeux frr tkt tqt mdr ptdr xptdr jsp jpp wesh ouais ouaip bcp dsl stp svp " +
+            "ajd pk pq pcq pck tt pr qd nn slt cc bjr bsr trkl vrmt mtn oklm cimer sah vsy vasy att pg tlm rdv aprem appart " +
+            "resto flemme chelou ouf bg exo exos amphi prépa"
+        val english = "btw tbh ngl idk imo imho rn af fr smh omg lol lmao brb nvm fyi tmrw pls plz thx ty np yw jk irl bc ur " +
+            "thru wanna gonna gotta kinda sorta bruh bro fam lowkey highkey sus legit prolly fav convo msg txt dm gg afk yep " +
+            "nope nah yo sup broski"
+        val all = listOf(rewritten(french, "", "fr"), rewritten(french, "je pense que ", "fr"),
+            rewritten(english, "", "en"), rewritten(english, "that was ", "en"))
+        assertEquals(List(4) { emptyList<String>() }, all)
+    }
+
+    @Test fun shortSlangThatIsOftenerASlipIsNotKept() {
+        for (word in listOf("tt", "pr", "nn")) assertFalse(word, model("fr").kept(word))
+        for (word in listOf("fr", "ur", "bc", "ty", "yo", "sup")) assertFalse(word, model("en").kept(word))
+        assertTrue(model("fr").kept("jvais"))
+        assertTrue(model("en").kept("fav"))
+        // Slips next to the slang are still fixed.
+        assertEquals("j'avais ", type("j'abais ", "fr"))
+        assertEquals("the coffee ", type("the cofee ", "en"))
     }
 
     @Test fun ouStaysUnlessTheWordBeforeFavoursWhere() {

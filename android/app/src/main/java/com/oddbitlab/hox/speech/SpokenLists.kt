@@ -277,6 +277,7 @@ internal object SpokenLists {
     private class LineBreak(val breaks: String, val end: Int, val isolated: Boolean = false, val colon: Boolean = false)
 
     private const val ISOLATED_MARKS = ",.!?;"
+    private val SAID_ALONE = setOf("new line", "new paragraph", "nouvelle ligne", "nouveau paragraphe")
 
     private fun lineBreak(i: Int, words: Words, sawWord: Boolean, afterColon: Boolean): LineBreak? {
         for ((phrase, breaks) in words.table.breaks) {
@@ -290,6 +291,10 @@ internal object SpokenLists {
             if (words.table.breakObjectBlockers.has(objectWord) ||
                 words.table.breakObjectBlockers.has(objectWord?.substringAfterLast('\''))) return null
             if (words.table.breakFollowers.has(words.nextWord(end))) return null
+            // Said alone, the English and French commands are the break itself; a question stays words.
+            if (!sawWord && phrase.joinToString(" ") in SAID_ALONE &&
+                (end until words.tokens.size).none { words.tokens[it].isWord || '?' in words.tokens[it].text })
+                return LineBreak(breaks, end, isolated = true)
             // At the text start the words stay unless a later break command proves this is a command
             // too, not a noun phrase ("new line character"); an honored start command emits nothing,
             // never a leading blank line.

@@ -221,7 +221,65 @@ class SwipeLatencyTest {
         val (freshWord, freshBytes) = liftBytesFor("keyboard", advanceOnUp = true)
 
         assertEquals("Reused preview must never change which word comes out", freshWord, reusedWord)
+        // Half, not less: what the running JVM has compiled by now moves both figures (13% to 37% seen).
         assertTrue("Expected fresh decode ($freshBytes B) to allocate far more than reused lift ($reusedBytes B)",
-            reusedBytes * 4 < freshBytes)
+            reusedBytes * 2 < freshBytes)
+    }
+
+    @Test fun theLiftStartsNoPreviewButAMoveStillDoes() {
+        val (_, edit, keys) = setUpKeyboard()
+        val grid = KeyPlaneView::class.java.getDeclaredMethod("geometry").apply { isAccessible = true }.invoke(keys) as KeyGrid
+        @Suppress("UNCHECKED_CAST")
+        val letters = KeyPlaneView::class.java.getDeclaredField("letters").apply { isAccessible = true }.get(keys) as Map<Char, KeyCap>
+        val preview = KeyPlaneView::class.java.getDeclaredField("preview").apply { isAccessible = true }.get(keys) as SwipePreview
+        val inFlight = SwipePreview::class.java.getDeclaredField("inFlight").apply { isAccessible = true }
+        val first = letters.getValue('k')
+        val row = first.parent as View
+        val points = "keyboard".map { c ->
+            val point = grid.centres.getValue(c)
+            (point.x - first.left).toFloat() to (point.y - row.top).toFloat()
+        }
+        /** Swipes the path and lifts, [late] after the preview interval (where a preview could start) or within it. */
+        fun swipe(late: Boolean): String {
+            edit.setText("")
+            edit.setSelection(0)
+            ShadowLooper.idleMainLooper(1_000, TimeUnit.MILLISECONDS)
+            val base = SystemClock.uptimeMillis()
+            fun send(action: Int, time: Long, x: Float, y: Float) {
+                val event = MotionEvent.obtain(base, time, action, x, y, 0)
+                first.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            send(MotionEvent.ACTION_DOWN, base, points[0].first, points[0].second)
+            var time = base
+            for (i in 1 until points.size) {
+                val (x0, y0) = points[i - 1]
+                val (x1, y1) = points[i]
+                for (step in 1..4) {
+                    if (i == points.lastIndex && step == 4) break
+                    time += 20
+                    send(MotionEvent.ACTION_MOVE, time, x0 + (x1 - x0) * step / 4f, y0 + (y1 - y0) * step / 4f)
+                }
+            }
+            waitForPreviewIdle(preview)
+
+            // A move past the interval starts a preview; the main looper is not run, so it stays in flight.
+            ShadowLooper.idleMainLooper(SwipePreview.INTERVAL_MS + 20, TimeUnit.MILLISECONDS)
+            send(MotionEvent.ACTION_MOVE, time + 10, points.last().first - 3f, points.last().second)
+            assertTrue("a moving finger is still previewed", inFlight.getBoolean(preview))
+            waitForPreviewIdle(preview)
+
+            // The lift's point is one no preview has read.
+            if (late) ShadowLooper.idleMainLooper(SwipePreview.INTERVAL_MS + 20, TimeUnit.MILLISECONDS)
+            send(MotionEvent.ACTION_UP, time + 20, points.last().first, points.last().second)
+            assertEquals("no preview for the lift", false, inFlight.getBoolean(preview))
+            ShadowLooper.idleMainLooper()
+            return edit.text.toString()
+        }
+
+        swipe(late = false)
+        val soon = swipe(late = false)
+        assertTrue("a word went in", soon.isNotBlank())
+        assertEquals("the same word, however late the lift", soon, swipe(late = true))
     }
 }

@@ -244,6 +244,29 @@ https://huggingface.co/OddBitLab/mox/tree/main and does not ship the weights.
 
 License: https://www.apache.org/licenses/LICENSE-2.0
 
+## Type
+
+Type by The OddBit Lab (https://huggingface.co/OddBitLab/type), trained from
+scratch, Apache License 2.0. Unlike the speech models, the Android app ships
+its weights (`fixer/encoder_step_int8.onnx`, `fixer/decision_head_int8.onnx`).
+The sources of its training text are listed in
+`android/app/src/main/assets/licenses/credits.txt`.
+
+License: https://www.apache.org/licenses/LICENSE-2.0
+
+Its list of words that sound alike (`fixer/extra.tsv`) is derived from the word
+frequencies of wordfreq 3.0 by Robyn Speer
+(https://github.com/rspeer/wordfreq), Creative Commons Attribution-ShareAlike
+4.0. Changes: kept the frequent words the keyboard knows, paired those that
+sound alike or nearly alike, and left out British and American spelling pairs.
+The changed list is shared under the same license. wordfreq includes data from
+Google Books Ngram Viewer (http://books.google.com/ngrams), the Leeds Internet
+Corpus, Wikipedia, ParaCrawl, OpenSubtitles (http://www.opensubtitles.org/)
+through OPUS, and the SUBTLEX word lists by Marc Brysbaert and co-authors
+(http://crr.ugent.be/programs-data/subtitle-frequencies).
+
+License: https://creativecommons.org/licenses/by-sa/4.0/
+
 ## Cohere Transcribe
 
 Cohere's Cohere Transcribe models (`CohereLabs/cohere-transcribe-03-2026`,
@@ -410,6 +433,10 @@ License: https://www.mozilla.org/en-US/MPL/2.0/
   Silero VAD runtime code (MIT), and miniz (MIT); its `THIRD-PARTY-LICENSES.md`
   is the authority for those terms. The Silero VAD weights Hex downloads are a
   separate GGUF, covered above.
+- ONNX Runtime 1.23.2 (MIT, Copyright (c) Microsoft Corporation), in the
+  Android app only, where it runs Type. Its license and the notices of the parts
+  it contains ship in the app as `licenses/onnxruntime.txt` and
+  `notices/onnxruntime-third-party.txt`.
 - `libwebp` 1.3.1 (BSD-3-Clause), statically linked through `libwebp-sys` 0.9.6
   and the `webp` crate for WebP screenshots:
 

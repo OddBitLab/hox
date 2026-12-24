@@ -57,6 +57,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
         if (accessibilityPaneTitle != title) accessibilityPaneTitle = title
     }
     override fun shown(slots: List<Suggestion?>) = strip.suggestions(slots)
+    override val letterGrid get() = if (compact) null else keys.letterGrid
     override fun undoDictation(shown: Boolean) = strip.undo(shown)
     override fun toolsChanged() = strip.update()
     /** A copy or screenshot reached history while the Clipboard panel was already open. */
@@ -76,7 +77,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
      * replaces its toolbar too); ABC brings both back. Never in the strip without keys, which has no page for it. */
     fun openEmoji() {
         if (compact || strip.recording) return
-        closeMenu(); ime.engine.clearForDictation()
+        closeMenu(); ime.engine.openingEmoji()
         strip.visibility = GONE; keys.openEmoji(stripHeight)
     }
     val stripHeight get() = strip.stripHeight
@@ -109,6 +110,12 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
         menu.accents(accents) { accent -> closeMenu(); ime.engine.type(accent) }
     }
     fun backInMenu() { if (menu.visibility == VISIBLE) menu.back() }
+    /** A tap in the app's text leaves the menu, so that the next taps type instead of landing on its rows. The
+     * Clipboard page stays: the tap chose where to paste. */
+    fun textTapped() {
+        if (menu.visibility != VISIBLE || menu.onClipboard) return
+        heldAt = null; closeMenu()
+    }
     /** [configure] false: the caller sets typing up next (a new field), so the keys are drawn once. */
     fun closeMenu(configure: Boolean = true) {
         if (menu.visibility != VISIBLE) return
@@ -137,6 +144,8 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
         if (idle) keys.refreshSpace()
         strip.update()
     }
+    /** [hint] answers a tap that could not dictate: the strip shows it at once, for a moment. */
+    fun answer(hint: String) { status(SpeechPhase.Idle, hint); strip.answer() }
     /** iPhone Hox's light tap as dictation starts; as the microphone closes (done, cancelled or failed), a
      * lighter tick that iPhone Hox doesn't have, so someone using TalkBack, which is quiet while Hox records,
      * feels both ends: a click and a tick, as Android's own pair for a gesture's start and end. */
@@ -153,6 +162,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
     fun hexKeySideChanged() = strip.placeHexKey()
     fun setLevel(value: Float) = strip.setLevel(value)
     fun flushRollover() = keys.flushRollover()
+    fun dropDeleteSlide() = keys.dropDeleteSlide()
     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
     /** The editor went away: the next one starts on the letters. */
     fun reset() { heldAt = null; closeMenu(); closeEmoji() }

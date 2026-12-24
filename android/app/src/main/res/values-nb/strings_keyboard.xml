@@ -79,6 +79,8 @@
     <string name="keyboard_cancel_dictation">Avbryt diktering</string>
     <string name="keyboard_finish_dictation">Fullfør diktering</string>
     <string name="keyboard_undo_dictation">Angre diktering</string>
+    <string name="keyboard_retry">Kunne ikke transkribere. Trykk for å prøve igjen</string>
+    <string name="keyboard_discarded">Diktering forkastet. Trykk for å angre</string>
     <string name="keyboard_kept">Sett inn diktering</string>
     <string name="keyboard_kept_discard">Forkast diktering</string>
     <string name="keyboard_doubtful">Usikker på om jeg hørte deg. Trykk for å sette inn</string>

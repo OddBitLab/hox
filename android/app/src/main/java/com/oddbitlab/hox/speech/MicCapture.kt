@@ -175,6 +175,14 @@ private val sharedVadWarmup = VadWarmup { message ->
 /** 200 ms of silence: enough for [Whisper.vadSegments] to load the bundled Silero model, with no speech to find. */
 private const val VAD_WARMUP_SAMPLES = 3_200
 
+/** Why a dictation's audio is held for one more try. */
+internal enum class Held { Failed, Discarded }
+
+/** How long that audio stays, in memory only. */
+internal const val HELD_AUDIO_MS = 8_000L
+/** A recording discarded with ✕ can be taken back only when it is longer than this. */
+private const val UNDO_DISCARD_SECONDS = 10
+
 /** Where a dictation was made, for Labs › Diagnostics' last dictation. */
 internal enum class DictationPlace { Keyboard, Home, QuickSettings, SpeechRequest, Recognizer }
 
@@ -253,12 +261,17 @@ internal class MicCapture(
      * typed. Null callers (Home, the quick sheet, the speech service) keep today's behaviour. The text, what was
      * heard, the options and the field number, as [insert] gets them. */
     private val offer: ((String, String, SpeechOptions, Int) -> Unit)? = null,
+    /** A dictation's audio is held for [resume] (why, and its field number), or is gone (null). Null callers hold
+     * nothing. */
+    private val held: ((Held?, Int) -> Unit)? = null,
 ) {
     private class Ticket(val options: SpeechOptions, val field: Int, val end: SpeechEnd?, val audio: Context?,
                          val noiseReduction: Boolean) {
         val job = jobs.incrementAndGet()
         @Volatile var finish = false
         @Volatile var cancelled = false
+        /** Discarded by the person's ✕ while recording, set before [cancelled]. */
+        @Volatile var undoable = false
         /** The device this recording captures from went away mid-dictation: its text goes in with the
          * microphone note. */
         @Volatile var deviceGone = false
@@ -315,7 +328,19 @@ internal class MicCapture(
         @Volatile var startSounded = false
         var stopSoundAt = 0L
         var failed = false
+        /** A copy of the audio that couldn't be transcribed, on its way to [spare]. */
+        var retryAudio: ShortArray? = null
+        var retryNote: String? = null
+        /** A held recording transcribed again: not a dictation for Diagnostics to time. */
+        var replay = false
     }
+    /** No reference to its ticket, which holds the whole recording. */
+    private class Spare(val pcm: ShortArray, val options: SpeechOptions, val field: Int, val noiseReduction: Boolean,
+                        val note: String?)
+    private var spare: Spare? = null
+    /** The job of the newest dictation started or resumed: only its audio may be held. */
+    private var latest = 0L
+    private val expireSpare = Runnable { forgetHeld() }
     private val main = Handler(Looper.getMainLooper())
     private val recorder = Executors.newSingleThreadExecutor { Thread(it, "Hox dictation") }
     private val transcriber = Executors.newSingleThreadExecutor { Thread(it, "Hox transcription") }
@@ -353,6 +378,8 @@ internal class MicCapture(
         }
         val ticket = Ticket(options, field, end, audio, SpeechPreferences(context).noiseReduction)
         DictationSounds.prepare(context)?.let { ticket.sounds = true; ticket.guardMs = it; ticket.startPending = true }
+        forgetHeld()
+        latest = ticket.job
         active = ticket
         publish(SpeechPhase.Opening)
         // The model loads while the person speaks, not after they let go.
@@ -404,6 +431,7 @@ internal class MicCapture(
         if (ticket != null) {
             // Like the stop sound, only once the start sound has played.
             if (ticket.sounds && ticket.startSounded) DictationSounds.play(SoundCue.Cancel)
+            ticket.undoable = true
             ticket.cancelled = true
             active = null
             // A piece or speculation of it may be transcribing already.
@@ -422,6 +450,7 @@ internal class MicCapture(
 
     /** Nothing recording or transcribing goes in: Next keyboard, Home or the Quick Settings sheet closing. A decode in progress stops too, or the next dictation's load and decode would wait for it. */
     fun cancel(sound: Boolean = false) {
+        forgetHeld()
         // Labs › Dictation sounds: the cancel sound only when the person discards a dictation (✕, Cancel, Home's pages)
         // and something was discarded; Hox closing, the screen going off or a field going away discard silently.
         // A recording counts once its start sound played, like the stop sound; a transcribing one already sounded both.
@@ -438,6 +467,34 @@ internal class MicCapture(
     }
 
     fun close() { cancel(); recorder.shutdownNow(); transcriber.shutdownNow() }
+
+    /** Drops the held audio, and any on its way. */
+    fun forgetHeld() {
+        latest = 0L
+        main.removeCallbacks(expireSpare)
+        if (spare == null) return
+        spare = null
+        held?.invoke(null, 0)
+    }
+
+    /** Transcribes the held audio; its text goes in like any dictation's. */
+    fun resume() {
+        val audio = spare ?: return
+        if (active != null || microphoneHolder != null) return
+        forgetHeld()
+        val ticket = Ticket(audio.options, audio.field, null, null, audio.noiseReduction)
+        ticket.finish = true
+        ticket.replay = true
+        latest = ticket.job
+        transcribe(ticket, audio.pcm, audio.pcm.size, audio.note)
+    }
+
+    private fun hold(why: Held, job: Long, audio: Spare) {
+        if (latest != job) return
+        spare = audio
+        main.postDelayed(expireSpare, HELD_AUDIO_MS)
+        held?.invoke(why, audio.field)
+    }
 
     private fun current() = when {
         active != null -> phase.takeIf { it == SpeechPhase.Opening || it == SpeechPhase.Listening } ?: SpeechPhase.Listening
@@ -477,7 +534,7 @@ internal class MicCapture(
                 else insert(it, next.heard ?: it, next.written ?: next.options, next.field)
             }
             sound(next)
-            next.spent?.let {
+            next.spent?.takeIf { !next.replay }?.let {
                 val times = durations(next, it, if (next.text != null) System.nanoTime() else 0L)
                 lastDictation.value = times
                 DictationWaits.add(times)
@@ -488,6 +545,18 @@ internal class MicCapture(
             }
         }
         publish(current(), shown)
+        // After the note is shown, so the offer can take its place.
+        ticket.retryAudio?.takeIf { ticket !in queue && !ticket.left }?.let {
+            ticket.retryAudio = null
+            hold(Held.Failed, ticket.job, Spare(it, ticket.options, ticket.field, ticket.noiseReduction, ticket.retryNote))
+        }
+    }
+
+    private fun failTranscription(ticket: Ticket, pcm: ShortArray, count: Int, note: String?) {
+        if (held != null) try { ticket.retryAudio = pcm.copyOf(count); ticket.retryNote = note } catch (_: OutOfMemoryError) {
+            // No room for a copy: the failure is only said.
+        }
+        complete(ticket, "Couldn’t transcribe. Try again.", failed = true)
     }
 
     /** Labs › Dictation sounds once [ticket]'s outcome is shown: the error sound for a failure, and done for text that
@@ -759,7 +828,7 @@ internal class MicCapture(
                     when (val text = heard.text?.let { SpokenText.format(it, options) }) {
                         null -> {
                             HexProblems.record(context, ProblemArea.Dictation, ProblemLevel.Error, "dictation_decode_failed")
-                            complete(ticket, "Couldn’t transcribe. Try again.", failed = true)
+                            failTranscription(ticket, pcm, count, note)
                         }
                         "" -> {
                             HexProblems.record(context, ProblemArea.Dictation, ProblemLevel.Warn, "dictation_empty_result")
@@ -779,10 +848,10 @@ internal class MicCapture(
                     complete(ticket, "Speech model unavailable", failed = true)
                 } catch (e: Exception) {
                     HexProblems.record(context, ProblemArea.Dictation, ProblemLevel.Error, "dictation_transcribe_failed", e)
-                    complete(ticket, "Couldn’t transcribe. Try again.", failed = true)
+                    failTranscription(ticket, pcm, count, note)
                 } catch (_: OutOfMemoryError) {
                     HexProblems.record(context, ProblemArea.Dictation, ProblemLevel.Error, "dictation_transcribe_out_of_memory")
-                    complete(ticket, "Couldn’t transcribe. Try again.", failed = true)
+                    failTranscription(ticket, pcm, count, note)
                 } finally {
                     freeSpeculationAudio(ticket)
                     decoding = null
@@ -1156,6 +1225,16 @@ internal class MicCapture(
                 ticket.cancelled -> outcome = {
                     HexProblems.record(context, ProblemArea.Dictation, ProblemLevel.Info, "dictation_aborted_before_decode")
                     freeSpeculationAudio(ticket)
+                    if (held != null && ticket.undoable && count > rate * UNDO_DISCARD_SECONDS && heardVoiced >= rate / 10) {
+                        val audio = try {
+                            trimmedSpeechInput(heardPcm, heardEdges.first, heardEdges.last, count, rate)
+                                .let { it.pcm.copyOf(it.count) }
+                        } catch (_: OutOfMemoryError) { null }
+                        if (audio != null) main.post {
+                            hold(Held.Discarded, ticket.job,
+                                Spare(audio, ticket.options, ticket.field, ticket.noiseReduction, null))
+                        }
+                    }
                 }
                 // Nothing could be reserved at all: fail cleanly instead of leaving the dictation stuck.
                 buffer.limit == 0 -> outcome = {
@@ -1195,9 +1274,9 @@ internal class MicCapture(
                     if (!ticket.speculationTried && ticket.speculationNotTried == null) ticket.speculationNotTried = "no quiet end before ✓"
                     transcribe(ticket, trimmed.pcm, trimmed.count, when {
                         hitLimit -> RECORDING_LIMIT_NOTE
-                        // The microphone failed mid-dictation or its device left: the text said
-                        // so far goes in with a note saying the microphone stopped.
-                        micFailed || ticket.deviceGone -> "Microphone unavailable. Try again."
+                        // The microphone failed mid-dictation, its device left or another app took it: the
+                        // text said so far goes in with a note saying the microphone stopped.
+                        micFailed || ticket.deviceGone || silenced -> "Microphone unavailable. Try again."
                         else -> null
                     })
                 }

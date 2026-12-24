@@ -543,6 +543,9 @@ class InsertionTest {
         // Its space never makes a double-space period: a mark, not a letter or digit, is before it.
         assertEquals(false, SpaceRules.periodFits("here, "))
         assertEquals(false, SpaceRules.periodFits("here) "))
+        // After a closing quote, a square bracket or a per cent sign that ends a word or a number.
+        for (text in listOf("\"see you\" ", "“ok” ", "‘ok’ ", "«oui» ", "[ok] ", "{ok} ", "10% ")) assertEquals(text, true, SpaceRules.periodFits(text))
+        for (text in listOf("say \" ", "\" ", "% ", "ok.\" ", " - ", "ok\"  ")) assertEquals(text, false, SpaceRules.periodFits(text))
     }
     // iOS CleanupTaggerTests' English examples and its hand-written set, met with rules (no tagger).
     @Test fun englishCleanupRulesMeetTheTaggersExamples() {
@@ -877,6 +880,15 @@ class InsertionTest {
         for (opening in listOf("(", "[", "“", "¿", "¡", "@", "#", "/")) assertFalse(opening, SwipeText.needsSpace("see $opening"))
         assertFalse(SwipeText.needsSpace("he said \""))
         assertTrue(SwipeText.needsSpace("he said \"yes\""))
+        // A hyphen on a word joins the next one; a dash between spaces or after a number does not.
+        assertFalse(SwipeText.needsSpace("rendez-"))
+        assertFalse(SwipeText.needsSpace("a - "))
+        assertTrue(SwipeText.needsSpace("a -"))
+        assertTrue(SwipeText.needsSpace("5-"))
+        // An apostrophe joins only after an elision of the language.
+        assertFalse(SwipeText.needsSpace("l'") { true })
+        assertTrue(SwipeText.needsSpace("the dogs'") { false })
+        assertTrue(SwipeText.needsSpace("the dogs") { true })
     }
 
     @Test fun aSwipeWhereDeleteTookAWordBackTypesItsNextReading() {

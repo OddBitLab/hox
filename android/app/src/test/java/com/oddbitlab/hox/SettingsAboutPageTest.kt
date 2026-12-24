@@ -61,7 +61,7 @@ class SettingsAboutPageTest {
         // About and help shows its rows and the version line.
         compose.onNodeWithText("Updates").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("What’s new").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Run setup again").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Setup").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Report a problem").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("What Hox keeps").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Licences").performScrollTo().assertIsDisplayed()
@@ -84,7 +84,9 @@ class SettingsAboutPageTest {
         compose.onNodeWithText("Privacy policy").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("What Hox keeps").assertIsDisplayed()
+        // Back finds the page where it was left, at its policy link.
+        compose.onNodeWithText("Privacy policy").assertIsDisplayed()
+        compose.onNodeWithText("What Hox keeps").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
 
@@ -98,7 +100,8 @@ class SettingsAboutPageTest {
         compose.onNodeWithText(firstLicence).assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Licences").assertIsDisplayed()
+        compose.onNodeWithText(firstLicence).assertIsDisplayed()
+        compose.onNodeWithText("Licences").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Report a problem").performScrollTo().assertIsDisplayed()

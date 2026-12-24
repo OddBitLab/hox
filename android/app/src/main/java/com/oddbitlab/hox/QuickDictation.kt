@@ -52,6 +52,8 @@ import com.oddbitlab.hox.speech.MicCapture
 import com.oddbitlab.hox.speech.OfflineScreen
 import com.oddbitlab.hox.speech.SpeechPhase
 import com.oddbitlab.hox.speech.SpeechPreferences
+import com.oddbitlab.hox.speech.canDictateNow
+import com.oddbitlab.hox.speech.noModelNote
 import com.oddbitlab.hox.speech.keepAwake
 
 /** Labs › Dictate from Quick Settings: a Quick Settings tile that opens [QuickDictationActivity], a small sheet over the
@@ -166,7 +168,8 @@ class QuickDictationActivity : ComponentActivity(), OfflineScreen {
         when {
             granted -> {
                 if (setupPrefs.getBoolean("asked", false)) setupPrefs.edit().remove("asked").apply()
-                capture.start(speech.options(null))
+                if (canDictateNow(this)) capture.start(speech.options(null))
+                else note = getString(noModelNote(this))
             }
             // Setup's own record of having asked: refused for good, Android won't ask again.
             setupPrefs.getBoolean("asked", false) && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) -> {
@@ -250,7 +253,7 @@ private fun QuickSheet(phase: SpeechPhase, note: String?, copied: Boolean, micNe
                     lines = 2, mod = Modifier.padding(horizontal = 4.dp))
                 // Home's Dictate bar: the main action, and ✕ beside it.
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colorResource(R.color.ink))
-                    .height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                    .heightIn(min = 52.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f).fillMaxHeight()
                         .clickable(phase != SpeechPhase.Transcribing, role = Role.Button, onClick = primary)
                         .semantics {
@@ -263,7 +266,8 @@ private fun QuickSheet(phase: SpeechPhase, note: String?, copied: Boolean, micNe
                             SpeechPhase.Idle -> R.string.home_dictate
                             SpeechPhase.Transcribing -> R.string.home_transcribing
                             else -> R.string.home_finish
-                        }), inverted = true, weight = FontWeight.SemiBold)
+                        }), inverted = true, weight = FontWeight.SemiBold,
+                            mod = Modifier.padding(vertical = 4.dp), align = wrappedAlign())
                     }
                     Box(Modifier.fillMaxHeight().widthIn(min = 68.dp).clickable(role = Role.Button, onClick = dismiss)
                         .padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {

@@ -84,6 +84,8 @@
     <string name="keyboard_cancel_dictation">Cancelar dictado</string>
     <string name="keyboard_finish_dictation">Finalizar dictado</string>
     <string name="keyboard_undo_dictation">Deshacer dictado</string>
+    <string name="keyboard_retry">No se pudo transcribir. Toca para reintentar</string>
+    <string name="keyboard_discarded">Dictado descartado. Toca para deshacer</string>
     <string name="keyboard_kept">Insertar dictado</string>
     <string name="keyboard_kept_discard">Descartar dictado</string>
     <string name="keyboard_doubtful">No sé si te he oído bien. Toca para insertar</string>

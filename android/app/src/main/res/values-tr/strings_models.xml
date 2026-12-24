@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Mox and Type, each a download and a switch. -->
+    <string name="keyboard_hint_mox_off">Mox kapalı. Hox’ta Dikte, Konuşma modeli bölümünden açın.</string>
+    <string name="home_mox_off">Mox kapalı</string>
+    <string name="home_turn_on_mox">Mox’u aç</string>
+    <string name="mox_switch">Mox’u kullan</string>
+    <string name="mox_switch_detail">Kapalıyken Mox kullanılmaz. Hiçbir şey silinmez.</string>
+    <string name="setup_mox_line">Söylediklerinizi yazıya döker.</string>
+    <string name="models_download_size">İndir (%1$s)</string>
+    <string name="type_queued">Diğer indirme bekleniyor</string>
+    <string name="type_ready">Type bu telefonda hazır.</string>
+    <string name="setup_try_type_detail">Kutuya dokunun ve birkaç kelime yazın.</string>
+    <string name="setup_try_type_hint">Bir şeyler yazın</string>
+</resources>

@@ -138,6 +138,11 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
         }
     }
 
+    /** Whether a [LinkProblem.PrivateFile] result is about Google: a Drive link, Drive's download address or the sign-in. Any
+     * other web page is just not a model file. */
+    var aboutGoogle = false
+        private set
+
     private class RestartDownload : Exception()
     private data class Response(val target: String, val http: LinkHttpResponse)
 
@@ -174,14 +179,19 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
         val opened = try {
             open(link.url, copied, kept?.validator)
         } catch (_: PrivateRedirect) {
+            aboutGoogle = true
             return problem(context, LinkProblem.PrivateFile, "link_download_google_sign_in")
         } catch (e: RestartDownload) {
             throw e
+        } catch (_: Refused) {
+            // The server answered, so this is not the connection: waiting or checking it would not help.
+            return problem(context, LinkProblem.Server, "link_download_refused")
         } catch (e: IOException) {
             HexProblems.record(context, ProblemArea.SpeechModel, ProblemLevel.Warn, "link_download_open_failed", e)
             return LinkDownloadResult.Problem(LinkProblem.Connection)
         }
         val response = opened.http
+        aboutGoogle = link.drive || ModelLinks.isDriveDownload(opened.target)
         try {
             if (response.contentType?.contains("text/html", ignoreCase = true) == true) {
                 return problem(context, LinkProblem.PrivateFile, "link_download_html_answer")
@@ -337,7 +347,9 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
                 }
                 else -> {
                     response.close()
-                    throw IOException("server refused")
+                    // A busy or failing server may answer later: that waits and retries like a dropped connection.
+                    if (response.code >= 500 || response.code == 408 || response.code == 429) throw IOException("server busy")
+                    throw Refused()
                 }
             }
         }
@@ -345,6 +357,7 @@ internal class ModelLinkDownload(private val http: LinkHttp = HttpsLinkHttp,
     }
 
     private class PrivateRedirect : IOException()
+    private class Refused : IOException("server refused")
 
     private fun totalSize(response: LinkHttpResponse, offset: Long): Long? {
         if (response.code == 200) return response.contentLength

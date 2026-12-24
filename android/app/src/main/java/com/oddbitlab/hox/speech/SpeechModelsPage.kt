@@ -32,9 +32,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,13 +45,20 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.oddbitlab.hox.Action
 import com.oddbitlab.hox.Card
+import com.oddbitlab.hox.HighlightLines
+import com.oddbitlab.hox.Highlights
+import com.oddbitlab.hox.HoxPrimaryButton
+import com.oddbitlab.hox.HoxTextButton
 import com.oddbitlab.hox.Label
 import com.oddbitlab.hox.R
 import com.oddbitlab.hox.Rule
 import com.oddbitlab.hox.Section
+import com.oddbitlab.hox.Toggle
+import com.oddbitlab.hox.files.ModelProgress
 import com.oddbitlab.hox.inter
 import com.oddbitlab.hox.modelAction
 import com.oddbitlab.hox.modelStatus
+import com.oddbitlab.hox.shortened
 import com.oddbitlab.hox.update.ModelUpdateJob
 import com.oddbitlab.hox.update.UpdateCenter
 import java.util.Locale
@@ -107,19 +117,40 @@ internal fun SpeechModelsPage(
     header: @Composable () -> Unit = {},
     importMobileData: () -> Unit = {},
     importBusy: Boolean = false,
+    /** The Mox switch, off keeping its file on the phone. */
+    moxOn: Boolean = true,
+    onMox: (Boolean) -> Unit = {},
 ) {
     var menuFor by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<ImportedModel?>(null) }
     var deleting by remember { mutableStateOf<ImportedModel?>(null) }
     var deletingBuiltin by remember { mutableStateOf<Pair<SpeechModelKind, String>?>(null) }
 
-    val sortedImported = importedModels.sortedByDescending { Mox.isMox(it) }
+    val sortedImported = importedModels.sortedByDescending { Mox.isFamily(it) }
+    val lastMox = sortedImported.indexOfLast { Mox.isFamily(it) }
+    val moxSwitch: @Composable () -> Unit = {
+        Rule()
+        Toggle(stringResource(R.string.mox_switch), stringResource(R.string.mox_switch_detail), moxOn, change = onMox)
+    }
     storageTotalMb?.let { Label(stringResource(R.string.models_total, it), muted = true, size = 14,
         mod = Modifier.padding(horizontal = 4.dp).testTag("speech-models-total")) }
     header()
-    Section(stringResource(R.string.speech_models_yours))
+    // TalkBack hears a Mox download end or stall, never its percentage. On the heading, which stays while the
+    // download's row turns into the model's.
+    val moxState = if (importJob is ModelImportJob.State.Done) {
+        if (importJob.source == ModelImportJob.Source.Link && Mox.isMox(importJob.model)) stringResource(R.string.setup_mox_ready)
+        else null
+    } else when (val job = importJob.asMoxJob()) {
+        is ModelImportJob.State.WaitingForWifi -> stringResource(R.string.setup_mox_waiting_wifi)
+        is ModelImportJob.State.Failed -> stringResource(moxFailureRes(job.problem))
+        else -> null
+    }
+    Section(stringResource(R.string.speech_models_yours), Modifier.semantics {
+        liveRegion = LiveRegionMode.Polite
+        if (moxState != null) stateDescription = moxState
+    })
     Card(mod = Modifier.testTag("speech-models-yours")) {
-        if (sortedImported.none { Mox.isMox(it) }) {
+        if (lastMox < 0) {
             // A Mox download started here or in setup: the row says how it goes and keeps its one action.
             val moxJob = if (parakeetSupported) importJob.asMoxJob() else null
             BuiltinRow("Mox",
@@ -138,11 +169,15 @@ internal fun SpeechModelsPage(
                     else -> if (parakeetSupported) stringResource(R.string.setup_mox_download) else null
                 },
                 when (moxJob) {
-                    is ModelImportJob.State.Copying -> cancelImport
+                    // Only the word Cancel stops the download, never a tap elsewhere on the row.
+                    is ModelImportJob.State.Copying -> null
                     is ModelImportJob.State.WaitingForWifi -> importMobileData
                     is ModelImportJob.State.Failed -> moxAction
-                    else -> if (parakeetSupported) moxAction else ({})
-                })
+                    else -> if (parakeetSupported) moxAction else null
+                },
+                actionClick = if (moxJob is ModelImportJob.State.Copying) cancelImport else null)
+            // Switched off with no file: the switch is still here, where the keyboard's note sends people.
+            if (!moxOn) moxSwitch()
             if (sortedImported.isNotEmpty()) Rule()
         }
         sortedImported.forEachIndexed { index, model ->
@@ -151,79 +186,26 @@ internal fun SpeechModelsPage(
                 unsupported = !parakeetSupported,
                 menuOpen = menuFor == model.id,
                 openMenu = { menuFor = model.id }, closeMenu = { menuFor = null },
-                choose = if (parakeetSupported) ({ chooseModel(SpeechModelKind.Custom, model.id) }) else ({}),
+                choose = if (parakeetSupported) ({ chooseModel(SpeechModelKind.Custom, model.id) }) else null,
                 rename = { menuFor = null; renaming = model },
                 delete = { menuFor = null; deleting = model })
+            if (index == lastMox) moxSwitch()
         }
     }
 
     if (modelUpdate != null || modelUpdateJob !is ModelUpdateJob.State.Idle || rollbackLabel != null) {
         Section(stringResource(R.string.model_update_section))
         Card(mod = Modifier.testTag("speech-models-update")) {
-            var firstRow = true
-            if (modelUpdate != null) {
-                if (!firstRow) Rule()
-                firstRow = false
-                if (modelUpdate.needsAppUpdate) {
-                    ActionRow(stringResource(R.string.model_update_needs_app, modelUpdate.model.id),
-                        stringResource(R.string.publisher_update_ready), appUpdateAction)
-                } else {
-                    val french = Locale.getDefault().language.startsWith("fr")
-                    val better = (if (french) modelUpdate.model.betterFr else modelUpdate.model.betterEn).take(2).joinToString(". ")
-                    ActionRow(stringResource(R.string.model_update_available, modelUpdate.model.version),
-                        listOf(better, stringResource(R.string.model_update_size,
-                            ((modelUpdate.variant.size + 500_000) / 1_000_000).toString())).filter { it.isNotBlank() }.joinToString("\n"),
-                        modelUpdateAction, action = stringResource(R.string.model_update_download))
-                }
-            }
-            when (val job = modelUpdateJob) {
-                ModelUpdateJob.State.WaitingForWifi -> {
-                    if (!firstRow) Rule()
-                    firstRow = false
-                    ActionRow(stringResource(R.string.model_update_download),
-                        stringResource(R.string.home_model_waiting_wifi),
-                        modelUpdateMobileData, action = stringResource(R.string.model_use_mobile_data))
-                }
-                is ModelUpdateJob.State.Downloading -> {
-                    if (!firstRow) Rule()
-                firstRow = false
-                    ActionRow(stringResource(R.string.model_update_download),
-                        stringResource(R.string.model_update_downloading,
-                            ((job.done + 500_000) / 1_000_000).toString(), ((job.total + 500_000) / 1_000_000).toString()),
-                        modelUpdateCancel, action = stringResource(R.string.words_cancel))
-                }
-                ModelUpdateJob.State.Validating -> {
-                    if (!firstRow) Rule()
-                firstRow = false
-                    ActionRow(stringResource(R.string.model_update_validating), "", {})
-                }
-                is ModelUpdateJob.State.Done -> {
-                    if (!firstRow) Rule()
-                firstRow = false
-                    ActionRow(stringResource(R.string.model_update_ready), "", {})
-                }
-                is ModelUpdateJob.State.ValidationFailed -> {
-                    if (!firstRow) Rule()
-                firstRow = false
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Label(stringResource(R.string.model_update_validation_failed), size = 14, muted = true)
-                        Row {
-                            Action(stringResource(R.string.model_update_keep_file), modelUpdateKeep)
-                            Action(stringResource(R.string.model_update_delete_file), modelUpdateDiscard)
-                        }
-                    }
-                }
-                ModelUpdateJob.State.Failed -> {
-                    if (!firstRow) Rule()
-                firstRow = false
-                    ActionRow(stringResource(R.string.model_update_failed), "", modelUpdateAction,
-                        action = stringResource(R.string.model_update_try_again))
-                }
-                else -> Unit
-            }
+            val needsApp = modelUpdate?.needsAppUpdate == true
+            val block = modelUpdateJob !is ModelUpdateJob.State.Idle || (modelUpdate != null && !needsApp)
+            if (modelUpdate != null && needsApp) ActionRow(
+                stringResource(R.string.model_update_needs_app, Mox.DISPLAY_NAME + " " + modelUpdate.model.version),
+                stringResource(R.string.publisher_update_ready), appUpdateAction)
+            if (needsApp && block) Rule()
+            if (block) ModelUpdateBlock(modelUpdate?.takeUnless { needsApp }, modelUpdateJob, modelUpdateAction, modelUpdateMobileData,
+                modelUpdateCancel, modelUpdateKeep, modelUpdateDiscard)
             if (rollbackLabel != null) {
-                if (!firstRow) Rule()
-                firstRow = false
+                if (modelUpdate != null || block) Rule()
                 ActionRow(stringResource(R.string.model_update_go_back, rollbackLabel),
                     stringResource(R.string.model_update_rollback_detail), rollbackAction)
             }
@@ -242,7 +224,8 @@ internal fun SpeechModelsPage(
             smallInUse,
             if (!smallInUse) modelAction(whisper)?.let { stringResource(it) } else null,
             // Until its file is here, the model in use stays in use: a tap only starts the download.
-            { if (whisper == ModelStore.State.Ready) chooseModel(SpeechModelKind.WhisperSmall, null) else whisperAction() },
+            if (whisper is ModelStore.State.Loading) null
+            else ({ if (whisper == ModelStore.State.Ready) chooseModel(SpeechModelKind.WhisperSmall, null) else whisperAction() }),
             if (activeModel.kind != SpeechModelKind.WhisperSmall && SpeechModelKind.WhisperSmall in downloadedBuiltins &&
                 whisper == ModelStore.State.Ready) ({ deletingBuiltin = SpeechModelKind.WhisperSmall to whisperSmallName }) else null,
             whisperSmallName)
@@ -266,7 +249,7 @@ internal fun SpeechModelsPage(
     Card(mod = Modifier.testTag("speech-models-actions")) {
         if (!parakeetSupported) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Label(stringResource(R.string.custom_model_old_processor), size = 14, muted = true)
+                Label(stringResource(R.string.speech_models_add_old_processor), size = 14, muted = true)
             }
         } else {
             ActionRow(stringResource(R.string.custom_model_import), stringResource(R.string.custom_model_import_detail), chooseFile)
@@ -315,13 +298,60 @@ internal fun SpeechModelsPage(
         dismiss = { deleting = null }, confirm = { deleteModel(model.id); deleting = null }) }
 }
 
+/** A new Mox, offered the way the app's own update is on Home: what it is, one button, and in the button's place
+ * the download's progress. */
+@Composable
+private fun ModelUpdateBlock(offer: UpdateCenter.ModelOffer?, job: ModelUpdateJob.State, download: () -> Unit,
+                             mobileData: () -> Unit, cancel: () -> Unit, keep: () -> Unit, discard: () -> Unit) {
+    // A quiet text button at the end brings its own room.
+    val quietEnd = job is ModelUpdateJob.State.Downloading || job is ModelUpdateJob.State.ValidationFailed
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (quietEnd) 4.dp else 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        val line = when (job) {
+            ModelUpdateJob.State.WaitingForWifi -> stringResource(R.string.home_model_waiting_wifi)
+            ModelUpdateJob.State.Validating -> stringResource(R.string.model_update_validating)
+            is ModelUpdateJob.State.Done -> stringResource(R.string.model_update_ready)
+            is ModelUpdateJob.State.ValidationFailed -> stringResource(R.string.model_update_validation_failed)
+            ModelUpdateJob.State.Failed -> stringResource(R.string.model_update_failed)
+            else -> offer?.let { stringResource(R.string.model_update_size,
+                stringResource(R.string.models_size, ((it.variant.size + 500_000) / 1_000_000).toInt())) }
+        }
+        if (offer != null || line != null) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (offer != null) Label(stringResource(R.string.model_update_available, offer.model.version), weight = FontWeight.SemiBold)
+            if (line != null) Label(line, size = 14, muted = true, mod = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        if (offer != null) {
+            val french = Locale.getDefault().language.startsWith("fr")
+            val better = (if (french) offer.model.betterFr else offer.model.betterEn).filter { it.isNotBlank() }
+            if (better.isNotEmpty()) HighlightLines(Highlights(better.take(2).map(::shortened), emptyList()))
+        }
+        when (job) {
+            ModelUpdateJob.State.Idle -> HoxPrimaryButton(stringResource(R.string.model_update_download), download)
+            ModelUpdateJob.State.WaitingForWifi -> HoxPrimaryButton(stringResource(R.string.model_use_mobile_data), mobileData)
+            is ModelUpdateJob.State.Downloading -> Column {
+                Box(Modifier.fillMaxWidth().heightIn(min = 52.dp), contentAlignment = Alignment.Center) {
+                    ModelProgress(job.done, job.total)
+                }
+                HoxTextButton(stringResource(R.string.words_cancel), cancel, Modifier.fillMaxWidth())
+            }
+            ModelUpdateJob.State.Failed -> HoxPrimaryButton(stringResource(R.string.model_update_try_again), download)
+            is ModelUpdateJob.State.ValidationFailed -> Row {
+                HoxTextButton(stringResource(R.string.model_update_keep_file), keep, Modifier.weight(1f), accent = true)
+                HoxTextButton(stringResource(R.string.model_update_delete_file), discard, Modifier.weight(1f), accent = true)
+            }
+            else -> Unit
+        }
+    }
+}
+
 @Composable
 private fun ImportedModelRow(model: ImportedModel, active: Boolean, unsupported: Boolean = false,
                              menuOpen: Boolean, openMenu: () -> Unit,
-                             closeMenu: () -> Unit, choose: () -> Unit, rename: () -> Unit, delete: () -> Unit) {
+                             closeMenu: () -> Unit, choose: (() -> Unit)?, rename: () -> Unit, delete: () -> Unit) {
     val title = modelTitle(model.shownName)
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = choose).heightIn(min = 64.dp)
+        Row(Modifier.fillMaxWidth().then(if (choose != null) Modifier.clickable(role = Role.Button, onClick = choose) else Modifier)
+            .heightIn(min = 64.dp)
             .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
@@ -364,7 +394,8 @@ private fun MenuItem(text: String, click: () -> Unit) {
 
 @Composable
 private fun BuiltinRow(title: String, note: String, active: Boolean, actionText: String?, choose: (() -> Unit)?,
-                       delete: (() -> Unit)? = null, deleteName: String = title) {
+                       delete: (() -> Unit)? = null, deleteName: String = title, actionClick: (() -> Unit)? = null) {
+    val deleteLabel = stringResource(R.string.speech_model_delete_named, deleteName)
     Row(Modifier.fillMaxWidth().then(if (choose != null) Modifier.clickable(role = Role.Button, onClick = choose) else Modifier)
         .heightIn(min = 62.dp)
         .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
@@ -375,9 +406,10 @@ private fun BuiltinRow(title: String, note: String, active: Boolean, actionText:
         }
         if (active) Image(painterResource(R.drawable.ic_check), stringResource(R.string.speech_model_active), Modifier.size(22.dp),
             colorFilter = ColorFilter.tint(colorResource(R.color.ink)))
-        else if (actionText != null) Label(actionText, muted = true, size = 14)
+        else if (actionText != null) Label(actionText, muted = true, size = 14,
+            mod = if (actionClick != null) Modifier.clickable(role = Role.Button, onClick = actionClick) else Modifier)
         else if (delete != null) Box(Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = delete)
-            .semantics { contentDescription = deleteName }.testTag("speech-model-delete-builtin")
+            .semantics { contentDescription = deleteLabel }.testTag("speech-model-delete-builtin")
             .padding(horizontal = 8.dp, vertical = 8.dp)) {
             Label(stringResource(R.string.speech_model_delete), muted = true, size = 14)
         }
@@ -386,8 +418,9 @@ private fun BuiltinRow(title: String, note: String, active: Boolean, actionText:
 
 
 @Composable
-private fun ActionRow(title: String, note: String, click: () -> Unit, action: String? = null) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = click).heightIn(min = 56.dp)
+private fun ActionRow(title: String, note: String, click: (() -> Unit)?, action: String? = null) {
+    Row(Modifier.fillMaxWidth().then(if (click != null) Modifier.clickable(role = Role.Button, onClick = click) else Modifier)
+        .heightIn(min = 56.dp)
         .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {

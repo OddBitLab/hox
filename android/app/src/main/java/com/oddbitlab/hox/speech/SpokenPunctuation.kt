@@ -19,6 +19,19 @@ internal object SpokenPunctuation {
         return Writer(tokenize(prepared), table).write()
     }
 
+    /** Whether the full stop ending [written] was said by name: [heard] ends with a name for it ("period",
+     * "point final") that [written] no longer shows as a word. */
+    fun endsWithSpokenStop(heard: String, written: String, language: String?): Boolean {
+        val table = table(language) ?: return false
+        fun said(text: String) = tokenize(text).filter { it.isWord }.map { it.folded }
+        val raw = said(heard)
+        val shown = said(written)
+        return table.commands.any {
+            it.family == Family.Period && (it.mark as? Attach)?.mark == "." &&
+                raw.takeLast(it.words.size) == it.words && shown.takeLast(it.words.size) != it.words
+        }
+    }
+
     // A bare "quote", not "open quote" or "a quote", its words on one line with no other quote, then its closing half.
     private val spokenQuote = Regex("(?i)(?<![\\p{L}\\p{N}'’/-])([\\p{L}\\p{N}'’]+)?([ \\t,.:;!?…]*)(?<![\\p{L}\\p{N}'’])quote(?=[ \\t,.:;!?…])" +
         "((?:(?!(?<![\\p{L}\\p{N}])(?:un|end |close |open |begin )?quotes?(?![\\p{L}\\p{N}]))[^\\n\"“”«»])+?)" +
@@ -726,7 +739,8 @@ internal object SpokenPunctuation {
                     "jurassic cretaceous triassic renaissance colonial medieval early late given certain limited specific " +
                     "extended brief reporting accounting fiscal lunch recovery adjustment settling initial current previous " +
                     "short long missed heavy light fourth fifth sixth seventh eighth dry rainy wet holiday summer winter " +
-                    "spring fall lockdown quiet busy difficult hard tough rough happy sad",
+                    "spring fall lockdown quiet busy difficult hard tough rough happy sad exam pay return election " +
+                    "transfer sales enrollment enrolment peak",
                 Family.Colon to "sigmoid transverse descending ascending inflamed spastic irritable healthy",
                 Family.Dash to "desperate frantic yard metre meter hundred fifty mile i you we they he she i'll we'll " +
                     "you'll they'll i'd will must gotta gonna can could should would might let's and",
@@ -894,6 +908,8 @@ internal object SpokenPunctuation {
             numbers = "zéro un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize " +
                 "vingt trente quarante cinquante soixante cent mille",
             prepositions = "à en sur par pour avec sans dans entre vers chez",
+            // "zéro point", "un rond point": the noun, not the mark.
+            familyBlockers = mapOf(Family.Period to "zéro rond meilleur moindre"),
             followers = "de du des est était sont important importante essentiel principal central faible fort commun " +
                 "précis crucial culminant clé mort noir chaud flottante décimale",
             familyFollowers = mapOf(Family.Colon to "à", Family.Comma to "flottante décimale", Family.Ellipsis to "à"),

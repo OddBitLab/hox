@@ -127,7 +127,10 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
                                     * Automatic is chosen with the lab on. One candidate decodes as the lab off does. */
                                    val candidates: List<DictationLanguage> = emptyList(),
                                    /** Whether [spoken] is Automatic's language rather than one picked by hand. */
-                                   val automatic: Boolean = false) {
+                                   val automatic: Boolean = false,
+                                   /** Mox's switch as the dictation started, so a change counts from the next one; null
+                                    * reads it when the model is asked for. */
+                                   val mox: Boolean? = null) {
     /** The languages the standard model may write in, [spoken] first. */
     val languages get() = candidates.ifEmpty { listOf(spoken) }
     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
@@ -288,7 +291,8 @@ internal class SpeechPreferences(private val context: Context) {
     var signatureText: String
         get() = prefs.getString("signatureText", null)?.takeIf { Signature.textProblem(it) == null }?.trim()
             ?: context.getString(R.string.signature_default)
-        set(value) { prefs.edit().putString("signatureText", value).apply() }
+        // An emptied line is the default one again, as the field's placeholder shows.
+        set(value) { prefs.edit().apply { if (value.isBlank()) remove("signatureText") else putString("signatureText", value) }.apply() }
     // Labs › Signature: off, the signature takes a line of its own; on, it ends the message's line.
     var signatureSameLine: Boolean
         get() = prefs.getBoolean("signatureSameLine", false)
@@ -300,6 +304,11 @@ internal class SpeechPreferences(private val context: Context) {
     var soundSet: SoundSet
         get() = SoundSet.matching(prefs.getString("soundSet", null))
         set(value) { prefs.edit().putString("soundSet", value.name).apply() }
+    /** Mox's switch, on by default. Off, its file stays on the phone and Hox behaves as if it were not selected
+     * ([CustomModels.selected]). Set through [Mox.setOn]. */
+    var mox: Boolean
+        get() = prefs.getBoolean("mox", true)
+        set(value) { prefs.edit().putBoolean("mox", value).apply() }
     fun options(nextEnglish: Boolean?): SpeechOptions {
         val translated = translation && translatable && (nextEnglish ?: true)
         // A translated dictation is English the model wrote: nothing learned applies to it, and it hints nothing.
@@ -313,6 +322,6 @@ internal class SpeechPreferences(private val context: Context) {
         val vocabulary = forcedSpellings(terms, learned, learnFixes, translated)
         return SpeechOptions(style, spoken, clean, translated, lowercase, endWithPeriod, formatLists, spokenPunctuation,
             voiceEdit, vocabulary, fastEnglish, usable, learnFixes, recognitionHints(terms, learned, learnFixes, translated),
-            if (customVocabulary) wordReplacements else emptyList(), candidates, automatic = language == null)
+            if (customVocabulary) wordReplacements else emptyList(), candidates, automatic = language == null, mox = mox)
     }
 }

@@ -5,6 +5,7 @@ import android.os.Handler
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import com.oddbitlab.hox.R
+import com.oddbitlab.hox.update.UpdateCenter
 
 internal object Mox {
     const val SIZE_BYTES = 253_146_688L
@@ -22,6 +23,25 @@ internal object Mox {
         ModelVerification.matches(file, context, expectedSize, expectedSha256, "mox.")
     fun installed(context: Context) = CustomModels.list(context).firstOrNull { isMox(it) && fileMatches(it.file(context), context) }
 
+    /** Mox in any version: the pinned file, or one Hox installed under Mox's name (an update). Renaming it keeps the
+     * name. */
+    fun isFamily(model: ImportedModel) = isMox(model) || model.name == DISPLAY_NAME
+
+    /** Whether any Mox is on the phone. The manifest look only. */
+    fun any(context: Context) = CustomModels.list(context).any { isFamily(it) }
+
+    /** The person's switch. Off cancels Mox's own download (what arrived stays) and frees a loaded model, after a
+     * dictation in progress; a Mox update is offered only while it is on. */
+    fun setOn(context: Context, on: Boolean) {
+        SpeechPreferences(context).mox = on
+        if (!on) {
+            val job = ModelImportJob.state.value.asMoxJob()
+            if (job is ModelImportJob.State.Copying || job is ModelImportJob.State.WaitingForWifi) ModelImportJob.cancel()
+            SpeechModel.releaseWhenIdle()
+        }
+        UpdateCenter.moxChanged(context)
+    }
+
     /** The installed answer as last computed off the main thread, null until the first check has answered. Hashing
      * the 253 MB file never runs on the main thread: [installed] is only called from [checkInstalledAsync]'s worker
      * and from other workers. */
@@ -31,7 +51,7 @@ internal object Mox {
 
     /** The cheap installed look — the manifest and the file's size, no hash — safe on the main thread: true when a
      * Mox file of the right size is there. The hash answer ([installedAnswer]) refines it once it exists. */
-    fun installedCheap(context: Context): Boolean = CustomModels.list(context).any { isMox(it) }
+    fun installedCheap(context: Context): Boolean = any(context)
 
     /** A finished import may have changed the file: the old answer no longer counts, so a "not there" from before the
      * download can't offer it again while the new check runs. */
@@ -44,7 +64,7 @@ internal object Mox {
         val app = context.applicationContext
         Thread({
             try {
-                installedAnswer = installed(app) != null
+                installedAnswer = installed(app) != null || CustomModels.list(app).any { isFamily(it) && !isMox(it) }
             } finally {
                 checkRunning.set(false)
             }
@@ -67,7 +87,10 @@ internal object Mox {
     fun download(context: Context): Long? {
         // The 253 MB hash never runs on the tapping thread. A Mox that is there now is selected, never downloaded a
         // second time, unless the last hash answer says that file is bad; one deleted since that answer downloads.
-        val existing = CustomModels.list(context).firstOrNull { isMox(it) }
+        setOn(context, true)
+        val models = CustomModels.list(context)
+        val existing = models.firstOrNull { it.id == CustomModels.chosen(context)?.id && isFamily(it) }
+            ?: models.firstOrNull { isFamily(it) }
         if (existing != null && installedAnswer != false) {
             CustomModels.select(context, existing.id)
             return null

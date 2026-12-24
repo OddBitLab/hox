@@ -51,6 +51,7 @@
     <string name="link_open_drive">In Drive öffnen</string>
     <string name="link_problem_title">Der Download wurde nicht abgeschlossen</string>
     <string name="link_problem_detail">Prüfen Sie die Verbindung und versuchen Sie es erneut.</string>
+    <string name="link_not_model_detail">Dieser Link liefert keine Modelldatei. Fügen Sie den direkten Link der Modelldatei ein.</string>
     <string name="link_too_large_title">Die Datei ist zu groß</string>
     <string name="link_too_large_detail">Hox lädt Sprachmodelle bis zu 4 GB.</string>
     <string name="custom_model_import_detail">Drive-Dateien können hier in Androids Dateiauswahl gewählt werden.</string>
@@ -74,6 +75,8 @@
     <string name="speech_model_more">Weitere Optionen für %1$s</string>
     <string name="speech_model_rename">Umbenennen</string>
     <string name="speech_model_delete">Löschen</string>
+    <string name="speech_model_delete_named">%1$s löschen</string>
+    <string name="speech_models_add_old_processor">Der Prozessor dieses Telefons ist zu alt, um Modelle hinzuzufügen.</string>
     <string name="speech_model_save">Speichern</string>
     <string name="speech_model_rename_title">Modell umbenennen</string>
     <string name="speech_model_delete_title">Modell löschen?</string>

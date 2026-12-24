@@ -1,3 +1,28 @@
+# 0.3.25
+[New]
+- Meet Type: a small model that fixes earlier words while you type the next ones, in English and French. It is an optional 50 MB download and then works offline. You can turn it off or delete it in Keyboard, More options.
+- Mox and Type are your choice: setup asks which ones you want, and each can be turned off later.
+- Setup in five steps: it shows the real keyboard, and a new Setup page in About and help lets you change each choice later.
+- Emoji search in more languages: German, Spanish, Italian, Norwegian and Turkish words find emoji too.
+- Hold the space bar and move up or down to change line in a longer text.
+- After "Couldn't transcribe", a tap tries the same audio again. A recording over 10 seconds that you discarded can be taken back for a few seconds.
+[Better]
+- Words run together, such as seeyou, are split more often.
+- Words typed without accents or apostrophes show the right spelling above the keys.
+- Common French misspellings, such as aujourduin or honettement, are fixed.
+- French and English texting slang stays as you typed it.
+- In a name field, fixes are offered above the keys and never put in for you.
+- Updates show what changed in a few lines, with one button.
+- Password manager icons show whole, and words appear beside them in name fields.
+- The keyboard opens faster after an install or an update.
+[Fixed]
+- A tap in the text while the Hox menu is open brings the keys back, so the next taps type instead of changing settings.
+- A copied phone number is shown whole on its button, and a double tap on it no longer opens the microphone page.
+- With the phone locked, the keyboard shows nothing copied and learns nothing.
+- An update that finished downloading installs instead of failing on every retry, and one that lacks space says so.
+- A dictation interrupted by another app says so, and leaving Hox during a dictation keeps the text.
+- Dictation adds no capital or full stop in address and email fields, and keeps doubled words you meant.
+
 # 0.3.24
 [New]
 - Fix earlier words: in English and French, the next word you type can correct the one before. You can turn it off in Keyboard, More options.

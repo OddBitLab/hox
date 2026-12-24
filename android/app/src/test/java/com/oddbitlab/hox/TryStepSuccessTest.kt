@@ -36,15 +36,11 @@ class TryStepSuccessTest {
                     step = SetupStep.Try,
                     snapshot = SetupSnapshot(disclaimerAccepted = true, microphone = true,
                         keyboardEnabled = keyboardEnabled, keyboardChosen = keyboardChosen),
-                    selectedLayout = null,
-                    arabicLayout = false,
-                    photosDenied = false,
                     transfer = ModelImportJob.State.Idle,
                     partialMoxBytes = 0L,
                     onBack = {},
                     accept = {}, microphone = {}, openMicSettings = {},
-                    enableKeyboard = enableKeyboard, chooseKeyboard = chooseKeyboard, chooseLayout = {},
-                    requestPhotos = {},
+                    enableKeyboard = enableKeyboard, chooseKeyboard = chooseKeyboard,
                     downloadMox = {}, mobileData = {}, cancelMox = {}, done = done, skip = {},
                 )
             }

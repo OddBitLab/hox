@@ -136,7 +136,9 @@ internal fun linkProblemTitleRes(problem: ModelJobProblem) = when (problem) {
 }
 
 @Composable private fun linkProblemDetail(state: ModelLinkUiState.Failed) = when (state.problem) {
-    ModelJobProblem.Space -> stringResource(R.string.model_problem_space_detail, (state.neededBytes ?: 0L) / 1_000_000f)
+    // With no size known, "0 MB" would be wrong: say only that storage is short.
+    ModelJobProblem.Space -> state.neededBytes?.let { stringResource(R.string.model_problem_space_detail, it / 1_000_000f) }
+        ?: stringResource(R.string.setup_mox_failed_space)
     else -> stringResource(linkProblemDetailRes(state.problem))
 }
 
@@ -145,5 +147,6 @@ internal fun linkProblemDetailRes(problem: ModelJobProblem) = when (problem) {
     ModelJobProblem.WrongArchitecture -> R.string.model_problem_wrong_detail
     ModelJobProblem.TooLarge -> R.string.link_too_large_detail
     ModelJobProblem.OldProcessor -> R.string.custom_model_old_processor
+    ModelJobProblem.Server -> R.string.link_not_model_detail
     else -> R.string.link_problem_detail
 }

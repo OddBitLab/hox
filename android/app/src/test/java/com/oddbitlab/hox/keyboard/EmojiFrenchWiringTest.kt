@@ -20,29 +20,29 @@ class EmojiFrenchWiringTest {
 
     @Test fun frenchTypingSearchesFrenchFirstAndFallsBackToEnglish() {
         // A French word finds its emoji through the French index.
-        assertEquals("❤️", emojiResults(en, fr, "coeur", emptyList(), 3, frenchTyping = true).first())
+        assertEquals("❤️", emojiResults(en, fr, "coeur", emptyList(), 3, localTyping = true).first())
         // An English word nothing French matches falls back to the English index.
-        assertEquals("❤️", emojiResults(en, fr, "heart", emptyList(), 3, frenchTyping = true).first())
+        assertEquals("❤️", emojiResults(en, fr, "heart", emptyList(), 3, localTyping = true).first())
         // Every other typing language keeps the English index alone.
-        assertEquals("❤️", emojiResults(en, fr, "heart", emptyList(), 3, frenchTyping = false).first())
-        assertTrue(emojiResults(en, fr, "coeur", emptyList(), 3, frenchTyping = false).isEmpty())
+        assertEquals("❤️", emojiResults(en, fr, "heart", emptyList(), 3, localTyping = false).first())
+        assertTrue(emojiResults(en, fr, "coeur", emptyList(), 3, localTyping = false).isEmpty())
         // No index read yet: no results.
-        assertTrue(emojiResults(null, null, "coeur", emptyList(), 3, frenchTyping = true).isEmpty())
+        assertTrue(emojiResults(null, null, "coeur", emptyList(), 3, localTyping = true).isEmpty())
     }
 
     @Test fun anEmptyQueryOffersTheStartersInEitherLanguage() {
-        assertEquals(listOf("😂", "❤️", "👍"), emojiResults(en, fr, "", emptyList(), 3, frenchTyping = true))
-        assertEquals(emojiResults(en, fr, "", emptyList(), 3, frenchTyping = false),
-            emojiResults(en, fr, "  ", emptyList(), 3, frenchTyping = true))
+        assertEquals(listOf("😂", "❤️", "👍"), emojiResults(en, fr, "", emptyList(), 3, localTyping = true))
+        assertEquals(emojiResults(en, fr, "", emptyList(), 3, localTyping = false),
+            emojiResults(en, fr, "  ", emptyList(), 3, localTyping = true))
     }
 
     @Test fun talkBackNamesFollowTheAppLanguage() {
-        assertEquals("cœur rouge", emojiName(en, fr, "❤️", frenchApp = true))
-        assertEquals("red heart", emojiName(en, fr, "❤️", frenchApp = false))
+        assertEquals("cœur rouge", emojiName(en, fr, "❤️", localApp = true))
+        assertEquals("red heart", emojiName(en, fr, "❤️", localApp = false))
         // An emoji the French index has no name for falls back to the English name.
         val noFrench = EmojiSearch.parse(sequenceOf("🅰\ta"))
-        assertEquals("red heart", emojiName(en, noFrench, "❤️", frenchApp = true))
-        assertNull(emojiName(null, null, "❤️", frenchApp = true))
+        assertEquals("red heart", emojiName(en, noFrench, "❤️", localApp = true))
+        assertNull(emojiName(null, null, "❤️", localApp = true))
     }
 
     @Test fun frenchTypingSuggestsFrenchWords() {

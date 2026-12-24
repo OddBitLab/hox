@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import com.oddbitlab.hox.problems.HexProblems
@@ -94,7 +95,15 @@ internal object CustomModels {
         }.getOrNull()
     }
 
-    fun selected(context: Context): ImportedModel? {
+    /** The model dictation uses: the chosen one, except Mox while it is switched off ([moxOn], a dictation's own answer
+     * or the setting's). */
+    fun selected(context: Context, moxOn: Boolean? = null): ImportedModel? {
+        val model = chosen(context) ?: return null
+        return model.takeUnless { Mox.isFamily(it) && !(moxOn ?: SpeechPreferences(context).mox) }
+    }
+
+    /** The stored choice, whether Mox's switch lets it run or not. */
+    fun chosen(context: Context): ImportedModel? {
         val id = prefs(context).getString(SELECTED, null) ?: return null
         return list(context).firstOrNull { it.id == id }
     }
@@ -298,20 +307,50 @@ internal object CustomModels {
         }
     }
 
-    /** Installs a complete, hashed copy. Only this short final step holds the store lock: the atomic rename and the
-     * manifest update together decide what dictation sees, while the long copy above never blocks readers. */
-    @Synchronized internal fun install(context: Context, part: File, info: CustomGgufInfo, displayName: String,
-                                       size: Long, sha256: String, select: Boolean = true): ImportResult {
+    /** An installed file as it was when hashed: [matches] holds only while its size and time stay these. */
+    private data class Checked(val size: Long, val modified: Long, val matches: Boolean)
+
+    /** Installs a complete, hashed copy. Only the last step holds the store lock: the atomic rename and the
+     * manifest update together decide what dictation sees. A model already installed under this hash is hashed
+     * before that step, so neither that nor the long copy above ever blocks readers. */
+    internal fun install(context: Context, part: File, info: CustomGgufInfo, displayName: String,
+                         size: Long, sha256: String, select: Boolean = true,
+                         hash: (File) -> String = ::sha256): ImportResult {
+        while (true) {
+            val checked = list(context).firstOrNull { it.id == modelId(sha256) }?.let { model ->
+                val file = model.file(context)
+                val length = file.length()
+                val modified = file.lastModified()
+                try {
+                    Checked(length, modified, hash(file).equals(model.sha256, ignoreCase = true))
+                } catch (e: IOException) {
+                    // Deleted meanwhile: the locked step no longer finds it.
+                    if (file.exists()) throw e
+                    null
+                }
+            }
+            installChecked(context, part, info, displayName, size, sha256, select, checked)?.let { return it }
+        }
+    }
+
+    private fun modelId(sha256: String) = "custom-${sha256.take(16)}"
+
+    /** The locked step of [install]; null when the installed file is not the one that was [checked]. */
+    @Synchronized private fun installChecked(context: Context, part: File, info: CustomGgufInfo, displayName: String,
+                                             size: Long, sha256: String, select: Boolean,
+                                             checked: Checked?): ImportResult? {
         if (info.architecture != "cohere_v2") {
             part.delete()
             return ImportResult.Problem(ImportProblem.NotCohereV2)
         }
         val directory = dir(context)
-        val id = "custom-${sha256.take(16)}"
+        val id = modelId(sha256)
         val fileName = "$id.gguf"
         val destination = File(directory, fileName)
         val existing = list(context).firstOrNull { it.id == id && it.file(context).length() == it.size }
-        if (existing != null && sha256(existing.file(context)).equals(existing.sha256, ignoreCase = true)) {
+        if (existing != null && (checked == null || existing.file(context).length() != checked.size ||
+                existing.file(context).lastModified() != checked.modified)) return null
+        if (existing != null && checked?.matches == true) {
             part.delete()
             if (select) {
                 prefs(context).edit().putString(SELECTED, existing.id).apply()

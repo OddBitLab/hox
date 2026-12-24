@@ -1,7 +1,7 @@
 <resources>
     <string name="keyboard_menu_clipboard">Zwischenablage</string>
     <string name="keyboard_clipboard_pin">Anheften</string>
-    <string name="keyboard_clipboard_pin_limit">Höchstens 20 angeheftet. Löse eines.</string>
+    <string name="keyboard_clipboard_pin_limit">Höchstens 20 angeheftet. Lösen Sie eines.</string>
     <string name="keyboard_clipboard_unpin">Lösen</string>
     <string name="keyboard_clipboard_pinned">Angeheftet</string>
     <string name="keyboard_clipboard_delete">Löschen</string>
@@ -79,6 +79,8 @@
     <string name="keyboard_cancel_dictation">Diktat abbrechen</string>
     <string name="keyboard_finish_dictation">Diktat beenden</string>
     <string name="keyboard_undo_dictation">Diktat rückgängig machen</string>
+    <string name="keyboard_retry">Transkription nicht möglich. Zum Wiederholen tippen</string>
+    <string name="keyboard_discarded">Diktat verworfen. Zum Wiederherstellen tippen</string>
     <string name="keyboard_kept">Diktat einfügen</string>
     <string name="keyboard_kept_discard">Diktat verwerfen</string>
     <string name="keyboard_doubtful">Vielleicht falsch gehört. Zum Einfügen tippen</string>

@@ -9,5 +9,5 @@ import com.oddbitlab.hox.keyboard.StripNotice
 internal object Updates {
     fun appOpened(context: Context) = Unit
     fun keyboardShown(context: Context, secure: Boolean, show: (StripNotice?) -> Unit) = show(null)
-    @Composable fun HomeCard(modifier: Modifier = Modifier) = Unit
+    @Composable fun HomeCard(modifier: Modifier = Modifier, seeAll: () -> Unit = {}) = Unit
 }
